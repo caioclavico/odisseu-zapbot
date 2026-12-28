@@ -319,6 +319,9 @@
                  :platform-db-id "odisseu-rehearsal-platform-original")
         evidence (atom (proof c)) a (authority evidence)]
     (is (false? (:validate-hostnames (#'runtime/pin-config! c))))
+    (is (map? (#'runtime/pin-config! (assoc c :application-bridge true))))
+    (is (thrown? Exception (#'runtime/pin-config! (assoc c :application-bridge false))))
+    (is (thrown? Exception (#'runtime/pin-config! (assoc (config (tmp)) :application-bridge true))))
     (is (thrown? Exception (#'runtime/pin-config! (assoc c :endpoint "odisseu-pro-peer:8998"))))
     (is (thrown? Exception (#'runtime/lease-pin! c a)))
     (swap! evidence assoc :kind :independently-fenced-and-reconciled-mtls-v3)

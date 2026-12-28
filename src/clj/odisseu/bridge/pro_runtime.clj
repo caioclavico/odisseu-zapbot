@@ -65,8 +65,11 @@
                 access-key peer-secret token maintenance-token instance-id maintenance-dir]} config
         fixed (get scopes scope)]
     (need (and (= (set (keys config))
-                  #{:scope :endpoint :pokemon-db :platform-db :pokemon-db-id :platform-db-id
-                    :access-key :peer-secret :token :maintenance-token :instance-id :maintenance-dir})
+                  (cond-> #{:scope :endpoint :pokemon-db :platform-db :pokemon-db-id :platform-db-id
+                    :access-key :peer-secret :token :maintenance-token :instance-id :maintenance-dir}
+                    (contains? config :application-bridge) (conj :application-bridge)))
+               (or (not (contains? config :application-bridge))
+                   (and (= scope :contabo-mtls) (true? (:application-bridge config))))
                fixed (= endpoint (:endpoint fixed))
                (= pokemon-db (:pokemon-db fixed)) (= platform-db (:platform-db fixed))
                (uuid-string? instance-id)
@@ -231,10 +234,11 @@
                            (and fresh (= seal (native-bases fresh)))))]
       (inspect!)
       (frozen-marker! (:maintenance-dir config))
-      (let [http (bridge/start! {:host "127.0.0.1" :port 0 :token (:token config)
+      (let [app? (true? (:application-bridge config))
+            http (bridge/start! {:host (if app? "0.0.0.0" "127.0.0.1") :port (if app? 18090 0) :token (:token config)
                                  :store (pokemon/make-store pconn)
                                  :platform-store (platform/->PlatformStore qconn)
-                                 :allow-private-bind false :allow-test-rng false
+                                 :allow-private-bind app? :allow-test-rng false
                                  :raid-auto-tick-enabled? false
                                  :maintenance-dir (:maintenance-dir config)
                                  :maintenance-token (:maintenance-token config)

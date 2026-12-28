@@ -23,9 +23,11 @@ DOCKER = "/usr/bin/docker"
 SOCKET = "/var/run/docker.sock"
 ROLES = ("postgres", "transactor", "peer", "writer", "native-reader")
 MTLS_ROLES = ROLES + ("peer-tunnel", "writer-tunnel")
+APPLICATION_ROLES = MTLS_ROLES + ("node",)
+APPLICATION_NETWORKS = {"storage", "client", "app", "egress"}
 MTLS_NAMESPACE = {"peer-tunnel": "peer", "writer-tunnel": "writer"}
 ROLE_NETS = {"postgres": {"storage"}, "transactor": {"storage"}, "peer": {"storage", "client"},
-             "writer": {"client"}, "native-reader": {"storage"}, "peer-tunnel": set(), "writer-tunnel": set()}
+             "writer": {"client"}, "native-reader": {"storage"}, "peer-tunnel": set(), "writer-tunnel": set(), "node": {"app", "egress"}}
 ROLE_SECRETS = {
     "postgres": {"pg_admin", "pg_cert", "pg_key", "datomic_password"},
     "transactor": {"datomic_password", "pg_ca"},
@@ -34,6 +36,7 @@ ROLE_SECRETS = {
     "native-reader": {"datomic_password", "pg_ca"},
     "peer-tunnel": {"mtls_server_cert", "mtls_server_key", "mtls_server_ca"},
     "writer-tunnel": {"mtls_writer_cert", "mtls_writer_key", "mtls_writer_ca"},
+    "node": {"bridge_http_token"},
 }
 # Fixed deployment-specific paths; no parent directory secret mount, Docker socket
 # or caller-selected host path. All keys are mount destinations.
@@ -45,6 +48,8 @@ ROLE_EXTRA_BINDS = {
     "native-reader": {"/proof-output": ("native-proof", True)},
     "peer-tunnel": {"/run/config/stunnel.conf": ("tls/peer.conf", False)},
     "writer-tunnel": {"/run/config/stunnel.conf": ("tls/writer.conf", False)},
+    "node": {"/witness": ("witness-public", False), "/node-release": ("node-release", False),
+             "/app/data": ("node-data", True), "/app/.wwebjs_auth_a6_cutover": ("node-session", True)},
 }
 ROLE_TMPFS = {
     "postgres": {"/tmp", "/var/run/postgresql"},
@@ -54,6 +59,7 @@ ROLE_TMPFS = {
     "native-reader": {"/tmp"},
     "peer-tunnel": {"/tmp"},
     "writer-tunnel": {"/tmp"},
+    "node": {"/tmp"},
 }
 DANGEROUS_CAPS = {"ALL", "SYS_ADMIN", "NET_ADMIN", "SYS_PTRACE", "DAC_READ_SEARCH", "DAC_OVERRIDE"}
 PLAN_KEYS = {"version", "host_id", "host_boot_id", "storage_id", "docker_root", "networks", "roles"}
@@ -110,6 +116,16 @@ def _safe_caps(caps):
     return not ({x.upper().removeprefix("CAP_") for x in caps} & DANGEROUS_CAPS)
 
 
+def _app(plan):
+    return plan.get("version") == 2 and set(plan.get("roles", {})) == set(APPLICATION_ROLES)
+
+def _role_nets(role, plan):
+    if role == "node":
+        need(_app(plan)); return {"app", "egress"}
+    if role == "writer" and _app(plan):
+        return {"client", "app"}
+    return ROLE_NETS[role]
+
 def _role_secrets(role, version):
     if role == "native-reader" and version == 2:
         return {"datomic_observer_password", "pg_ca"}
@@ -129,6 +145,20 @@ def _env_keys(env, role, version=1):
     forbidden = {k for k in keys if (re.search(r"(TOKEN|PASSWORD|SECRET|ACCESS_KEY)", k)
                                       and not k.endswith("_FILE")) or k.startswith("DOCKER_")}
     need(not forbidden)
+    if role == "node":
+        entries=dict(e.split("=",1) for e in env)
+        need(entries.get("POKEMON_JVM_URL")=="http://odisseu-a6-jvm:18090" and entries.get("PLATFORM_JVM_URL")==entries["POKEMON_JVM_URL"]
+             and entries.get("POKEMON_ADAPTER")=="jvm" and entries.get("PLATFORM_ADAPTER")=="datomic"
+             and entries.get("APP_ENV")=="production" and entries.get("POKEMON_JVM_ALLOW_DOCKER_HOST")=="true"
+             and entries.get("PLATFORM_JVM_ALLOW_PRIVATE_HOST")=="true" and entries.get("WHATSAPP_TRANSPORT")=="disabled"
+             and entries.get("WWEBJS_DATA_PATH")=="/app/.wwebjs_auth_a6_cutover"
+             and entries.get("WWEBJS_CLIENT_ID")=="core"
+             and entries.get("ALLOW_ALL_GROUPS")=="true"
+             and entries.get("STAGING_ALLOW_QR")=="0"
+             and entries.get("STAGING_BOOTSTRAP_GROUP")=="0"
+             and entries.get("RELEASE_ANNOUNCER_ENABLED")=="false"
+             and entries.get("HOME")=="/tmp" and entries.get("XDG_CACHE_HOME")=="/tmp/odisseu-cache"
+             and entries.get("XDG_CONFIG_HOME")=="/tmp/odisseu-config")
     for e in env:
         k, val = e.split("=", 1)
         if k.endswith("_FILE"):
@@ -187,6 +217,9 @@ def _role(container, role, plan, networks, phase):
     need(container["Id"] == expected["id"] and container["Image"] == expected["image_id"])
     cfg, host, state = container["Config"], container["HostConfig"], container["State"]
     need(cfg["User"] == expected["user"] and re.fullmatch(r"[1-9][0-9]*:[1-9][0-9]*", cfg["User"]))
+    if role == "node":
+        need(cfg["User"] == "1000:1000" and cfg["Entrypoint"] == ["/usr/bin/tini", "--"]
+             and cfg["Cmd"] == ["node", "/app/src/js/runtime/contabo-supervised-node.cjs"])
     need(digest({"entrypoint": cfg["Entrypoint"], "cmd": cfg["Cmd"]}) == expected["command_sha256"])
     need(_env_keys(cfg["Env"], role, plan["version"]) == expected["env_keys"] and digest(sorted(cfg["Env"])) == expected["env_sha256"])
     need(host["Privileged"] is False and host["ReadonlyRootfs"] is True)
@@ -215,12 +248,12 @@ def _role(container, role, plan, networks, phase):
          and type(host["PidsLimit"]) is int and 1 <= host["PidsLimit"] <= 512)
     need(set((host["Tmpfs"] or {}).keys()).issubset(ROLE_TMPFS[role]))
     netids = {x["NetworkID"] for x in container["NetworkSettings"]["Networks"].values()}
-    need(netids == {networks[n] for n in ROLE_NETS[role]})
+    need(netids == {networks[n] for n in _role_nets(role,plan)})
     ports = container["NetworkSettings"]["Ports"] or {}
     need(all(v is None or v == [] for v in ports.values()))
     running = (role in {"postgres", "transactor"} or
                (phase == "active" and (role in {"peer", "writer", "peer-tunnel", "writer-tunnel"}
-                or (plan["version"] == 2 and role == "native-reader"))))
+                or (plan["version"] == 2 and role == "native-reader") or (role == "node" and _app(plan)))))
     # v1 native reader stays stopped. v2 permits only the credential-limited
     # persistent native observer, pinned to its exact own role and mounts.
     need(type(container["RestartCount"]) is int and container["RestartCount"] == 0)
@@ -276,14 +309,15 @@ def verify_topology(plan, receipt, snapshot, phase):
             need(sha(plan["transport_material_sha256"]))
         need(plan["version"] == receipt["claim"]["version"])
         need(pins["scope"] == ("contabo-mtls" if plan["version"] == 2 else "contabo"))
-        roles = MTLS_ROLES if plan["version"] == 2 else ROLES
+        roles = APPLICATION_ROLES if _app(plan) else MTLS_ROLES if plan["version"] == 2 else ROLES
         need(plan["host_id"] == pins["host-id"] and plan["host_boot_id"] == pins["host-boot-id"]
              and plan["storage_id"] == pins["storage-id"] and
              plan["storage_id"] == ("odisseu-final-postgres-v1" if plan["version"] == 2 else "odisseu-contabo-production_pg") and digest(plan) == pins["topology-sha256"])
         need(snapshot["host_id"] == plan["host_id"] and snapshot["host_boot_id"] == plan["host_boot_id"]
              and plan["docker_root"] == "/var/lib/docker" and snapshot["docker_root"] == plan["docker_root"])
-        need(set(plan["networks"]) == {"storage", "client"} and
-             all(sha(x) for x in plan["networks"].values()) and len(set(plan["networks"].values())) == 2)
+        network_names = APPLICATION_NETWORKS if _app(plan) else {"storage", "client"}
+        need(set(plan["networks"]) == network_names and
+             all(sha(x) for x in plan["networks"].values()) and len(set(plan["networks"].values())) == len(network_names))
         need(set(plan["roles"]) == set(roles))
         role_ids = {}
         for role, expected in plan["roles"].items():
@@ -307,14 +341,14 @@ def verify_topology(plan, receipt, snapshot, phase):
                  and not v["Options"] and v["Mountpoint"] == volume_path(name))
         protected_networks = set(plan["networks"].values())
         actual_nets = {n["Id"]: n for n in snapshot["networks"]}
-        need(set(actual_nets) == protected_networks and len(snapshot["networks"]) == 2)
+        need(set(actual_nets) == protected_networks and len(snapshot["networks"]) == len(network_names))
         for kind, net_id in plan["networks"].items():
             n = actual_nets[net_id]
-            need(n["Internal"] is True and n["Driver"] == "bridge" and n["Scope"] == "local"
+            need(n["Internal"] is (kind != "egress") and n["Driver"] == "bridge" and n["Scope"] == "local"
                  and n["Ingress"] is False and n["Attachable"] is False and n["EnableIPv6"] is False)
             # Docker shows active endpoints separately from stopped container
             # configurations. Both must agree, with no hidden holder.
-            required = {role_ids[r] for r in roles if kind in ROLE_NETS[r]
+            required = {role_ids[r] for r in roles if kind in _role_nets(r,plan)
                         and by_id[role_ids[r]]["State"]["Running"]}
             entries = n["Containers"] or {}
             need(set(entries) == required)
@@ -397,9 +431,11 @@ def collect_local_inventory(plan):
     Inspect data may contain private config; it stays in memory, never emitted,
     persisted or logged. The calling controller must have separate authorization.
     """
-    need(isinstance(plan, dict) and set(plan.get("networks", {})) == {"storage", "client"})
+    need(isinstance(plan, dict))
+    expected=APPLICATION_NETWORKS if _app(plan) else {"storage", "client"}
+    need(set(plan.get("networks", {})) == expected)
     network_ids = list(plan["networks"].values())
-    need(len(set(network_ids)) == 2 and all(sha(x) for x in network_ids))
+    need(len(set(network_ids)) == len(expected) and all(sha(x) for x in network_ids))
     try:
         docker_root = _docker_read(["info", "--format", "{{.DockerRootDir}}"]).decode("ascii").strip()
         need(docker_root == "/var/lib/docker")
@@ -455,6 +491,10 @@ def verify_local_preflight(plan, phase):
             if plan["version"] == 2:
                 material = verify_material(PRODUCTION_ROOT)
                 need(material == plan["transport_material_sha256"])
+                app_marker = Path(PRODUCTION_ROOT)/"witness-public/application-bridge.txt"
+                if _app(plan):
+                    m=app_marker.lstat();need(app_marker.resolve(strict=True)==app_marker and stat.S_ISREG(m.st_mode) and m.st_uid==0 and m.st_nlink==1 and stat.S_IMODE(m.st_mode)==0o444 and app_marker.read_bytes()==b"ODISSEU_APP_BRIDGE_V1\n")
+                else:need(not app_marker.exists() and not app_marker.is_symlink())
                 if phase == "active":
                     verify_kernel(snapshot, plan)
         first_snapshot = collect_local_inventory(plan)

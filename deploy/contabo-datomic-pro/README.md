@@ -146,3 +146,29 @@ produção ou dados de jogadores.
   o script consolidado inclui as mesmas etapas e guardas para instalação nova.
   Não é evidência de desempenho do jogo, integração integral do bridge,
   restauração de backup fora do host, migração ou prontidão de produção.
+
+
+## Composição supervisionada do runtime final (sem autorização de release)
+
+O contrato físico v2 aceita opcionalmente o holder Node. Storage e Client-Pro
+continuam em redes internas; o Node recebe somente a rede interna de aplicação
+e uma rede de saída sem portas publicadas. O writer pode ouvir HTTP em 18090
+apenas nessa composição, com token próprio e um marcador de admissão root.
+Peer/reader/Node não compartilham namespace ou volume de dados PostgreSQL.
+O socket de 18090 só pode pertencer ao writer exato.
+
+O entrypoint Node inicia com `WHATSAPP_TRANSPORT=disabled`. Não abre Chromium,
+LocalAuth ou tráfego WhatsApp antes de receber a testemunha Ed25519 válida e
+o recibo de release root separado, vinculando ambos à mesma claim e topologia.
+A perda da testemunha, a expiração, a regressão da sequência ou das bases, e a
+remoção do recibo encerram o processo filho e impedem reviver o holder. O
+controlador também encerra o Node primeiro no caminho de revogação.
+
+A configuração de cutover preserva o identificador LocalAuth `core`,
+`/app/.wwebjs_auth_a6_cutover/session-core` e a política atual de atendimento
+somente a grupos (`ALLOW_ALL_GROUPS=true`). QR e anúncios de versão ficam
+desabilitados na admissão. A sessão deve existir antes do start do filho;
+a cópia final, restauração, migração de schema, fencing físico da origem,
+recibos e liberação explícita são etapas operacionais separadas. Não iniciar
+o runtime real com este código de homologação isolado, nem realizar
+`docker compose up` em produção para contornar a admissão.

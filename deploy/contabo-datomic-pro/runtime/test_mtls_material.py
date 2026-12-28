@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import mtls_material as m
-from test_physical_topology import setup
+from test_physical_topology import setup, setup_application
 
 class MtlsMaterialTests(unittest.TestCase):
     def test_fixed_config_no_fallback(self):
@@ -36,6 +36,35 @@ class MtlsMaterialTests(unittest.TestCase):
             with self.assertRaises(ValueError): m.verify_kernel(snap,plan)
             owner.add(("222",pids["peer-tunnel"]))
             groups[pids["writer-tunnel"]] = "peer"
+            with self.assertRaises(ValueError): m.verify_kernel(snap,plan)
+
+    def test_application_bridge_listener_requires_writer_owner(self):
+        plan, _, snap = setup_application("active")
+        pids = {r: next(c["State"]["Pid"] for c in snap["containers"]
+                        if c["Id"] == plan["roles"][r]["id"])
+                for r in ("peer","writer","peer-tunnel","writer-tunnel")}
+        groups = {pids["peer"]: "peer", pids["peer-tunnel"]: "peer",
+                  pids["writer"]: "writer", pids["writer-tunnel"]: "writer"}
+        listeners = {pids["peer"]: [("tcp","0100007F",8998,"111"),("tcp","00000000",8443,"222")],
+                     pids["writer"]: [("tcp","0100007F",8998,"333")]}
+        owner = {("111",pids["peer"]),("222",pids["peer-tunnel"]),("333",pids["writer-tunnel"])}
+        with patch.object(m.os,"geteuid",return_value=0), \
+             patch.object(m,"_namespace",side_effect=lambda p:groups[p]), \
+             patch.object(m,"_listeners",side_effect=lambda p:listeners[p]), \
+             patch.object(m,"_owns",side_effect=lambda p,i:(i,p) in owner):
+            # Writer starts frozen; the private HTTP socket may not yet exist.
+            m.verify_kernel(snap,plan)
+            listeners[pids["writer"]].append(("tcp","00000000",18090,"444"))
+            owner.add(("444",pids["writer"]))
+            m.verify_kernel(snap,plan)
+            owner.remove(("444",pids["writer"]))
+            owner.add(("444",pids["writer-tunnel"]))
+            with self.assertRaises(ValueError): m.verify_kernel(snap,plan)
+            owner.add(("444",pids["writer"]))
+            listeners[pids["writer"]].append(("tcp6","0"*32,18090,"555"))
+            with self.assertRaises(ValueError): m.verify_kernel(snap,plan)
+            listeners[pids["writer"]].pop()
+            listeners[pids["peer"]].append(("tcp","00000000",18090,"666"))
             with self.assertRaises(ValueError): m.verify_kernel(snap,plan)
 
     def test_material_rejects_changed_config(self):
