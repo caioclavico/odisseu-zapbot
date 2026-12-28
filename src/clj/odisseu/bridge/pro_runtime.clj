@@ -40,13 +40,18 @@
 (defn- uuid-string? [s]
   (and (string? s)
        (try (= s (str (UUID/fromString s))) (catch Exception _ false))))
-(defn- opaque-db-id? [name id]
-  ;; Datomic Pro Database.id is opaque; actual SQL targets expose the entire
-  ;; exact name-prefixed identifier, not a UUID alone. Never normalize suffixes.
-  (and (string? name) (string? id) (<= 1 (count id) 256)
-       (str/starts-with? id (str name "-"))
-       (> (count id) (inc (count name)))
-       (not-any? #(Character/isISOControl ^char %) id)))
+(defn valid-native-db-id? [name id]
+  ;; Native restore preserves the original database ID even when the logical
+  ;; database name changes. Restrict aliases to the exact corresponding role;
+  ;; the signed claim AND observed Client connection/DB still pin the entire ID.
+  (let [prefixes (case name
+                   "odisseu-pokemon" ["odisseu-pokemon-" "odisseu-rehearsal-core-"]
+                   "odisseu-platform" ["odisseu-platform-" "odisseu-rehearsal-platform-"]
+                   "odisseu-synthetic-http-pokemon" ["odisseu-synthetic-http-pokemon-"]
+                   "odisseu-synthetic-http-platform" ["odisseu-synthetic-http-platform-"]
+                   [])]
+    (and (string? id) (boolean (re-matches #"[A-Za-z0-9][A-Za-z0-9._:-]{0,255}" id))
+         (boolean (some #(and (str/starts-with? id %) (> (count id) (count %))) prefixes)))))
 (defn- basis? [t] (and (integer? t) (pos? t)))
 (defn- hex-secret? [s] (and (string? s) (boolean (re-matches #"[0-9a-f]{64}" s))))
 
@@ -60,8 +65,8 @@
                fixed (= endpoint (:endpoint fixed))
                (= pokemon-db (:pokemon-db fixed)) (= platform-db (:platform-db fixed))
                (uuid-string? instance-id)
-               (opaque-db-id? pokemon-db pokemon-db-id)
-               (opaque-db-id? platform-db platform-db-id)
+               (valid-native-db-id? pokemon-db pokemon-db-id)
+               (valid-native-db-id? platform-db platform-db-id)
                (not= pokemon-db-id platform-db-id)
                (every? hex-secret? [access-key peer-secret token maintenance-token])
                (= 4 (count (set [access-key peer-secret token maintenance-token])))
@@ -158,7 +163,7 @@
 (defn- validate-db-identity! [conn db expected-name expected-id]
   ;; Actual Client Pro connection AND database values carry the full opaque ID.
   ;; A connection's cached :t is not the fresh database basis; never use it.
-  (need (and (opaque-db-id? expected-name expected-id)
+  (need (and (valid-native-db-id? expected-name expected-id)
              (= expected-name (:db-name conn) (:db-name db))
              (= expected-id (:database-id conn) (:database-id db)))
         :pro_database_identity_mismatch))

@@ -53,8 +53,10 @@ def _canonical(claim):
                                       "topology_sha256", "writer_container_id", "peer_container_id")))
     _need(claim["writer_container_id"] != claim["peer_container_id"])
     _need(claim["instance_id"] != claim["lease_id"])
-    _need(claim["pokemon_db_id"].startswith("odisseu-pokemon-"))
-    _need(claim["platform_db_id"].startswith("odisseu-platform-"))
+    _need(any(claim["pokemon_db_id"].startswith(prefix) and len(claim["pokemon_db_id"]) > len(prefix)
+              for prefix in ("odisseu-pokemon-", "odisseu-rehearsal-core-")))
+    _need(any(claim["platform_db_id"].startswith(prefix) and len(claim["platform_db_id"]) > len(prefix)
+              for prefix in ("odisseu-platform-", "odisseu-rehearsal-platform-")))
     return (json.dumps(claim, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n").encode("ascii")
 
 

@@ -75,6 +75,18 @@ class ClaimTests(unittest.TestCase):
             p.witness_pins(dict(receipt, claim=fixture(host_id="wrong")))
 
 
+    def test_restored_ids_bound_to_role(self):
+        core = "odisseu-rehearsal-core-original"
+        platform = "odisseu-rehearsal-platform-original"
+        for bad in (dict(pokemon_db_id=platform, platform_db_id=core),
+                    dict(pokemon_db_id="odisseu-rehearsal-core-")):
+            with self.assertRaises(p.ClaimRefused):
+                self.record(**bad)
+        receipt = self.record(pokemon_db_id=core, platform_db_id=platform)
+        pins = p.witness_pins(receipt)
+        self.assertEqual(pins["pokemon-db-id"], core)
+        self.assertEqual(pins["platform-db-id"], platform)
+
     def test_reader_waits_until_durable_writer(self):
         real_fsync = os.fsync
         entering = threading.Event()
