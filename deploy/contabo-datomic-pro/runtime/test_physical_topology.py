@@ -29,7 +29,7 @@ def container(role, cid, netids, storage_id, running=False, version=1):
             "Config": {"User": "10001:10001", "Env": env, "Entrypoint": ["/fixture"], "Cmd": [role]},
             "HostConfig": {"Privileged": False, "ReadonlyRootfs": True, "CapDrop": ["ALL"], "CapAdd": [],
                            "SecurityOpt": ["no-new-privileges:true"], "PortBindings": {}, "PublishAllPorts": False,
-                           "NetworkMode": "fixture-net", "PidMode": "", "IpcMode": "private", "UTSMode": "",
+                           "NetworkMode": next(iter(sorted(t.ROLE_NETS[role])), "none"), "PidMode": "", "IpcMode": "private", "UTSMode": "",
                            "VolumesFrom": [], "Devices": [], "DeviceRequests": [], "Links": [],
                            "DeviceCgroupRules": [], "Sysctls": {}, "Runtime": "runc",
                            "RestartPolicy": {"Name": "no"}, "Memory": 1024**3,
@@ -65,7 +65,7 @@ def setup(phase="prepared", version=1):
                              "mounts_sha256": t.digest(t._normalized_mounts(c, role, storage_id, version))}
                       for role, c in zip(roles, cs)}}
     if version == 2: plan["transport_material_sha256"] = hx("d")
-    n = [{"Id": netids[k], "Internal": True, "Driver": "bridge", "Scope": "local",
+    n = [{"Id": netids[k], "Name": k, "Internal": True, "Driver": "bridge", "Scope": "local",
           "Ingress": False, "Attachable": False, "EnableIPv6": False,
           "Containers": {c["Id"]: {"EndpointID": c["NetworkSettings"]["Networks"][k]["EndpointID"]} for c, role in zip(cs, roles) if c["State"]["Running"] and k in t.ROLE_NETS[role]}}
          for k in netids]
@@ -88,7 +88,7 @@ def setup_application(phase="prepared"):
     snap["containers"].append(n)
     cfg=n["Config"];plan["roles"]["node"]={"id":n["Id"],"image_id":n["Image"],"user":cfg["User"],"command_sha256":t.digest({"entrypoint":cfg["Entrypoint"],"cmd":cfg["Cmd"]}),"env_keys":sorted(x.split("=")[0] for x in cfg["Env"]),"env_sha256":t.digest(sorted(cfg["Env"])),"mounts_sha256":t.digest(t._normalized_mounts(n,"node",plan["storage_id"],2))}
     for name in ("app","egress"):
-        snap["networks"].append({"Id":nets[name],"Internal":name!="egress","Driver":"bridge","Scope":"local","Ingress":False,"Attachable":False,"EnableIPv6":False,"Containers":{c["Id"]:{"EndpointID":c["NetworkSettings"]["Networks"][name]["EndpointID"]} for c in (writer,n) if c["State"]["Running"] and name in c["NetworkSettings"]["Networks"]}})
+        snap["networks"].append({"Id":nets[name],"Name":name,"Internal":name!="egress","Driver":"bridge","Scope":"local","Ingress":False,"Attachable":False,"EnableIPv6":False,"Containers":{c["Id"]:{"EndpointID":c["NetworkSettings"]["Networks"][name]["EndpointID"]} for c in (writer,n) if c["State"]["Running"] and name in c["NetworkSettings"]["Networks"]}})
     receipt["claim"]["topology_sha256"]=t.digest(plan);receipt["sha256"]=hashlib.sha256(claim._canonical(receipt["claim"])).hexdigest()
     return plan,receipt,snap
 
@@ -124,16 +124,51 @@ class TopologyTests(unittest.TestCase):
         for bad in ("/etc/passwd","/run/secrets/bridge_http_token","/app/data/other.json"):
             with self.assertRaises(t.TopologyRefused):t._env_keys([e for e in cfg["Env"] if not e.startswith("ODISSEU_NODE_MAINTENANCE_FILE=")]+["ODISSEU_NODE_MAINTENANCE_FILE="+bad],"node",2)
         cfg["Cmd"].insert(1,"sh")
-        with self.assertRaises(t.TopologyRefused):t._role(node,"node",plan,plan["networks"],"prepared")
+        with self.assertRaises(t.TopologyRefused):t._role(node,"node",plan,plan["networks"],"prepared",{v:k for k,v in plan["networks"].items()})
 
     def test_foreign_optional_sysctls_and_hard_denial(self):
         plan,_,snap=setup_application()
         x=container("node",hx("9"),{"app":hx("d"),"egress":hx("0")},plan["storage_id"])
         # Foreign fixture has no protected mounts, network or access.
-        x["Mounts"]=[];x["HostConfig"].pop("Sysctls")
-        t._foreign(x,set(plan["networks"].values()),plan["storage_id"],{v["Name"]:v for v in snap["volumes"]})
+        x["Mounts"]=[];x["HostConfig"].pop("Sysctls");x["HostConfig"]["NetworkMode"]="other";x["NetworkSettings"]["Networks"]={"other":{"NetworkID":hx("9"),"EndpointID":""}}
+        t._foreign(x,set(plan["networks"].values()),plan["storage_id"],{v["Name"]:v for v in snap["volumes"]},set(plan["networks"]))
         x["HostConfig"]["Sysctls"]={"net.ipv4.ip_forward":"1"}
-        with self.assertRaises(t.TopologyRefused):t._foreign(x,set(plan["networks"].values()),plan["storage_id"],{v["Name"]:v for v in snap["volumes"]})
+        with self.assertRaises(t.TopologyRefused):t._foreign(x,set(plan["networks"].values()),plan["storage_id"],{v["Name"]:v for v in snap["volumes"]},set(plan["networks"]))
+
+    def test_never_started_network_ids_resolve_only_against_inspected_names(self):
+        def blank(snap):
+            for c in snap["containers"]:
+                if c["State"]["Status"] == "created":
+                    for n in c["NetworkSettings"]["Networks"].values():
+                        n.update(NetworkID="",EndpointID="",IPAddress="",GlobalIPv6Address="")
+        plan,receipt,snap=setup_application()
+        blank(snap)
+        self.assertEqual(t.verify_topology(plan,receipt,snap,"prepared")["status"],"TOPOLOGY_VERIFIED_NO_AUTHORITY")
+        for mutate in (
+            lambda s:s["containers"][-1]["NetworkSettings"]["Networks"].update(extra={"NetworkID":"","EndpointID":""}),
+            lambda s:s["containers"][-1]["NetworkSettings"]["Networks"].pop("app"),
+            lambda s:s["containers"][-1]["NetworkSettings"]["Networks"]["app"].update(IPAddress="10.0.0.2"),
+            lambda s:s["containers"][-1]["NetworkSettings"]["Networks"]["app"].update(EndpointID=hx("9")),
+            lambda s:s["containers"][-1]["NetworkSettings"]["Networks"]["app"].update(NetworkID=hx("9")),
+            lambda s:s["containers"][-1]["HostConfig"].update(NetworkMode="other"),
+            lambda s:s["networks"][-1].update(Name="other"),
+            lambda s:s["networks"][-1].update(Name="app"),
+            lambda s:s["containers"][-1]["State"].update(Status="exited"),
+        ):
+            plan,receipt,snap=setup_application();blank(snap);mutate(snap)
+            with self.assertRaises(t.TopologyRefused):t.verify_topology(plan,receipt,snap,"prepared")
+        plan,receipt,snap=setup_application("active")
+        snap["containers"][-1]["NetworkSettings"]["Networks"]["app"]["NetworkID"]=""
+        with self.assertRaises(t.TopologyRefused):t.verify_topology(plan,receipt,snap,"active")
+
+    def test_foreign_blank_network_id_cannot_hide_protected_membership(self):
+        for primary_only in (False,True):
+            plan,receipt,snap=setup_application()
+            foreign=copy.deepcopy(snap["containers"][-1]);foreign["Id"]=hx("9");foreign["Mounts"]=[]
+            foreign["HostConfig"]["NetworkMode"]="app" if primary_only else "other"
+            foreign["NetworkSettings"]["Networks"]={} if primary_only else {"app":{"NetworkID":"","EndpointID":""}}
+            snap["containers"].append(foreign)
+            with self.assertRaises(t.TopologyRefused):t.verify_topology(plan,receipt,snap,"prepared")
 
     def test_application_isolated_internal_and_egress(self):
         for phase in ("prepared","active"):
@@ -170,6 +205,7 @@ class TopologyTests(unittest.TestCase):
         foreign = copy.deepcopy(snapshot["containers"][4])
         foreign["Id"] = hx("6")
         foreign["NetworkSettings"]["Networks"] = {"other": {"NetworkID": hx("7"), "EndpointID": ""}}
+        foreign["HostConfig"]["NetworkMode"] = "other"
         foreign["Mounts"] = [{"Type": "bind", "Source": "/opt/isolated-synthetic-fixture/a",
                               "Destination": "/data", "RW": True, "Propagation": "rprivate"}]
         snapshot["containers"].append(foreign)
@@ -207,6 +243,7 @@ class TopologyTests(unittest.TestCase):
         with self.assertRaises(t.TopologyRefused):
             t.verify_topology(plan, receipt, snapshot, "prepared")
         foreign["NetworkSettings"]["Networks"] = {"other": {"NetworkID": hx("7"), "EndpointID": ""}}
+        foreign["HostConfig"]["NetworkMode"] = "other"
         # Same protected root parent mount is still refused even when stopped.
         foreign["Mounts"] = [{"Type": "bind", "Source": "/opt", "Destination": "/outside", "RW": False, "Propagation": "rprivate"}]
         with self.assertRaises(t.TopologyRefused):
