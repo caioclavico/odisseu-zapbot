@@ -6,6 +6,7 @@ The plan must be independently reviewed and bound to the existing durable
 claim. A successful inventory is not a source fence or import proof.
 """
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -457,6 +458,50 @@ def _json_unique(pairs):
     return result
 
 
+class _LocalDockerInspect(http.client.HTTPConnection):
+    """Only a root-validated Unix socket; no TCP, proxy or caller endpoint."""
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(SOCKET)
+
+
+def _inspect_one_container(cid, deadline):
+    need(sha(cid) and time.monotonic() < deadline)
+    conn = _LocalDockerInspect("localhost", timeout=min(3, deadline-time.monotonic()))
+    try:
+        # Fixed read-only endpoint, exact full ID from the validated inventory.
+        conn.request("GET", "/containers/" + cid + "/json", headers={"Connection":"close"})
+        response = conn.getresponse()
+        need(response.status == 200)
+        raw = response.read(1024*1024+1)
+        need(0 < len(raw) <= 1024*1024 and time.monotonic() < deadline)
+        row = json.loads(raw, object_pairs_hook=_json_unique)
+        need(isinstance(row, dict) and row["Id"] == cid)
+        return row, len(raw)
+    finally:
+        conn.close()
+
+
+def _inspect_containers_local(ids):
+    # Preserve the exact full inventory and aggregate bound; do not cache
+    # configuration, skip stopped containers, or trust name/label filters.
+    need(os.geteuid() == 0 and 1 <= len(ids) <= 128 and len(set(ids)) == len(ids)
+         and all(sha(x) for x in ids))
+    st=os.stat(SOCKET)
+    need(stat.S_ISSOCK(st.st_mode) and st.st_uid == 0 and not (st.st_mode & 0o007))
+    need(not any(k.startswith(("DOCKER_", "COMPOSE_")) for k in os.environ))
+    deadline = time.monotonic()+10
+    rows=[]; total=0
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for row,size in pool.map(lambda cid: _inspect_one_container(cid,deadline),ids):
+            total+=size
+            need(total<=INSPECT_MAX and time.monotonic()<deadline)
+            rows.append(row)
+    need(len(rows)==len(ids) and {x["Id"] for x in rows}==set(ids))
+    return rows
+
+
 def collect_local_inventory(plan):
     """Future root-only collector, exactly list/inspect; not invoked by tests or CLI.
 
@@ -474,7 +519,7 @@ def collect_local_inventory(plan):
         def read_containers():
             ids = _docker_read(["container", "ls", "-a", "-q", "--no-trunc"]).decode("ascii").splitlines()
             need(1 <= len(ids) <= 128 and len(set(ids)) == len(ids) and all(sha(x) for x in ids))
-            rows = json.loads(_docker_read(["container", "inspect", *ids]), object_pairs_hook=_json_unique)
+            rows = _inspect_containers_local(ids)
             need(isinstance(rows, list) and {x["Id"] for x in rows} == set(ids))
             return rows
         def read_volumes():

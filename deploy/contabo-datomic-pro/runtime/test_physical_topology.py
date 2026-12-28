@@ -281,8 +281,6 @@ class TopologyTests(unittest.TestCase):
                 return b"/var/lib/docker\n"
             if args[:2] == ["container", "ls"]:
                 return ("\n".join(ids)+"\n").encode()
-            if args[:2] == ["container", "inspect"]:
-                return json.dumps(snapshot["containers"]).encode()
             if args[:2] == ["network", "inspect"]:
                 return json.dumps(snapshot["networks"]).encode()
             if args == ["volume", "ls", "-q"]:
@@ -290,17 +288,21 @@ class TopologyTests(unittest.TestCase):
             if args[:2] == ["volume", "inspect"]:
                 return json.dumps(snapshot["volumes"]).encode()
             raise AssertionError("unexpected docker command")
+        def inspect(expected):
+            self.assertEqual(expected,ids)
+            self.assertIn(["container","ls","-a","-q","--no-trunc"],cmds)
+            return snapshot["containers"]
         with patch.object(t, "_docker_read", side_effect=docker), \
+             patch.object(t, "_inspect_containers_local", side_effect=inspect) as direct, \
              patch.object(Path, "resolve", autospec=True, side_effect=lambda p, **_: p), \
              patch.object(Path, "read_text", return_value=plan["host_boot_id"]+"\n"), \
              patch.object(t.socket, "gethostname", return_value=plan["host_id"]):
             collected = t.collect_local_inventory(plan)
         self.assertEqual(t.verify_topology(plan, receipt, collected, "prepared")["status"], "TOPOLOGY_VERIFIED_NO_AUTHORITY")
         self.assertCountEqual(cmds, [["info", "--format", "{{.DockerRootDir}}"], ["container", "ls", "-a", "-q", "--no-trunc"],
-                                ["container", "inspect", *ids],
                                 ["network", "inspect", *plan["networks"].values()],
                                 ["volume", "ls", "-q"], ["volume", "inspect", plan["storage_id"]]])
-        self.assertLess(cmds.index(["container", "ls", "-a", "-q", "--no-trunc"]), cmds.index(["container", "inspect", *ids]))
+        direct.assert_called_once_with(ids)
         self.assertLess(cmds.index(["volume", "ls", "-q"]), cmds.index(["volume", "inspect", plan["storage_id"]]))
 
 
