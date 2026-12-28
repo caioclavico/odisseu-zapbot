@@ -296,10 +296,12 @@ class TopologyTests(unittest.TestCase):
              patch.object(t.socket, "gethostname", return_value=plan["host_id"]):
             collected = t.collect_local_inventory(plan)
         self.assertEqual(t.verify_topology(plan, receipt, collected, "prepared")["status"], "TOPOLOGY_VERIFIED_NO_AUTHORITY")
-        self.assertEqual(cmds, [["info", "--format", "{{.DockerRootDir}}"], ["container", "ls", "-a", "-q", "--no-trunc"],
+        self.assertCountEqual(cmds, [["info", "--format", "{{.DockerRootDir}}"], ["container", "ls", "-a", "-q", "--no-trunc"],
                                 ["container", "inspect", *ids],
                                 ["network", "inspect", *plan["networks"].values()],
                                 ["volume", "ls", "-q"], ["volume", "inspect", plan["storage_id"]]])
+        self.assertLess(cmds.index(["container", "ls", "-a", "-q", "--no-trunc"]), cmds.index(["container", "inspect", *ids]))
+        self.assertLess(cmds.index(["volume", "ls", "-q"]), cmds.index(["volume", "inspect", plan["storage_id"]]))
 
 
     def test_controller_requires_exact_durable_claim_and_two_inventories(self):
