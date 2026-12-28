@@ -162,7 +162,12 @@ def _env_keys(env, role, version=1):
     for e in env:
         k, val = e.split("=", 1)
         if k.endswith("_FILE"):
-            need(val in {"/run/secrets/" + name for name in _role_secrets(role, version)})
+            # The durable maintenance marker is data, not a credential.
+            # Admit only the exact Node path already inside its pinned mount.
+            if role == "node" and k == "ODISSEU_NODE_MAINTENANCE_FILE":
+                need(val == "/app/data/a6-maintenance.json")
+            else:
+                need(val in {"/run/secrets/" + name for name in _role_secrets(role, version)})
         if k in {"ODISSEU_WHATSAPP_ENABLED", "WHATSAPP_ENABLED", "WA_ENABLED"}:
             need(val in {"0", "false", "off"})
     return sorted(keys)
@@ -218,8 +223,13 @@ def _role(container, role, plan, networks, phase):
     cfg, host, state = container["Config"], container["HostConfig"], container["State"]
     need(cfg["User"] == expected["user"] and re.fullmatch(r"[1-9][0-9]*:[1-9][0-9]*", cfg["User"]))
     if role == "node":
-        need(cfg["User"] == "1000:1000" and cfg["Entrypoint"] == ["/usr/bin/tini", "--"]
-             and cfg["Cmd"] == ["node", "/app/src/js/runtime/contabo-supervised-node.cjs"])
+        # Docker create --entrypoint accepts a single executable, so the
+        # exact same argv may be serialized in these two equivalent forms.
+        need(cfg["User"] == "1000:1000" and (
+            (cfg["Entrypoint"] == ["/usr/bin/tini", "--"] and
+             cfg["Cmd"] == ["node", "/app/src/js/runtime/contabo-supervised-node.cjs"]) or
+            (cfg["Entrypoint"] == ["/usr/bin/tini"] and
+             cfg["Cmd"] == ["--", "node", "/app/src/js/runtime/contabo-supervised-node.cjs"])))
     need(digest({"entrypoint": cfg["Entrypoint"], "cmd": cfg["Cmd"]}) == expected["command_sha256"])
     need(_env_keys(cfg["Env"], role, plan["version"]) == expected["env_keys"] and digest(sorted(cfg["Env"])) == expected["env_sha256"])
     need(host["Privileged"] is False and host["ReadonlyRootfs"] is True)
@@ -241,7 +251,7 @@ def _role(container, role, plan, networks, phase):
     need(all(host[k] != "host" and not str(host[k]).startswith("container:") for k in ("PidMode", "IpcMode", "UTSMode")))
     need(not host["VolumesFrom"])
     need(not host["Devices"] and not host["DeviceRequests"] and not host["Links"]
-         and not host["DeviceCgroupRules"] and not host["Sysctls"] and host["Runtime"] in {"", "runc"})
+         and not host["DeviceCgroupRules"] and not host.get("Sysctls") and host["Runtime"] in {"", "runc"})
     need(host["RestartPolicy"]["Name"] in {"", "no"})
     need(type(host["Memory"]) is int and host["Memory"] > 0
          and type(host["NanoCpus"]) is int and host["NanoCpus"] > 0
@@ -278,7 +288,7 @@ def _foreign(container, protected_networks, storage_id, volumes):
     need(all(host[k] != "host" and not str(host[k]).startswith("container:") for k in ("PidMode", "IpcMode", "UTSMode")))
     need(not host["VolumesFrom"])
     need(not host["Devices"] and not host["DeviceRequests"] and not host["DeviceCgroupRules"]
-         and not host["Sysctls"] and host["Runtime"] in {"", "runc"})
+         and not host.get("Sysctls") and host["Runtime"] in {"", "runc"})
     need(not any("unconfined" in x for x in host["SecurityOpt"] or []))
     for m in container["Mounts"]:
         typ = m["Type"]

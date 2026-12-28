@@ -102,6 +102,39 @@ class TopologyTests(unittest.TestCase):
         self.assertNotIn("lease", proof)
         return plan, receipt, snapshot
 
+    def test_docker_omits_empty_optional_sysctls(self):
+        for phase in ("prepared","active"):
+            plan,receipt,snap=setup_application(phase)
+            for x in snap["containers"]:
+                x["HostConfig"].pop("Sysctls")
+            self.assertEqual(t.verify_topology(plan,receipt,snap,phase)["status"],"TOPOLOGY_VERIFIED_NO_AUTHORITY")
+            # Any sysctl, even seemingly benign, is still outside the contract.
+            snap["containers"][0]["HostConfig"]["Sysctls"]={"net.ipv4.ip_forward":"1"}
+            with self.assertRaises(t.TopologyRefused):t.verify_topology(plan,receipt,snap,phase)
+
+    def test_exact_node_maintenance_path_and_equivalent_tini_argv(self):
+        plan,receipt,snap=setup_application()
+        node=snap["containers"][-1];cfg=node["Config"]
+        cfg["Env"].append("ODISSEU_NODE_MAINTENANCE_FILE=/app/data/a6-maintenance.json")
+        cfg["Entrypoint"]=["/usr/bin/tini"];cfg["Cmd"]=["--","node","/app/src/js/runtime/contabo-supervised-node.cjs"]
+        spec=plan["roles"]["node"]
+        spec.update(env_keys=sorted(e.split("=",1)[0] for e in cfg["Env"]),env_sha256=t.digest(sorted(cfg["Env"])),command_sha256=t.digest({"entrypoint":cfg["Entrypoint"],"cmd":cfg["Cmd"]}))
+        receipt["claim"]["topology_sha256"]=t.digest(plan);receipt["sha256"]=hashlib.sha256(claim._canonical(receipt["claim"])).hexdigest()
+        self.assertEqual(t.verify_topology(plan,receipt,snap,"prepared")["status"],"TOPOLOGY_VERIFIED_NO_AUTHORITY")
+        for bad in ("/etc/passwd","/run/secrets/bridge_http_token","/app/data/other.json"):
+            with self.assertRaises(t.TopologyRefused):t._env_keys([e for e in cfg["Env"] if not e.startswith("ODISSEU_NODE_MAINTENANCE_FILE=")]+["ODISSEU_NODE_MAINTENANCE_FILE="+bad],"node",2)
+        cfg["Cmd"].insert(1,"sh")
+        with self.assertRaises(t.TopologyRefused):t._role(node,"node",plan,plan["networks"],"prepared")
+
+    def test_foreign_optional_sysctls_and_hard_denial(self):
+        plan,_,snap=setup_application()
+        x=container("node",hx("9"),{"app":hx("d"),"egress":hx("0")},plan["storage_id"])
+        # Foreign fixture has no protected mounts, network or access.
+        x["Mounts"]=[];x["HostConfig"].pop("Sysctls")
+        t._foreign(x,set(plan["networks"].values()),plan["storage_id"],{v["Name"]:v for v in snap["volumes"]})
+        x["HostConfig"]["Sysctls"]={"net.ipv4.ip_forward":"1"}
+        with self.assertRaises(t.TopologyRefused):t._foreign(x,set(plan["networks"].values()),plan["storage_id"],{v["Name"]:v for v in snap["volumes"]})
+
     def test_application_isolated_internal_and_egress(self):
         for phase in ("prepared","active"):
             plan,receipt,snap=setup_application(phase);self.assertEqual(t.verify_topology(plan,receipt,snap,phase)["status"],"TOPOLOGY_VERIFIED_NO_AUTHORITY")
