@@ -104,8 +104,11 @@
              :instance-id (:instance-id pins) :maintenance-dir "/state"
              :access-key (secret "peer_access") :peer-secret (secret "peer_secret")
              :token (secret "bridge_http_token") :maintenance-token (secret "bridge_maintenance_token")}]
-    {:pins pins :public public :config cfg
-     :read-frame #(bounded-file (path "/witness/frame.edn") 8192)}))
+    (let [marker (path "/witness/application-bridge.txt")
+          app? (Files/exists marker nofollow)
+          _ (when app? (need! (= "ODISSEU_APP_BRIDGE_V1\n" (String. ^bytes (bounded-file marker 64) StandardCharsets/UTF_8))))]
+      {:pins pins :public public :config (cond-> cfg app? (assoc :application-bridge true))
+     :read-frame #(bounded-file (path "/witness/frame.edn") 8192)})))
 
 (defn- start-supervised! [{:keys [pins public config read-frame]}]
   (need! (= :contabo-mtls (:scope config)))

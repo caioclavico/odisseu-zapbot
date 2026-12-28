@@ -111,7 +111,7 @@ def _listeners(pid):
             if len(cells) < 10 or cells[3] != "0A":
                 continue
             addr, port = cells[1].split(":")
-            if int(port, 16) in (8998, 8443):
+            if int(port, 16) in (8998, 8443, 18090):
                 rows.append((family, addr, int(port, 16), cells[9]))
     return rows
 
@@ -142,6 +142,14 @@ def verify_kernel(snapshot, plan):
         ("writer", {("tcp", "0100007F", 8998): "writer-tunnel"}),
     ):
         rows = _listeners(pids[role])
+        if role == "writer" and "node" in plan["roles"]:
+            # The first signed frame admits the writer, so HTTP may not yet
+            # exist. Once open, only that writer may own its private listener.
+            app_rows=[row for row in rows if row[2]==18090]
+            need(len(app_rows)<=1)
+            if app_rows:
+                row=app_rows[0];need(row[:2] in {("tcp","00000000"),("tcp6","00000000000000000000000000000000")})
+                expected=dict(expected);expected[row[:3]]="writer"
         need(len(rows) == len(expected))
         need({x[:3] for x in rows} == set(expected))
         for row in rows:

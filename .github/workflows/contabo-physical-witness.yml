@@ -5,6 +5,8 @@ on:
     paths:
       - 'src/clj/odisseu/bridge/host_witness.clj'
       - 'src/clj/odisseu/bridge/pro_runtime.clj'
+      - 'src/js/runtime/contabo-supervised-node.cjs'
+      - 'test/js/runtime/contabo-supervised-node.test.cjs'
       - 'test/clj/pokemon/tests/host_witness_test.clj'
       - 'test/clj/pokemon/tests/pro_supervised_test.clj'
       - 'src/clj/odisseu/bridge/pro_supervised.clj'
@@ -30,6 +32,8 @@ on:
     paths:
       - 'src/clj/odisseu/bridge/host_witness.clj'
       - 'src/clj/odisseu/bridge/pro_runtime.clj'
+      - 'src/js/runtime/contabo-supervised-node.cjs'
+      - 'test/js/runtime/contabo-supervised-node.test.cjs'
       - 'test/clj/pokemon/tests/host_witness_test.clj'
       - 'test/clj/pokemon/tests/pro_supervised_test.clj'
       - 'src/clj/odisseu/bridge/pro_supervised.clj'
@@ -73,6 +77,8 @@ jobs:
       - name: Signed witness and actual frozen synthetic composition
         run: |
           clojure -J-Xmx1024m -M -e "(require 'pokemon.tests.host-witness-test 'pokemon.tests.pro-runtime-test 'pokemon.tests.pro-supervised-test)(let [r (clojure.test/run-tests 'pokemon.tests.host-witness-test 'pokemon.tests.pro-runtime-test 'pokemon.tests.pro-supervised-test)] (shutdown-agents) (System/exit (+ (:fail r) (:error r))))"
+      - name: Node transport admission and fail-closed witness
+        run: node --test test/js/runtime/contabo-supervised-node.test.cjs
       - name: Durable claim, no authority
         run: |
           cd deploy/contabo-datomic-pro/runtime

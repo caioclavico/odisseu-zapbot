@@ -79,6 +79,20 @@ def setup(phase="prepared", version=1):
                                         "Options": None, "Mountpoint": t.volume_path(storage_id)}]}
 
 
+def setup_application(phase="prepared"):
+    plan, receipt, snap=setup(phase,2)
+    nets={**plan["networks"],"app":hx("e"),"egress":hx("f")};plan["networks"]=nets
+    active=phase=="active"
+    writer=snap["containers"][3];writer["NetworkSettings"]["Networks"]["app"]={"NetworkID":nets["app"],"EndpointID":t.digest([writer["Id"],"app"]) if active else ""}
+    n=container("node",hx("8"),nets,plan["storage_id"],active,2);n["Config"].update(User="1000:1000",Entrypoint=["/usr/bin/tini","--"],Cmd=["node","/app/src/js/runtime/contabo-supervised-node.cjs"],Env=["APP_ENV=production","POKEMON_JVM_URL=http://odisseu-a6-jvm:18090","PLATFORM_JVM_URL=http://odisseu-a6-jvm:18090","POKEMON_ADAPTER=jvm","PLATFORM_ADAPTER=datomic","POKEMON_JVM_ALLOW_DOCKER_HOST=true","PLATFORM_JVM_ALLOW_PRIVATE_HOST=true","WHATSAPP_TRANSPORT=disabled","WWEBJS_DATA_PATH=/app/.wwebjs_auth_a6_cutover","WWEBJS_CLIENT_ID=core","ALLOW_ALL_GROUPS=true","STAGING_ALLOW_QR=0","STAGING_BOOTSTRAP_GROUP=0","RELEASE_ANNOUNCER_ENABLED=false","HOME=/tmp","XDG_CACHE_HOME=/tmp/odisseu-cache","XDG_CONFIG_HOME=/tmp/odisseu-config"])
+    snap["containers"].append(n)
+    cfg=n["Config"];plan["roles"]["node"]={"id":n["Id"],"image_id":n["Image"],"user":cfg["User"],"command_sha256":t.digest({"entrypoint":cfg["Entrypoint"],"cmd":cfg["Cmd"]}),"env_keys":sorted(x.split("=")[0] for x in cfg["Env"]),"env_sha256":t.digest(sorted(cfg["Env"])),"mounts_sha256":t.digest(t._normalized_mounts(n,"node",plan["storage_id"],2))}
+    for name in ("app","egress"):
+        snap["networks"].append({"Id":nets[name],"Internal":name!="egress","Driver":"bridge","Scope":"local","Ingress":False,"Attachable":False,"EnableIPv6":False,"Containers":{c["Id"]:{"EndpointID":c["NetworkSettings"]["Networks"][name]["EndpointID"]} for c in (writer,n) if c["State"]["Running"] and name in c["NetworkSettings"]["Networks"]}})
+    receipt["claim"]["topology_sha256"]=t.digest(plan);receipt["sha256"]=hashlib.sha256(claim._canonical(receipt["claim"])).hexdigest()
+    return plan,receipt,snap
+
+
 class TopologyTests(unittest.TestCase):
     def check(self, phase="prepared"):
         plan, receipt, snapshot = setup(phase)
@@ -87,6 +101,13 @@ class TopologyTests(unittest.TestCase):
         self.assertEqual(proof["topology_sha256"], receipt["claim"]["topology_sha256"])
         self.assertNotIn("lease", proof)
         return plan, receipt, snapshot
+
+    def test_application_isolated_internal_and_egress(self):
+        for phase in ("prepared","active"):
+            plan,receipt,snap=setup_application(phase);self.assertEqual(t.verify_topology(plan,receipt,snap,phase)["status"],"TOPOLOGY_VERIFIED_NO_AUTHORITY")
+        for mutate in (lambda p,s:s["containers"][-1]["NetworkSettings"]["Networks"].update(storage={"NetworkID":p["networks"]["storage"],"EndpointID":""}),lambda p,s:s["containers"][-1]["Config"]["Env"].append("WHATSAPP_TRANSPORT=enabled"),lambda p,s:s["containers"][-1]["Mounts"].append({"Type":"bind","Source":"/opt/odisseu-contabo-production/secrets/datomic_password","Destination":"/run/secrets/datomic_password","Propagation":"rprivate","RW":False}),lambda p,s:s["containers"][-1]["HostConfig"].update(PortBindings={"3001/tcp":[{"HostPort":"3001"}]}),lambda p,s:s["networks"][-2].update(Internal=False)):
+            plan,receipt,snap=setup_application();mutate(plan,snap)
+            with self.assertRaises(t.TopologyRefused):t.verify_topology(plan,receipt,snap,"prepared")
 
     def test_mtls_topology_prepared_and_active(self):
         for phase in ("prepared", "active"):

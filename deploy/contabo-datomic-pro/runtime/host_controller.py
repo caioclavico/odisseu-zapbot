@@ -160,7 +160,7 @@ def run():
         # Allow receiver's permanent revoke and drain; unknown in-flight
         # commits must be reconciled separately before source rollback.
         time.sleep(12)
-        for role in ("writer","writer-tunnel","peer-tunnel","peer","native-reader"):
+        for role in (("node",) if "node" in plan["roles"] else ()) + ("writer","writer-tunnel","peer-tunnel","peer","native-reader"):
             try:_stop_exact(plan,role)
             except BaseException:print("HOST_FENCE_STOP_UNCONFIRMED",role,flush=True)
     print("HOST_CONTROLLER_FENCED_NO_RELEASE",flush=True)
