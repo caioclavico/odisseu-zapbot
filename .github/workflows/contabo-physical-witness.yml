@@ -6,6 +6,8 @@ on:
       - 'src/clj/odisseu/bridge/host_witness.clj'
       - 'src/clj/odisseu/bridge/pro_runtime.clj'
       - 'test/clj/pokemon/tests/host_witness_test.clj'
+      - 'test/clj/pokemon/tests/pro_supervised_test.clj'
+      - 'src/clj/odisseu/bridge/pro_supervised.clj'
       - 'test/clj/pokemon/tests/pro_runtime_test.clj'
       - 'deploy/contabo-datomic-pro/runtime/physical_claim.py'
       - 'deploy/contabo-datomic-pro/runtime/test_physical_claim.py'
@@ -21,6 +23,8 @@ on:
       - 'src/clj/odisseu/bridge/host_witness.clj'
       - 'src/clj/odisseu/bridge/pro_runtime.clj'
       - 'test/clj/pokemon/tests/host_witness_test.clj'
+      - 'test/clj/pokemon/tests/pro_supervised_test.clj'
+      - 'src/clj/odisseu/bridge/pro_supervised.clj'
       - 'test/clj/pokemon/tests/pro_runtime_test.clj'
       - 'deploy/contabo-datomic-pro/runtime/physical_claim.py'
       - 'deploy/contabo-datomic-pro/runtime/test_physical_claim.py'
@@ -52,7 +56,7 @@ jobs:
           sudo /tmp/linux-install.sh
       - name: Signed witness and actual frozen synthetic composition
         run: |
-          clojure -J-Xmx1024m -M -e "(require 'pokemon.tests.host-witness-test 'pokemon.tests.pro-runtime-test)(let [r (clojure.test/run-tests 'pokemon.tests.host-witness-test 'pokemon.tests.pro-runtime-test)] (shutdown-agents) (System/exit (+ (:fail r) (:error r))))"
+          clojure -J-Xmx1024m -M -e "(require 'pokemon.tests.host-witness-test 'pokemon.tests.pro-runtime-test 'pokemon.tests.pro-supervised-test)(let [r (clojure.test/run-tests 'pokemon.tests.host-witness-test 'pokemon.tests.pro-runtime-test 'pokemon.tests.pro-supervised-test)] (shutdown-agents) (System/exit (+ (:fail r) (:error r))))"
       - name: Durable claim, no authority
         run: |
           cd deploy/contabo-datomic-pro/runtime
