@@ -142,6 +142,14 @@ def verify_kernel(snapshot, plan):
         ("writer", {("tcp", "0100007F", 8998): "writer-tunnel"}),
     ):
         rows = _listeners(pids[role])
+        # Linux /proc/net/tcp6 uses native-endian 32-bit words. Java can
+        # bind IPv4 127.0.0.1 as ::ffff:127.0.0.1. Accept only that exact
+        # mapped loopback for the peer, never IPv6 wildcard or other address.
+        mapped_loopback = ("tcp6", "0000000000000000FFFF00000100007F", 8998)
+        if role == "peer" and any(row[:3] == mapped_loopback for row in rows):
+            expected = dict(expected)
+            del expected[("tcp", "0100007F", 8998)]
+            expected[mapped_loopback] = "peer"
         if role == "writer" and "node" in plan["roles"]:
             # The first signed frame admits the writer, so HTTP may not yet
             # exist. Once open, only that writer may own its private listener.

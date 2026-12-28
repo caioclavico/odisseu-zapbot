@@ -29,6 +29,27 @@ class MtlsMaterialTests(unittest.TestCase):
              patch.object(m,"_listeners",side_effect=lambda p:listeners[p]), \
              patch.object(m,"_owns",side_effect=lambda p,i:(i,p) in owner):
             m.verify_kernel(snap,plan)
+            mapped = ("tcp6", "0000000000000000FFFF00000100007F", 8998, "111")
+            listeners[pids["peer"]][0] = mapped
+            m.verify_kernel(snap,plan)
+            # Same port, but wildcard, IPv6 loopback, or different mapped IP are not equivalent.
+            for addr in ("0"*32, "00000000000000000000000001000000",
+                         "0000000000000000FFFF00000200007F",
+                         "0000000000000000FFFF000000000000"):
+                listeners[pids["peer"]][0] = ("tcp6",addr,8998,"111")
+                with self.assertRaises(ValueError): m.verify_kernel(snap,plan)
+            listeners[pids["peer"]][0] = mapped
+            owner.remove(("111",pids["peer"]))
+            owner.add(("111",pids["peer-tunnel"]))
+            with self.assertRaises(ValueError): m.verify_kernel(snap,plan)
+            owner.remove(("111",pids["peer-tunnel"]))
+            owner.add(("111",pids["peer"]))
+            listeners[pids["peer"]].append(("tcp","0100007F",8998,"444"))
+            with self.assertRaises(ValueError): m.verify_kernel(snap,plan)
+            listeners[pids["peer"]].pop()
+            listeners[pids["writer"]][0] = ("tcp6",mapped[1],8998,"333")
+            with self.assertRaises(ValueError): m.verify_kernel(snap,plan)
+            listeners[pids["writer"]][0] = ("tcp","0100007F",8998,"333")
             listeners[pids["peer"]][0] = ("tcp","00000000",8998,"111")
             with self.assertRaises(ValueError): m.verify_kernel(snap,plan)
             listeners[pids["peer"]][0] = ("tcp","0100007F",8998,"111")
