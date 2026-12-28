@@ -162,7 +162,12 @@ def _env_keys(env, role, version=1):
     for e in env:
         k, val = e.split("=", 1)
         if k.endswith("_FILE"):
-            need(val in {"/run/secrets/" + name for name in _role_secrets(role, version)})
+            # The durable maintenance marker is data, not a credential.
+            # Admit only the exact Node path already inside its pinned mount.
+            if role == "node" and k == "ODISSEU_NODE_MAINTENANCE_FILE":
+                need(val == "/app/data/a6-maintenance.json")
+            else:
+                need(val in {"/run/secrets/" + name for name in _role_secrets(role, version)})
         if k in {"ODISSEU_WHATSAPP_ENABLED", "WHATSAPP_ENABLED", "WA_ENABLED"}:
             need(val in {"0", "false", "off"})
     return sorted(keys)
@@ -212,14 +217,19 @@ def _normalized_mounts(container, role, storage_id, version=1):
     return sorted(result, key=lambda v: v["target"])
 
 
-def _role(container, role, plan, networks, phase):
+def _role(container, role, plan, networks, phase, network_names):
     expected = plan["roles"][role]
     need(container["Id"] == expected["id"] and container["Image"] == expected["image_id"])
     cfg, host, state = container["Config"], container["HostConfig"], container["State"]
     need(cfg["User"] == expected["user"] and re.fullmatch(r"[1-9][0-9]*:[1-9][0-9]*", cfg["User"]))
     if role == "node":
-        need(cfg["User"] == "1000:1000" and cfg["Entrypoint"] == ["/usr/bin/tini", "--"]
-             and cfg["Cmd"] == ["node", "/app/src/js/runtime/contabo-supervised-node.cjs"])
+        # Docker create --entrypoint accepts a single executable, so the
+        # exact same argv may be serialized in these two equivalent forms.
+        need(cfg["User"] == "1000:1000" and (
+            (cfg["Entrypoint"] == ["/usr/bin/tini", "--"] and
+             cfg["Cmd"] == ["node", "/app/src/js/runtime/contabo-supervised-node.cjs"]) or
+            (cfg["Entrypoint"] == ["/usr/bin/tini"] and
+             cfg["Cmd"] == ["--", "node", "/app/src/js/runtime/contabo-supervised-node.cjs"])))
     need(digest({"entrypoint": cfg["Entrypoint"], "cmd": cfg["Cmd"]}) == expected["command_sha256"])
     need(_env_keys(cfg["Env"], role, plan["version"]) == expected["env_keys"] and digest(sorted(cfg["Env"])) == expected["env_sha256"])
     need(host["Privileged"] is False and host["ReadonlyRootfs"] is True)
@@ -241,14 +251,30 @@ def _role(container, role, plan, networks, phase):
     need(all(host[k] != "host" and not str(host[k]).startswith("container:") for k in ("PidMode", "IpcMode", "UTSMode")))
     need(not host["VolumesFrom"])
     need(not host["Devices"] and not host["DeviceRequests"] and not host["Links"]
-         and not host["DeviceCgroupRules"] and not host["Sysctls"] and host["Runtime"] in {"", "runc"})
+         and not host["DeviceCgroupRules"] and not host.get("Sysctls") and host["Runtime"] in {"", "runc"})
     need(host["RestartPolicy"]["Name"] in {"", "no"})
     need(type(host["Memory"]) is int and host["Memory"] > 0
          and type(host["NanoCpus"]) is int and host["NanoCpus"] > 0
          and type(host["PidsLimit"]) is int and 1 <= host["PidsLimit"] <= 512)
     need(set((host["Tmpfs"] or {}).keys()).issubset(ROLE_TMPFS[role]))
-    netids = {x["NetworkID"] for x in container["NetworkSettings"]["Networks"].values()}
-    need(netids == {networks[n] for n in _role_nets(role,plan)})
+    # Docker reports configured network names but empty NetworkID/EndpointID
+    # for never-started containers. Resolve those names only against the
+    # independently inspected, ID-pinned networks, never a caller alias.
+    expected_ids = {networks[n] for n in _role_nets(role,plan)}
+    expected_names = {network_names[n]: n for n in expected_ids}
+    attachments = container["NetworkSettings"]["Networks"]
+    need(set(attachments) == set(expected_names))
+    if expected_ids:
+        need(host["NetworkMode"] in expected_ids or host["NetworkMode"] in expected_names)
+    for name, attachment in attachments.items():
+        if attachment["NetworkID"] == "":
+            need(phase == "prepared" and state["Status"] == "created" and
+                 state["Running"] is False and state["Pid"] == 0 and
+                 attachment["EndpointID"] == "" and
+                 all(attachment.get(field, "") == "" for field in
+                     ("IPAddress", "GlobalIPv6Address", "Gateway", "IPv6Gateway")))
+        else:
+            need(attachment["NetworkID"] == expected_names[name])
     ports = container["NetworkSettings"]["Ports"] or {}
     need(all(v is None or v == [] for v in ports.values()))
     running = (role in {"postgres", "transactor"} or
@@ -268,17 +294,19 @@ def _role(container, role, plan, networks, phase):
     need(digest(_normalized_mounts(container, role, plan["storage_id"], plan["version"])) == expected["mounts_sha256"])
 
 
-def _foreign(container, protected_networks, storage_id, volumes):
+def _foreign(container, protected_networks, storage_id, volumes, protected_names):
     """Even stopped foreign holders cannot retain protected mounts/networks."""
     host = container["HostConfig"]
     networks = container["NetworkSettings"]["Networks"]
     need(not ({x["NetworkID"] for x in networks.values()} & protected_networks))
+    need(not (set(networks) & protected_names))
+    need(host["NetworkMode"] not in protected_networks and host["NetworkMode"] not in protected_names)
     need(host["Privileged"] is False and _safe_caps(host["CapAdd"] or []))
     need(host["NetworkMode"] != "host" and not str(host["NetworkMode"]).startswith("container:"))
     need(all(host[k] != "host" and not str(host[k]).startswith("container:") for k in ("PidMode", "IpcMode", "UTSMode")))
     need(not host["VolumesFrom"])
     need(not host["Devices"] and not host["DeviceRequests"] and not host["DeviceCgroupRules"]
-         and not host["Sysctls"] and host["Runtime"] in {"", "runc"})
+         and not host.get("Sysctls") and host["Runtime"] in {"", "runc"})
     need(not any("unconfined" in x for x in host["SecurityOpt"] or []))
     for m in container["Mounts"]:
         typ = m["Type"]
@@ -342,6 +370,9 @@ def verify_topology(plan, receipt, snapshot, phase):
         protected_networks = set(plan["networks"].values())
         actual_nets = {n["Id"]: n for n in snapshot["networks"]}
         need(set(actual_nets) == protected_networks and len(snapshot["networks"]) == len(network_names))
+        network_names = {net_id: n["Name"] for net_id, n in actual_nets.items()}
+        need(all(isinstance(name, str) and name for name in network_names.values()) and
+             len(set(network_names.values())) == len(network_names))
         for kind, net_id in plan["networks"].items():
             n = actual_nets[net_id]
             need(n["Internal"] is (kind != "egress") and n["Driver"] == "bridge" and n["Scope"] == "local"
@@ -360,10 +391,10 @@ def verify_topology(plan, receipt, snapshot, phase):
                 endpoint_ids.append(matches[0]["EndpointID"])
             need(len(set(endpoint_ids)) == len(endpoint_ids))
         for role, cid in role_ids.items():
-            _role(by_id[cid], role, plan, plan["networks"], phase)
+            _role(by_id[cid], role, plan, plan["networks"], phase, network_names)
         for cid, c in by_id.items():
             if cid not in role_ids.values():
-                _foreign(c, protected_networks, plan["storage_id"], volumes)
+                _foreign(c, protected_networks, plan["storage_id"], volumes, set(network_names.values()))
         return {"status": "TOPOLOGY_VERIFIED_NO_AUTHORITY", "phase": phase,
                 "topology_sha256": digest(plan), "claim_sha256": pins["claim-sha256"]}
     except (KeyError, TypeError, ValueError, AttributeError, ClaimRefused):
