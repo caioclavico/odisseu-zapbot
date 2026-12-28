@@ -39,6 +39,17 @@
     (d/create-database client {:db-name "pokemon"})
     (d/create-database client {:db-name "platform"})
     [(d/connect client {:db-name "pokemon"}) (d/connect client {:db-name "platform"})]))
+(deftest packaged-pro-schema-does-not-require-project-working-directory
+  (let [root (.getCanonicalFile (io/file "."))
+        file "migrations/pokemon/045-raid-capture-reference.edn"
+        expected (#'runtime/expected-schema :synthetic [file])]
+    (is (= 4 (count expected)))
+    (with-redefs [io/resource (fn [p] (when (= p file) (.toURL (.toURI (io/file root p)))))
+                  odisseu.persistence.datomic/project-root (fn [] (throw (ex-info "no cwd" {})))]
+      (is (= expected (#'runtime/expected-schema :contabo-mtls [file])))
+      (is (= expected (#'runtime/expected-schema :contabo [file])))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"pro_migration_resource_missing"
+                            (#'runtime/expected-schema :contabo-mtls ["migrations/missing.edn"]))))))
 (deftest lease-guard-latches-and-local-default-remains
   (let [a (atom true) g (gate/create (tmp) #(deref a))]
     (is (gate/acquire-write! g)) (gate/release-write! g)
