@@ -27,7 +27,12 @@
                :validate-hostnames false}
    :contabo {:endpoint "odisseu-pro-peer:8998"
              :pokemon-db "odisseu-pokemon" :platform-db "odisseu-platform"
-             :validate-hostnames true}})
+             :validate-hostnames true}
+   ;; Only the independently fenced, mutually authenticated tunnel topology
+   ;; may use the loopback Client-Pro transport. Never an automatic fallback.
+   :contabo-mtls {:endpoint "127.0.0.1:8998"
+                  :pokemon-db "odisseu-pokemon" :platform-db "odisseu-platform"
+                  :validate-hostnames false}})
 (def ^:private platform-files
   ["migrations/platform/001-bloqueio-admins.edn" "migrations/platform/002-enquetes.edn"
    "migrations/platform/003-quiz-historico.edn" "migrations/platform/004-rank.edn"
@@ -80,7 +85,9 @@
     (need (and (= #{:kind :scope :endpoint :instance-id :pokemon-db-id :platform-db-id
                     :lease-id :generation :valid-until-ns :pokemon-db-basis :platform-db-basis}
                     (set (keys o)))
-               (= :independently-fenced-and-reconciled-v2 (:kind o))
+               (= (if (= :contabo-mtls (:scope config))
+                    :independently-fenced-and-reconciled-mtls-v3
+                    :independently-fenced-and-reconciled-v2) (:kind o))
                (= (select-keys config [:scope :endpoint :instance-id :pokemon-db-id :platform-db-id])
                   (select-keys o [:scope :endpoint :instance-id :pokemon-db-id :platform-db-id]))
                (uuid-string? (:lease-id o))
@@ -190,8 +197,9 @@
 
 (defn- connect-pro! [config fixed]
   ;; No Local fallback, database creation, schema bootstrap, or dynamic endpoint.
-  ;; Production must verify the certificate hostname; only the isolated fixture
-  ;; reuses its previously reviewed private-network Peer certificate setting.
+  ;; The existing direct Contabo scope remains strict. The separate mTLS
+  ;; scope is bound to loopback and a v3 observation of its authenticated
+  ;; outer tunnel; neither scope is selected from user configuration alone.
   (let [client (d/client {:server-type :peer-server :endpoint (:endpoint fixed)
                          :access-key (:access-key config) :secret (:peer-secret config)
                          :validate-hostnames (:validate-hostnames fixed)})]

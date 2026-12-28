@@ -9,6 +9,9 @@ on:
       - 'test/clj/pokemon/tests/pro_runtime_test.clj'
       - 'deploy/contabo-datomic-pro/runtime/physical_claim.py'
       - 'deploy/contabo-datomic-pro/runtime/test_physical_claim.py'
+      - 'deploy/contabo-datomic-pro/runtime/mtls_material.py'
+      - 'deploy/contabo-datomic-pro/runtime/mtls-proof/**'
+      - 'deploy/contabo-datomic-pro/runtime/test_mtls_material.py'
       - 'deploy/contabo-datomic-pro/runtime/physical_topology.py'
       - 'deploy/contabo-datomic-pro/runtime/test_physical_topology.py'
       - '.github/workflows/contabo-physical-witness.yml'
@@ -21,6 +24,9 @@ on:
       - 'test/clj/pokemon/tests/pro_runtime_test.clj'
       - 'deploy/contabo-datomic-pro/runtime/physical_claim.py'
       - 'deploy/contabo-datomic-pro/runtime/test_physical_claim.py'
+      - 'deploy/contabo-datomic-pro/runtime/mtls_material.py'
+      - 'deploy/contabo-datomic-pro/runtime/mtls-proof/**'
+      - 'deploy/contabo-datomic-pro/runtime/test_mtls_material.py'
       - 'deploy/contabo-datomic-pro/runtime/physical_topology.py'
       - 'deploy/contabo-datomic-pro/runtime/test_physical_topology.py'
       - '.github/workflows/contabo-physical-witness.yml'
@@ -46,8 +52,10 @@ jobs:
           sudo /tmp/linux-install.sh
       - name: Signed witness and actual frozen synthetic composition
         run: |
-          clojure -J-Xmx1024m -M -e "(require 'pokemon.tests.host-witness-test)(let [r (clojure.test/run-tests 'pokemon.tests.host-witness-test)] (shutdown-agents) (System/exit (+ (:fail r) (:error r))))"
+          clojure -J-Xmx1024m -M -e "(require 'pokemon.tests.host-witness-test 'pokemon.tests.pro-runtime-test)(let [r (clojure.test/run-tests 'pokemon.tests.host-witness-test 'pokemon.tests.pro-runtime-test)] (shutdown-agents) (System/exit (+ (:fail r) (:error r))))"
       - name: Durable claim, no authority
         run: |
           cd deploy/contabo-datomic-pro/runtime
-          python3 -m unittest -v test_physical_claim test_physical_topology
+          python3 -m unittest -v test_physical_claim test_physical_topology test_mtls_material
+      - name: Mutually authenticated tunnel (disposable fixture, no deploy)
+        run: bash deploy/contabo-datomic-pro/runtime/mtls-proof/test.sh

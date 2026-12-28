@@ -75,6 +75,13 @@ class ClaimTests(unittest.TestCase):
             p.witness_pins(dict(receipt, claim=fixture(host_id="wrong")))
 
 
+    def test_mtls_scope_is_distinct_and_loopback(self):
+        receipt = self.record(version=2)
+        pins = p.witness_pins(receipt)
+        self.assertEqual(pins["scope"], "contabo-mtls")
+        self.assertEqual(pins["endpoint"], "127.0.0.1:8998")
+        self.assertEqual(pins["generation"], 1)
+
     def test_restored_ids_bound_to_role(self):
         core = "odisseu-rehearsal-core-original"
         platform = "odisseu-rehearsal-platform-original"

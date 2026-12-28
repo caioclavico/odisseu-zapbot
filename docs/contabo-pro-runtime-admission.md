@@ -108,3 +108,37 @@ A composição de produção ainda exige esse requisito: qualquer alternativa
 de transporte (por exemplo, um túnel autenticado de ponta a ponta isolado
 em namespaces dedicados) requer uma alteração arquitetural e prova negativa
 independente; não há fallback automático para TLS sem validação.
+
+### Transporte mútuo autenticado (contrato de topologia v2)
+
+A prova descartável local com stunnel rejeitou acesso direto, certificado de
+cliente ausente, cliente de identidade errada e servidor com hostname errado.
+Na Contabo, um ensaio separado de leitura, com a mesma configuração mTLS em
+dois namespaces e imagem AMD64, alcançou ambos os bancos restaurados usando
+Client Pro sobre loopback; o acesso direto ao Peer foi recusado. Os holders do
+ensaio foram encerrados. Não foi ligado o bot, nem efetuada migração de schema
+ou transação de jogo.
+
+A alternativa de produção é um escopo separado `:contabo-mtls`. O endpoint
+fixo é `127.0.0.1:8998`: a camada interna Client Pro conecta apenas ao túnel
+local, sem validação de hostname pelo cliente interno, enquanto o canal
+externo TLS 1.3 autentica ambas as pontas com CA e SAN esperados. O Peer puro
+também escuta exclusivamente em loopback. O escopo anterior `:contabo` não
+muda e ainda recusa hostname não verificável, sem fallback. A alternativa
+exige observação assinada de espécie v3, diferente da observação v2.
+
+A topologia v2 vincula, em seu digest, os dois sidecars stunnel exatos,
+seus IDs e configuração de namespace; somente cada tunnel pode compartilhar
+o namespace do seu holder. A rede de clientes é interna; o PostgreSQL continua
+com TLS verify-full. O plano v2 admite apenas o volume final separado
+`odisseu-final-postgres-v1`, preservando as bases restauradas quando a
+implantação efetivamente for preparada. A verificação local root exige
+diretórios privados, configuração fixa, hashes dos materiais, SANs, validade
+e cadeia de ambos certificados e correspondência entre certificado e chave;
+o kernel deve mostrar listeners exatos (loopback 8998 e túnel 8443) pertencentes
+aos PIDs corretos. Nenhum material secreto é impresso.
+
+Este contrato ainda não instala a topologia, não cria signer, não autoriza
+gravação, não habilita o entrypoint real nem faz corte. A prova de source fence,
+sincronização final, migrações, closure e supervisão de lease continua
+obrigatória. O teste isolado não é autorização operacional.

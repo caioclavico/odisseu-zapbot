@@ -28,14 +28,14 @@
 (defn- safe-id? [s] (and (string? s) (boolean (re-matches #"[A-Za-z0-9][A-Za-z0-9._:-]{0,255}" s))))
 (defn- valid-pins? [p]
   (and (= (set pin-fields) (set (keys p)))
-       (#{"synthetic" "contabo"} (:scope p))
-       (= (:endpoint p) (case (:scope p) "synthetic" "bridge-peer:8998" "contabo" "odisseu-pro-peer:8998" nil))
+       (#{"synthetic" "contabo" "contabo-mtls"} (:scope p))
+       (= (:endpoint p) (case (:scope p) "synthetic" "bridge-peer:8998" "contabo" "odisseu-pro-peer:8998" "contabo-mtls" "127.0.0.1:8998" nil))
        (every? uuid-string? (map p [:host-boot-id :instance-id :lease-id]))
        (every? safe-id? (map p [:host-id :storage-id :pokemon-db-id :platform-db-id]))
        (not= (:pokemon-db-id p) (:platform-db-id p))
        (not= (:instance-id p) (:lease-id p))
-       (runtime/valid-native-db-id? (if (= "contabo" (:scope p)) "odisseu-pokemon" "odisseu-synthetic-http-pokemon") (:pokemon-db-id p))
-       (runtime/valid-native-db-id? (if (= "contabo" (:scope p)) "odisseu-platform" "odisseu-synthetic-http-platform") (:platform-db-id p))
+       (runtime/valid-native-db-id? (if (#{"contabo" "contabo-mtls"} (:scope p)) "odisseu-pokemon" "odisseu-synthetic-http-pokemon") (:pokemon-db-id p))
+       (runtime/valid-native-db-id? (if (#{"contabo" "contabo-mtls"} (:scope p)) "odisseu-platform" "odisseu-synthetic-http-platform") (:platform-db-id p))
        (every? sha? (map p [:topology-sha256 :source-fence-sha256 :import-proof-sha256 :claim-sha256 :writer-container-id :peer-container-id]))
        (not= (:writer-container-id p) (:peer-container-id p))
        (= 1 (:generation p))))
@@ -132,7 +132,9 @@
             (when-let [v (:value snapshot)]
               (if (now-valid? v (wall-clock) (mono-clock))
                 (when-not (:revoked? @state)
-                  {:kind :independently-fenced-and-reconciled-v2
+                  {:kind (if (= "contabo-mtls" (:scope v))
+                          :independently-fenced-and-reconciled-mtls-v3
+                          :independently-fenced-and-reconciled-v2)
                  :scope (keyword (:scope v)) :endpoint (:endpoint v)
                  :instance-id (:instance-id v) :lease-id (:lease-id v) :generation (:generation v)
                  :pokemon-db-id (:pokemon-db-id v) :platform-db-id (:platform-db-id v)

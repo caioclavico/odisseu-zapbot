@@ -97,6 +97,7 @@ somente os cinco templates exatos; Docker exclui variantes `.env` nos contextos.
 | `Dockerfile.jvm` | Build A6 | Imagem JVM/Datomic e ensaio de build da imagem de rollback. |
 | `Dockerfile.a6-ops-tests` | Teste | Executado por `scripts/test-a6-ops-docker.sh`. |
 | `Dockerfile.contract-tests` | Teste/recuperação | Receita da imagem `odisseu-contract-tests`, exigida pelo ensaio histórico A6.3. |
+| `deploy/contabo-datomic-pro/runtime/mtls-proof/Dockerfile` | Teste mTLS descartável | Imagem pinada para o ensaio de túnel autenticado da CI; sem segundo Compose, dados reais ou release. |
 | `deploy/contabo-datomic-pro/.dockerignore` | Contexto Pro sintético | Allowlist restrita exclui segredos e dados. |
 | `deploy/contabo-datomic-pro/Dockerfile` | Build Pro sintético | Imagem homologada de transactor/peer/bootstrap/QA. |
 | `deploy/contabo-datomic-pro/compose.yaml` | **Canônico novo, somente sintético** | Homologação Contabo #326; perfil QA; nenhuma aplicação real habilitada. |

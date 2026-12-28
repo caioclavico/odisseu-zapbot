@@ -22,14 +22,18 @@ PRODUCTION_ROOT = PurePosixPath("/opt/odisseu-contabo-production")
 DOCKER = "/usr/bin/docker"
 SOCKET = "/var/run/docker.sock"
 ROLES = ("postgres", "transactor", "peer", "writer", "native-reader")
+MTLS_ROLES = ROLES + ("peer-tunnel", "writer-tunnel")
+MTLS_NAMESPACE = {"peer-tunnel": "peer", "writer-tunnel": "writer"}
 ROLE_NETS = {"postgres": {"storage"}, "transactor": {"storage"}, "peer": {"storage", "client"},
-             "writer": {"client"}, "native-reader": {"storage"}}
+             "writer": {"client"}, "native-reader": {"storage"}, "peer-tunnel": set(), "writer-tunnel": set()}
 ROLE_SECRETS = {
     "postgres": {"pg_admin", "pg_cert", "pg_key", "datomic_password"},
     "transactor": {"datomic_password", "pg_ca"},
     "peer": {"datomic_password", "pg_ca", "peer_access", "peer_secret"},
     "writer": {"peer_access", "peer_secret", "bridge_http_token", "bridge_maintenance_token"},
     "native-reader": {"datomic_password", "pg_ca"},
+    "peer-tunnel": {"mtls_server_cert", "mtls_server_key", "mtls_server_ca"},
+    "writer-tunnel": {"mtls_writer_cert", "mtls_writer_key", "mtls_writer_ca"},
 }
 # Fixed deployment-specific paths; no parent directory secret mount, Docker socket
 # or caller-selected host path. All keys are mount destinations.
@@ -39,6 +43,8 @@ ROLE_EXTRA_BINDS = {
     "peer": {},
     "writer": {"/state": ("state", True), "/witness": ("witness-public", False)},
     "native-reader": {"/proof-output": ("native-proof", True)},
+    "peer-tunnel": {"/run/config/stunnel.conf": ("tls/peer.conf", False)},
+    "writer-tunnel": {"/run/config/stunnel.conf": ("tls/writer.conf", False)},
 }
 ROLE_TMPFS = {
     "postgres": {"/tmp", "/var/run/postgresql"},
@@ -46,9 +52,12 @@ ROLE_TMPFS = {
     "peer": {"/tmp"},
     "writer": {"/tmp"},
     "native-reader": {"/tmp"},
+    "peer-tunnel": {"/tmp"},
+    "writer-tunnel": {"/tmp"},
 }
 DANGEROUS_CAPS = {"ALL", "SYS_ADMIN", "NET_ADMIN", "SYS_PTRACE", "DAC_READ_SEARCH", "DAC_OVERRIDE"}
 PLAN_KEYS = {"version", "host_id", "host_boot_id", "storage_id", "docker_root", "networks", "roles"}
+MTLS_PLAN_KEYS = PLAN_KEYS | {"transport_material_sha256"}
 ROLE_KEYS = {"id", "image_id", "user", "command_sha256", "env_keys", "env_sha256", "mounts_sha256"}
 INSPECT_MAX = 16 * 1024 * 1024
 VOLUME_ROOT = PurePosixPath("/var/lib/docker/volumes")
@@ -177,8 +186,15 @@ def _role(container, role, plan, networks, phase):
     need(isinstance(security, list) and len(set(security) & nnp) == 1
          and not any("unconfined" in x or (x.startswith("no-new-privileges") and x not in nnp) for x in security))
     need(not host["PortBindings"] and not host["PublishAllPorts"])
-    need(host["NetworkMode"] not in {"host", "none", "bridge", "default"} and
-         not str(host["NetworkMode"]).startswith("container:"))
+    if role in MTLS_NAMESPACE:
+        # Only these two pinned containers may share a network namespace.
+        # No service-name alias, arbitrary container ID, or host networking.
+        need(plan["version"] == 2 and host["NetworkMode"] ==
+             "container:" + plan["roles"][MTLS_NAMESPACE[role]]["id"])
+        need(cfg["Entrypoint"] == ["/usr/bin/stunnel"] and cfg["Cmd"] == ["/run/config/stunnel.conf"])
+    else:
+        need(host["NetworkMode"] not in {"host", "none", "bridge", "default"} and
+             not str(host["NetworkMode"]).startswith("container:"))
     need(all(host[k] != "host" and not str(host[k]).startswith("container:") for k in ("PidMode", "IpcMode", "UTSMode")))
     need(not host["VolumesFrom"])
     need(not host["Devices"] and not host["DeviceRequests"] and not host["Links"]
@@ -193,7 +209,7 @@ def _role(container, role, plan, networks, phase):
     ports = container["NetworkSettings"]["Ports"] or {}
     need(all(v is None or v == [] for v in ports.values()))
     running = (role in {"postgres", "transactor"} or
-               (phase == "active" and role in {"peer", "writer"}))
+               (phase == "active" and role in {"peer", "writer", "peer-tunnel", "writer-tunnel"}))
     # Native-reader must be stopped for these stable observations; it is an
     # explicit separate controller step, not a permanent alternative client.
     need(type(container["RestartCount"]) is int and container["RestartCount"] == 0)
@@ -243,22 +259,28 @@ def verify_topology(plan, receipt, snapshot, phase):
     try:
         pins = witness_pins(receipt)
         need(phase in {"prepared", "active"})
-        need(isinstance(plan, dict) and set(plan) == PLAN_KEYS and type(plan["version"]) is int and plan["version"] == 1)
+        need(isinstance(plan, dict) and type(plan["version"]) is int and plan["version"] in (1, 2))
+        need(set(plan) == (MTLS_PLAN_KEYS if plan["version"] == 2 else PLAN_KEYS))
+        if plan["version"] == 2:
+            need(sha(plan["transport_material_sha256"]))
+        need(plan["version"] == receipt["claim"]["version"])
+        need(pins["scope"] == ("contabo-mtls" if plan["version"] == 2 else "contabo"))
+        roles = MTLS_ROLES if plan["version"] == 2 else ROLES
         need(plan["host_id"] == pins["host-id"] and plan["host_boot_id"] == pins["host-boot-id"]
              and plan["storage_id"] == pins["storage-id"] and
-             plan["storage_id"] == "odisseu-contabo-production_pg" and digest(plan) == pins["topology-sha256"])
+             plan["storage_id"] == ("odisseu-final-postgres-v1" if plan["version"] == 2 else "odisseu-contabo-production_pg") and digest(plan) == pins["topology-sha256"])
         need(snapshot["host_id"] == plan["host_id"] and snapshot["host_boot_id"] == plan["host_boot_id"]
              and plan["docker_root"] == "/var/lib/docker" and snapshot["docker_root"] == plan["docker_root"])
         need(set(plan["networks"]) == {"storage", "client"} and
              all(sha(x) for x in plan["networks"].values()) and len(set(plan["networks"].values())) == 2)
-        need(set(plan["roles"]) == set(ROLES))
+        need(set(plan["roles"]) == set(roles))
         role_ids = {}
         for role, expected in plan["roles"].items():
             need(set(expected) == ROLE_KEYS and sha(expected["id"]) and image(expected["image_id"])
                  and sha(expected["command_sha256"]) and sha(expected["mounts_sha256"]) and sha(expected["env_sha256"]))
             need(isinstance(expected["env_keys"], list) and expected["env_keys"] == sorted(set(expected["env_keys"])))
             role_ids[role] = expected["id"]
-        need(len(set(role_ids.values())) == len(ROLES))
+        need(len(set(role_ids.values())) == len(roles))
         need(role_ids["writer"] == pins["writer-container-id"] and role_ids["peer"] == pins["peer-container-id"])
         containers = snapshot["containers"]
         need(isinstance(containers, list) and len(containers) <= 128)
@@ -281,7 +303,7 @@ def verify_topology(plan, receipt, snapshot, phase):
                  and n["Ingress"] is False and n["Attachable"] is False and n["EnableIPv6"] is False)
             # Docker shows active endpoints separately from stopped container
             # configurations. Both must agree, with no hidden holder.
-            required = {role_ids[r] for r in ROLES if kind in ROLE_NETS[r]
+            required = {role_ids[r] for r in roles if kind in ROLE_NETS[r]
                         and by_id[role_ids[r]]["State"]["Running"]}
             entries = n["Containers"] or {}
             need(set(entries) == required)
@@ -417,10 +439,19 @@ def verify_local_preflight(plan, phase):
                                    "networks": sorted((n["NetworkID"], n["EndpointID"])
                                                       for n in c["NetworkSettings"]["Networks"].values())}
                                   for c in snapshot["containers"]), key=lambda x: x["id"]))
+        from mtls_material import verify_material, verify_kernel
+        def transport(snapshot):
+            if plan["version"] == 2:
+                material = verify_material(PRODUCTION_ROOT)
+                need(material == plan["transport_material_sha256"])
+                if phase == "active":
+                    verify_kernel(snapshot, plan)
         first_snapshot = collect_local_inventory(plan)
         first = verify_topology(plan, receipt, first_snapshot, phase)
+        transport(first_snapshot)
         second_snapshot = collect_local_inventory(plan)
         second = verify_topology(plan, receipt, second_snapshot, phase)
+        transport(second_snapshot)
         witness = continuity(first_snapshot)
         need(first == second and witness == continuity(second_snapshot) and read_root_claim() == receipt)
         return dict(first, observed_twice=True, continuity_sha256=witness)

@@ -45,7 +45,7 @@ def _sha(value):
 
 def _canonical(claim):
     _need(isinstance(claim, dict) and set(claim) == FIELDS)
-    _need(type(claim["version"]) is int and claim["version"] == 1)
+    _need(type(claim["version"]) is int and claim["version"] in (1, 2))
     _need(type(claim["generation"]) is int and claim["generation"] == 1)
     _need(all(_uuid(claim[k]) for k in ("host_boot_id", "instance_id", "lease_id")))
     _need(all(_id(claim[k]) for k in ("host_id", "storage_id", "pokemon_db_id", "platform_db_id")))
@@ -185,6 +185,8 @@ def witness_pins(receipt):
               "import_proof_sha256", "topology_sha256", "instance_id", "lease_id",
               "generation", "writer_container_id", "peer_container_id",
               "pokemon_db_id", "platform_db_id")
-    return {"scope": "contabo", "endpoint": "odisseu-pro-peer:8998",
+    mtls = claim["version"] == 2
+    return {"scope": "contabo-mtls" if mtls else "contabo",
+            "endpoint": "127.0.0.1:8998" if mtls else "odisseu-pro-peer:8998",
             "claim-sha256": receipt["sha256"],
             **{k.replace("_", "-"): claim[k] for k in fields}}

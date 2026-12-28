@@ -43,25 +43,33 @@ def container(role, cid, netids, storage_id, running=False):
                       "Health": {"Status": "healthy"}}}
 
 
-def setup(phase="prepared"):
+def setup(phase="prepared", version=1):
+    roles = t.MTLS_ROLES if version == 2 else t.ROLES
     netids = {"storage": hx("b"), "client": hx("c")}
-    storage_id = "odisseu-contabo-production_pg"
+    storage_id = "odisseu-final-postgres-v1" if version == 2 else "odisseu-contabo-production_pg"
     cs = [container(role, hx(ch), netids, storage_id,
-                    role in {"postgres", "transactor"} or (phase == "active" and role in {"peer", "writer"}))
-          for role, ch in zip(t.ROLES, "12345")]
-    plan = {"version": 1, "host_id": "synthetic-fixture", "host_boot_id": "10000000-0000-0000-0000-000000000001",
+                    role in {"postgres", "transactor"} or (phase == "active" and role in {"peer", "writer", "peer-tunnel", "writer-tunnel"}))
+          for role, ch in zip(roles, "1234567")]
+    if version == 2:
+        for role, c in zip(roles, cs):
+            if role in t.MTLS_NAMESPACE:
+                c["HostConfig"]["NetworkMode"] = "container:" + cs[roles.index(t.MTLS_NAMESPACE[role])]["Id"]
+                c["Config"]["Entrypoint"] = ["/usr/bin/stunnel"]
+                c["Config"]["Cmd"] = ["/run/config/stunnel.conf"]
+    plan = {"version": version, "host_id": "synthetic-fixture", "host_boot_id": "10000000-0000-0000-0000-000000000001",
             "storage_id": storage_id, "docker_root": "/var/lib/docker", "networks": netids,
             "roles": {role: {"id": c["Id"], "image_id": c["Image"], "user": c["Config"]["User"],
                              "command_sha256": t.digest({"entrypoint": c["Config"]["Entrypoint"], "cmd": c["Config"]["Cmd"]}),
                              "env_keys": sorted(x.split("=")[0] for x in c["Config"]["Env"]),
                              "env_sha256": t.digest(sorted(c["Config"]["Env"])),
                              "mounts_sha256": t.digest(t._normalized_mounts(c, role, storage_id))}
-                      for role, c in zip(t.ROLES, cs)}}
+                      for role, c in zip(roles, cs)}}
+    if version == 2: plan["transport_material_sha256"] = hx("d")
     n = [{"Id": netids[k], "Internal": True, "Driver": "bridge", "Scope": "local",
           "Ingress": False, "Attachable": False, "EnableIPv6": False,
-          "Containers": {c["Id"]: {"EndpointID": c["NetworkSettings"]["Networks"][k]["EndpointID"]} for c, role in zip(cs, t.ROLES) if c["State"]["Running"] and k in t.ROLE_NETS[role]}}
+          "Containers": {c["Id"]: {"EndpointID": c["NetworkSettings"]["Networks"][k]["EndpointID"]} for c, role in zip(cs, roles) if c["State"]["Running"] and k in t.ROLE_NETS[role]}}
          for k in netids]
-    cl = claim_fixture(host_id=plan["host_id"], storage_id=storage_id,
+    cl = claim_fixture(version=version, host_id=plan["host_id"], storage_id=storage_id,
                        topology_sha256=t.digest(plan), writer_container_id=plan["roles"]["writer"]["id"],
                        peer_container_id=plan["roles"]["peer"]["id"])
     receipt = {"status": "CLAIMED_NO_AUTHORITY", "claim": cl,
@@ -79,6 +87,28 @@ class TopologyTests(unittest.TestCase):
         self.assertEqual(proof["topology_sha256"], receipt["claim"]["topology_sha256"])
         self.assertNotIn("lease", proof)
         return plan, receipt, snapshot
+
+    def test_mtls_topology_prepared_and_active(self):
+        for phase in ("prepared", "active"):
+            plan, receipt, snap = setup(phase, 2)
+            self.assertEqual(t.verify_topology(plan, receipt, snap, phase)["status"],
+                             "TOPOLOGY_VERIFIED_NO_AUTHORITY")
+            self.assertEqual(claim.witness_pins(receipt)["endpoint"], "127.0.0.1:8998")
+        for mutation in (
+            lambda c: c["HostConfig"].update(NetworkMode="container:" + hx("4")),
+            lambda c: c["HostConfig"].update(NetworkMode="host"),
+            lambda c: c["HostConfig"].update(PortBindings={"8443/tcp": [{"HostPort": "8443"}]}),
+            lambda c: c["Mounts"][0].update(Source="/opt/odisseu-contabo-production/secrets/peer_secret"),
+            lambda c: c["Config"].update(Cmd=["/wrong.conf"]),
+            lambda c: c["NetworkSettings"].update(Networks={"client": {"NetworkID": hx("c")}}),
+        ):
+            plan, receipt, snap = setup("active", 2)
+            mutation(snap["containers"][5])
+            with self.assertRaises(t.TopologyRefused):
+                t.verify_topology(plan, receipt, snap, "active")
+        plan, receipt, snap = setup("active", 2)
+        snap["containers"].pop()
+        with self.assertRaises(t.TopologyRefused): t.verify_topology(plan, receipt, snap, "active")
 
     def test_prepared_active_and_unrelated_isolated(self):
         self.check("active")
