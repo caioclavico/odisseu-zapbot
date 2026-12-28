@@ -138,3 +138,16 @@
       (is (false? (w/accept! verifier p (sign pair p)))))
     (is (nil? (r/observation verifier)))
     (is (not (#'w/valid-pins? (assoc pins' :pokemon-db-id b :platform-db-id a))))))
+
+
+(deftest signed-mtls-observation-has-distinct-scope-and-kind
+  (let [p (assoc pins :scope "contabo-mtls" :endpoint "127.0.0.1:8998")
+        pair (.generateKeyPair (KeyPairGenerator/getInstance "Ed25519"))
+        a (#'w/build-authority (.getPublic pair) p (constantly 1000) (constantly 1000000000))
+        raw (payload p)]
+    (is (true? (w/accept! a raw (sign pair raw))))
+    (is (= :independently-fenced-and-reconciled-mtls-v3 (:kind (r/observation a))))
+    (is (= :contabo-mtls (:scope (r/observation a))))
+    (let [wrong (payload {:sequence 2})]
+      (is (false? (w/accept! a wrong (sign pair wrong)))))
+    (is (nil? (r/observation a)))))

@@ -310,3 +310,17 @@
     (is (thrown? Exception (#'runtime/pin-config! (assoc c :pokemon-db-id q :platform-db-id p))))
     (is (not (runtime/valid-native-db-id? "odisseu-pokemon" "odisseu-rehearsal-core-")))
     (is (not (runtime/valid-native-db-id? "odisseu-synthetic-http-pokemon" p)))))
+
+
+(deftest mtls-is-explicit-and-requires-new-observation-kind
+  (let [c (assoc (config (tmp)) :scope :contabo-mtls :endpoint "127.0.0.1:8998"
+                 :pokemon-db "odisseu-pokemon" :platform-db "odisseu-platform"
+                 :pokemon-db-id "odisseu-rehearsal-core-original"
+                 :platform-db-id "odisseu-rehearsal-platform-original")
+        evidence (atom (proof c)) a (authority evidence)]
+    (is (false? (:validate-hostnames (#'runtime/pin-config! c))))
+    (is (thrown? Exception (#'runtime/pin-config! (assoc c :endpoint "odisseu-pro-peer:8998"))))
+    (is (thrown? Exception (#'runtime/lease-pin! c a)))
+    (swap! evidence assoc :kind :independently-fenced-and-reconciled-mtls-v3)
+    (is (map? (#'runtime/lease-pin! c a)))
+    (is (thrown? Exception (#'runtime/pin-config! (assoc c :scope :contabo))))))
