@@ -124,3 +124,17 @@
              (is (= before [(:t (d/db pconn)) (:t (d/db qconn))]))
              (finally (bridge/stop! http)))))
       (is (thrown? Exception (w/start-verified! (assoc c :scope :contabo) key p raw (sign pair raw)))))))
+
+
+(deftest restored-native-ids-remain-exact-signed-pins
+  (let [a "odisseu-rehearsal-core-original" b "odisseu-rehearsal-platform-original"
+        pins' (assoc pins :pokemon-db-id a :platform-db-id b)
+        pair (.generateKeyPair (KeyPairGenerator/getInstance "Ed25519"))
+        verifier (#'w/build-authority (.getPublic pair) pins' (constantly 1000) (constantly 1000000000))
+        payload' (fn [m] (payload (merge pins' m)))]
+    (let [p (payload' {})] (is (true? (w/accept! verifier p (sign pair p)))))
+    (is (= a (:pokemon-db-id (r/observation verifier))))
+    (let [p (payload' {:sequence 2 :pokemon-db-id "odisseu-rehearsal-core-other"})]
+      (is (false? (w/accept! verifier p (sign pair p)))))
+    (is (nil? (r/observation verifier)))
+    (is (not (#'w/valid-pins? (assoc pins' :pokemon-db-id b :platform-db-id a))))))

@@ -6,7 +6,7 @@ automática, Compose ativo, flag, seed, migração ou fallback que o habilite.
 
 A configuração admissível é fechada: endpoint e nomes fixos por escopo,
 identidades dos bancos observadas no Client API e fornecidas pela autoridade,
-IDs completos opacos dos DBs (nome-prefixado, sem inferir UUID), IDs UUID
+IDs completos opacos dos DBs (sem inferir UUID nem renomear IDs nativos), IDs UUID
 canônicos de instância/lease, quatro segredos distintos e diretório de
 manutenção preexistente e congelado. A proposta de nomes Contabo
 `odisseu-pokemon` e `odisseu-platform` não provisiona bancos. O escopo real
@@ -86,3 +86,25 @@ cutover. HTTP e WhatsApp devem ser fases distintas: nenhuma sessão WA ativa
 no destino antes da prova de parada da origem e exclusividade de writer.
 A volta após novas escritas exige reconciliação segura, não restauração cega
 de um snapshot anterior.
+
+
+### Identidades preservadas por restore nativo
+
+O nome lógico selecionado pelo Client Pro pode ser diferente do prefixo do ID
+nativo restaurado. A restauração verificada mostrou os nomes lógicos
+`odisseu-pokemon` e `odisseu-platform` com IDs originais preservados,
+respectivamente dos bancos de ensaio core e platform. O Client e Peer nativo
+concordaram integralmente no ID e basis. Por isso a validação de formato
+aceita somente os dois prefixos correspondentes à função de cada banco;
+claim, witness, conexão e valor DB continuam exigindo igualdade exata do ID
+completo e os nomes lógicos não são flexibilizados. Os prefixos sintéticos
+não são aceitos em Contabo. Isto não habilita nenhum runtime.
+
+O teste com Client Pro em rede interna confirmou o acesso autenticado; a
+validação de hostname falhou. A documentação oficial do
+[Peer Server](https://docs.datomic.com/operation/peer-server.html) explicita
+que a conexão Client/Peer Server não oferece validação SSL de hostname.
+A composição de produção ainda exige esse requisito: qualquer alternativa
+de transporte (por exemplo, um túnel autenticado de ponta a ponta isolado
+em namespaces dedicados) requer uma alteração arquitetural e prova negativa
+independente; não há fallback automático para TLS sem validação.

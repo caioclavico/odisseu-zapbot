@@ -294,3 +294,19 @@
   (let [r (run-tests 'pokemon.tests.pro-runtime-test)]
     (shutdown-agents)
     (System/exit (if (zero? (+ (:fail r) (:error r))) 0 1))))
+
+
+(deftest restored-contabo-id-is-not-logical-name
+  (let [p "odisseu-rehearsal-core-original" q "odisseu-rehearsal-platform-original"
+        c (assoc (config (tmp)) :scope :contabo :endpoint "odisseu-pro-peer:8998"
+                 :pokemon-db "odisseu-pokemon" :platform-db "odisseu-platform"
+                 :pokemon-db-id p :platform-db-id q)
+        conn {:db-name "odisseu-pokemon" :database-id p}
+        db (assoc conn :t 1000)]
+    (is (:validate-hostnames (#'runtime/pin-config! c)))
+    (is (nil? (#'runtime/validate-db-identity! conn db "odisseu-pokemon" p)))
+    (is (thrown? Exception (#'runtime/validate-db-identity! conn db "odisseu-pokemon" "odisseu-rehearsal-core-different")))
+    (is (thrown? Exception (#'runtime/validate-db-identity! conn (assoc db :db-name "odisseu-rehearsal-core") "odisseu-pokemon" p)))
+    (is (thrown? Exception (#'runtime/pin-config! (assoc c :pokemon-db-id q :platform-db-id p))))
+    (is (not (runtime/valid-native-db-id? "odisseu-pokemon" "odisseu-rehearsal-core-")))
+    (is (not (runtime/valid-native-db-id? "odisseu-synthetic-http-pokemon" p)))))
