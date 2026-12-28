@@ -146,14 +146,17 @@ def run():
         return now
     # Warm-up is never signed. Position the independent observer before the
     # first deadline-bounded cycle. Initial basis is checked again.
-    initial=observe(ROOT/"native-requests",ROOT/"native-proof",pins,timeout=25,warmup=True)
-    need(initial["pokemon-db-basis"]==expected["core"]["basis"] and initial["platform-db-basis"]==expected["platform"]["basis"])
+    # The first JVM/native SQL observations may pay for JIT and index
+    # cache warm-up. None of these reads signs or opens an application gate.
+    for timeout in (25, 8, 8):
+        initial=observe(ROOT/"native-requests",ROOT/"native-proof",pins,timeout=timeout,warmup=True)
+        need(initial["pokemon-db-basis"]==expected["core"]["basis"] and initial["platform-db-basis"]==expected["platform"]["basis"])
     cycle=build_emitter(receipt,sign,lambda p:_closure(p,source)[0],
                         lambda:topology.verify_local_preflight(plan,"active"),bases,
                         lambda raw:publish_frame(ROOT/"witness-public",raw),
                         lambda:revoke_frame(ROOT/"witness-public"))
     try:
-        while cycle():time.sleep(1)
+        while cycle():time.sleep(0.25)
     finally:
         try: revoke_frame(ROOT/"witness-public")
         except BaseException: print("HOST_FRAME_REVOKE_UNCONFIRMED",flush=True)

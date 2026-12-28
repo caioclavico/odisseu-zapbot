@@ -11,6 +11,7 @@ import re
 import secrets
 import stat
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from physical_claim import witness_pins
 
@@ -119,11 +120,16 @@ def build_emitter(receipt, sign, verify_source_and_import, verify_topology, obse
             # Concrete checks invoked twice around the nonce-bound independent
             # basis read. Callback composition is trusted root only; not exposed
             # as an entrypoint, config option, or CLI accepting JSON assertions.
-            first=verify_source_and_import(pins)
+            # The independent source status and local topology observations
+            # overlap, but both must complete before the native nonce read.
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                source_future=pool.submit(verify_source_and_import,pins)
+                topology_future=pool.submit(verify_topology)
+                first=source_future.result()
+                topology_before=topology_future.result()
             need(first == {"status":"SOURCE_FENCED_AND_IMPORT_PARITY_VERIFIED_NO_AUTHORITY",
                            "source_fence_sha256":pins["source-fence-sha256"],
                            "import_proof_sha256":pins["import-proof-sha256"]})
-            topology_before=verify_topology()
             need(topology_before["status"]=="TOPOLOGY_VERIFIED_NO_AUTHORITY"
                  and topology_before["topology_sha256"]==pins["topology-sha256"]
                  and topology_before["claim_sha256"]==pins["claim-sha256"]
@@ -132,12 +138,19 @@ def build_emitter(receipt, sign, verify_source_and_import, verify_topology, obse
             prior=state["prior"]
             for k in ("pokemon-db-basis","platform-db-basis"):
                 need(prior is None or bases[k]>=prior[k])
-            need(first==verify_source_and_import(pins))
-            after=verify_topology()
+            # Both independent checks must also complete after the nonce.
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                source_future=pool.submit(verify_source_and_import,pins)
+                topology_future=pool.submit(verify_topology)
+                need(first==source_future.result())
+                after=topology_future.result()
             need(after==topology_before)
-            need(mono()-start<5.0)
+            # Keep the 9s signed validity unchanged. Bound complete fresh
+            # checks to 6.5s and fail closed if renewal cannot finish with
+            # a full second of margin before the prior frame expires.
+            need(mono()-start<6.5)
             now=wall()
-            need(state["last_issued"] is None or now>=state["last_issued"])
+            need(state["last_issued"] is None or 0<=now-state["last_issued"]<8000)
             seq=state["seq"]+1
             raw=payload_bytes(pins,seq,now,now+9000,bases)
             publish(frame_bytes(raw,sign(raw)))

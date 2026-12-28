@@ -27,4 +27,34 @@ class EmissionTests(unittest.TestCase):
         self.bases["pokemon-db-basis"]=99;self.assertFalse(cycle())
         self.bases["pokemon-db-basis"]=102;self.assertFalse(cycle())
         self.assertEqual(len(frames),2);self.assertEqual(revokes,[True])
+    def test_parallel_snapshots_keep_native_barrier_and_deadline(self):
+        import threading
+        source={"status":"SOURCE_FENCED_AND_IMPORT_PARITY_VERIFIED_NO_AUTHORITY",
+                "source_fence_sha256":self.pins["source-fence-sha256"],"import_proof_sha256":self.pins["import-proof-sha256"]}
+        topology={"status":"TOPOLOGY_VERIFIED_NO_AUTHORITY","topology_sha256":self.pins["topology-sha256"],
+                  "continuity_sha256":"a"*64,"claim_sha256":self.pins["claim-sha256"],"observed_twice":True}
+        rendezvous=threading.Barrier(2);completed=[];frames=[];revokes=[]
+        def a(_):
+            rendezvous.wait(1);completed.append("source");return source
+        def b():
+            rendezvous.wait(1);completed.append("topology");return topology
+        def observe(pins,prior):
+            self.assertCountEqual(completed,["source","topology"])
+            completed.clear();return self.bases
+        clock=iter([0,6.51])
+        cycle=build_emitter(self.receipt,lambda _:b"x"*64,a,b,observe,frames.append,lambda:revokes.append(True),
+                            wall=lambda:1000,mono=lambda:next(clock))
+        self.assertFalse(cycle());self.assertCountEqual(completed,["source","topology"])
+        self.assertEqual(frames,[]);self.assertEqual(revokes,[True]);self.assertFalse(cycle())
+    def test_expiry_margin_refuses_even_fast_renewal(self):
+        source={"status":"SOURCE_FENCED_AND_IMPORT_PARITY_VERIFIED_NO_AUTHORITY",
+                "source_fence_sha256":self.pins["source-fence-sha256"],"import_proof_sha256":self.pins["import-proof-sha256"]}
+        topology={"status":"TOPOLOGY_VERIFIED_NO_AUTHORITY","topology_sha256":self.pins["topology-sha256"],
+                  "continuity_sha256":"a"*64,"claim_sha256":self.pins["claim-sha256"],"observed_twice":True}
+        frames=[];revokes=[];wall=iter([1000,8999,16999])
+        cycle=build_emitter(self.receipt,lambda _:b"x"*64,lambda _:source,lambda:topology,
+                           lambda p,prior:self.bases,frames.append,lambda:revokes.append(True),
+                           wall=lambda:next(wall),mono=lambda:0)
+        self.assertTrue(cycle());self.assertTrue(cycle());self.assertFalse(cycle())
+        self.assertEqual(len(frames),2);self.assertEqual(revokes,[True]);self.assertFalse(cycle())
 if __name__=="__main__": unittest.main()

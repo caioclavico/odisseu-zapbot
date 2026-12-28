@@ -15,6 +15,7 @@ import time
 import stat
 import subprocess
 from pathlib import Path, PurePosixPath
+from concurrent.futures import ThreadPoolExecutor
 
 from physical_claim import ClaimRefused, witness_pins, read_root_claim
 
@@ -468,17 +469,29 @@ def collect_local_inventory(plan):
     network_ids = list(plan["networks"].values())
     need(len(set(network_ids)) == len(expected) and all(sha(x) for x in network_ids))
     try:
-        docker_root = _docker_read(["info", "--format", "{{.DockerRootDir}}"]).decode("ascii").strip()
-        need(docker_root == "/var/lib/docker")
-        ids = _docker_read(["container", "ls", "-a", "-q", "--no-trunc"]).decode("ascii").splitlines()
-        need(1 <= len(ids) <= 128 and len(set(ids)) == len(ids) and all(sha(x) for x in ids))
-        containers = json.loads(_docker_read(["container", "inspect", *ids]), object_pairs_hook=_json_unique)
-        networks = json.loads(_docker_read(["network", "inspect", *network_ids]), object_pairs_hook=_json_unique)
-        need(isinstance(containers, list) and {x["Id"] for x in containers} == set(ids))
+        # These read-only channels are independent; bound each subprocess
+        # unchanged, and still require both complete snapshots to match.
+        def read_containers():
+            ids = _docker_read(["container", "ls", "-a", "-q", "--no-trunc"]).decode("ascii").splitlines()
+            need(1 <= len(ids) <= 128 and len(set(ids)) == len(ids) and all(sha(x) for x in ids))
+            rows = json.loads(_docker_read(["container", "inspect", *ids]), object_pairs_hook=_json_unique)
+            need(isinstance(rows, list) and {x["Id"] for x in rows} == set(ids))
+            return rows
+        def read_volumes():
+            names = _docker_read(["volume", "ls", "-q"]).decode("ascii").splitlines()
+            need(1 <= len(names) <= 128 and len(set(names)) == len(names) and all(volume_name(x) for x in names))
+            return names, json.loads(_docker_read(["volume", "inspect", *names]), object_pairs_hook=_json_unique)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            root_future = pool.submit(_docker_read, ["info", "--format", "{{.DockerRootDir}}"])
+            containers_future = pool.submit(read_containers)
+            networks_future = pool.submit(_docker_read, ["network", "inspect", *network_ids])
+            volumes_future = pool.submit(read_volumes)
+            docker_root = root_future.result().decode("ascii").strip()
+            need(docker_root == "/var/lib/docker")
+            containers = containers_future.result()
+            networks = json.loads(networks_future.result(), object_pairs_hook=_json_unique)
+            names, volumes = volumes_future.result()
         need(isinstance(networks, list) and {x["Id"] for x in networks} == set(network_ids))
-        names = _docker_read(["volume", "ls", "-q"]).decode("ascii").splitlines()
-        need(1 <= len(names) <= 128 and len(set(names)) == len(names) and all(volume_name(x) for x in names))
-        volumes = json.loads(_docker_read(["volume", "inspect", *names]), object_pairs_hook=_json_unique)
         need(isinstance(volumes, list) and {v["Name"] for v in volumes} == set(names))
         for v in volumes:
             v["Mountpoint"] = str(Path(v["Mountpoint"]).resolve(strict=True))
@@ -518,9 +531,14 @@ def verify_local_preflight(plan, phase):
                                                       for n in c["NetworkSettings"]["Networks"].values())}
                                   for c in snapshot["containers"]), key=lambda x: x["id"]))
         from mtls_material import verify_material, verify_kernel
-        def transport(snapshot):
+        def observation():
+            # Verify transport material independently of Docker inventory,
+            # then bind the exact live kernel sockets to that same snapshot.
             if plan["version"] == 2:
-                material = verify_material(PRODUCTION_ROOT)
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    material_future = pool.submit(verify_material, PRODUCTION_ROOT)
+                    snapshot = collect_local_inventory(plan)
+                    material = material_future.result()
                 need(material == plan["transport_material_sha256"])
                 app_marker = Path(PRODUCTION_ROOT)/"witness-public/application-bridge.txt"
                 if _app(plan):
@@ -528,12 +546,11 @@ def verify_local_preflight(plan, phase):
                 else:need(not app_marker.exists() and not app_marker.is_symlink())
                 if phase == "active":
                     verify_kernel(snapshot, plan)
-        first_snapshot = collect_local_inventory(plan)
-        first = verify_topology(plan, receipt, first_snapshot, phase)
-        transport(first_snapshot)
-        second_snapshot = collect_local_inventory(plan)
-        second = verify_topology(plan, receipt, second_snapshot, phase)
-        transport(second_snapshot)
+            else:
+                snapshot = collect_local_inventory(plan)
+            return snapshot, verify_topology(plan, receipt, snapshot, phase)
+        first_snapshot, first = observation()
+        second_snapshot, second = observation()
         witness = continuity(first_snapshot)
         need(first == second and witness == continuity(second_snapshot) and read_root_claim() == receipt)
         return dict(first, observed_twice=True, continuity_sha256=witness)
