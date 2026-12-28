@@ -6,10 +6,20 @@ on:
       - 'src/clj/odisseu/bridge/host_witness.clj'
       - 'src/clj/odisseu/bridge/pro_runtime.clj'
       - 'test/clj/pokemon/tests/host_witness_test.clj'
+      - 'test/clj/pokemon/tests/pro_supervised_test.clj'
+      - 'src/clj/odisseu/bridge/pro_supervised.clj'
       - 'test/clj/pokemon/tests/pro_runtime_test.clj'
       - 'deploy/contabo-datomic-pro/runtime/physical_claim.py'
       - 'deploy/contabo-datomic-pro/runtime/test_physical_claim.py'
       - 'deploy/contabo-datomic-pro/runtime/mtls_material.py'
+      - 'deploy/contabo-datomic-pro/runtime/host_controller.py'
+      - 'deploy/contabo-datomic-pro/runtime/source_status.py'
+      - 'deploy/contabo-datomic-pro/runtime/witness_emission.py'
+      - 'deploy/contabo-datomic-pro/runtime/test_host_controller.py'
+      - 'deploy/contabo-datomic-pro/runtime/test_witness_emission.py'
+      - 'deploy/contabo-datomic-pro/runtime/native_observation.py'
+      - 'deploy/contabo-datomic-pro/runtime/native_observer.clj'
+      - 'deploy/contabo-datomic-pro/runtime/test_native_observation.py'
       - 'deploy/contabo-datomic-pro/runtime/mtls-proof/**'
       - 'deploy/contabo-datomic-pro/runtime/test_mtls_material.py'
       - 'deploy/contabo-datomic-pro/runtime/physical_topology.py'
@@ -21,10 +31,20 @@ on:
       - 'src/clj/odisseu/bridge/host_witness.clj'
       - 'src/clj/odisseu/bridge/pro_runtime.clj'
       - 'test/clj/pokemon/tests/host_witness_test.clj'
+      - 'test/clj/pokemon/tests/pro_supervised_test.clj'
+      - 'src/clj/odisseu/bridge/pro_supervised.clj'
       - 'test/clj/pokemon/tests/pro_runtime_test.clj'
       - 'deploy/contabo-datomic-pro/runtime/physical_claim.py'
       - 'deploy/contabo-datomic-pro/runtime/test_physical_claim.py'
       - 'deploy/contabo-datomic-pro/runtime/mtls_material.py'
+      - 'deploy/contabo-datomic-pro/runtime/host_controller.py'
+      - 'deploy/contabo-datomic-pro/runtime/source_status.py'
+      - 'deploy/contabo-datomic-pro/runtime/witness_emission.py'
+      - 'deploy/contabo-datomic-pro/runtime/test_host_controller.py'
+      - 'deploy/contabo-datomic-pro/runtime/test_witness_emission.py'
+      - 'deploy/contabo-datomic-pro/runtime/native_observation.py'
+      - 'deploy/contabo-datomic-pro/runtime/native_observer.clj'
+      - 'deploy/contabo-datomic-pro/runtime/test_native_observation.py'
       - 'deploy/contabo-datomic-pro/runtime/mtls-proof/**'
       - 'deploy/contabo-datomic-pro/runtime/test_mtls_material.py'
       - 'deploy/contabo-datomic-pro/runtime/physical_topology.py'
@@ -52,10 +72,10 @@ jobs:
           sudo /tmp/linux-install.sh
       - name: Signed witness and actual frozen synthetic composition
         run: |
-          clojure -J-Xmx1024m -M -e "(require 'pokemon.tests.host-witness-test 'pokemon.tests.pro-runtime-test)(let [r (clojure.test/run-tests 'pokemon.tests.host-witness-test 'pokemon.tests.pro-runtime-test)] (shutdown-agents) (System/exit (+ (:fail r) (:error r))))"
+          clojure -J-Xmx1024m -M -e "(require 'pokemon.tests.host-witness-test 'pokemon.tests.pro-runtime-test 'pokemon.tests.pro-supervised-test)(let [r (clojure.test/run-tests 'pokemon.tests.host-witness-test 'pokemon.tests.pro-runtime-test 'pokemon.tests.pro-supervised-test)] (shutdown-agents) (System/exit (+ (:fail r) (:error r))))"
       - name: Durable claim, no authority
         run: |
           cd deploy/contabo-datomic-pro/runtime
-          python3 -m unittest -v test_physical_claim test_physical_topology test_mtls_material
+          python3 -m unittest -v test_physical_claim test_physical_topology test_mtls_material test_native_observation test_witness_emission test_host_controller
       - name: Mutually authenticated tunnel (disposable fixture, no deploy)
         run: bash deploy/contabo-datomic-pro/runtime/mtls-proof/test.sh

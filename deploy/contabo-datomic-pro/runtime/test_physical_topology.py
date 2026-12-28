@@ -15,13 +15,13 @@ def hx(c):
     return c * 64
 
 
-def container(role, cid, netids, storage_id, running=False):
+def container(role, cid, netids, storage_id, running=False, version=1):
     env = ["LANG=C", "ODISSEU_WHATSAPP_ENABLED=false"]
     mounts = [{"Type": "bind", "Source": str(t.PRODUCTION_ROOT / "secrets" / k),
                "Destination": "/run/secrets/" + k, "RW": False, "Propagation": "rprivate"}
-              for k in t.ROLE_SECRETS[role]]
+              for k in t._role_secrets(role,version)]
     mounts += [{"Type": "bind", "Source": str(t.PRODUCTION_ROOT / x[0]),
-                "Destination": target, "RW": x[1], "Propagation": "rprivate"} for target, x in t.ROLE_EXTRA_BINDS[role].items()]
+                "Destination": target, "RW": x[1], "Propagation": "rprivate"} for target, x in t._extra_binds(role,version).items()]
     if role == "postgres":
         mounts += [{"Type": "volume", "Name": storage_id, "Source": t.volume_path(storage_id),
                     "Destination": "/var/lib/postgresql/data", "RW": True}]
@@ -48,7 +48,7 @@ def setup(phase="prepared", version=1):
     netids = {"storage": hx("b"), "client": hx("c")}
     storage_id = "odisseu-final-postgres-v1" if version == 2 else "odisseu-contabo-production_pg"
     cs = [container(role, hx(ch), netids, storage_id,
-                    role in {"postgres", "transactor"} or (phase == "active" and role in {"peer", "writer", "peer-tunnel", "writer-tunnel"}))
+                    role in {"postgres", "transactor"} or (phase == "active" and (role in {"peer", "writer", "peer-tunnel", "writer-tunnel"} or (version==2 and role=="native-reader"))),version)
           for role, ch in zip(roles, "1234567")]
     if version == 2:
         for role, c in zip(roles, cs):
@@ -62,7 +62,7 @@ def setup(phase="prepared", version=1):
                              "command_sha256": t.digest({"entrypoint": c["Config"]["Entrypoint"], "cmd": c["Config"]["Cmd"]}),
                              "env_keys": sorted(x.split("=")[0] for x in c["Config"]["Env"]),
                              "env_sha256": t.digest(sorted(c["Config"]["Env"])),
-                             "mounts_sha256": t.digest(t._normalized_mounts(c, role, storage_id))}
+                             "mounts_sha256": t.digest(t._normalized_mounts(c, role, storage_id, version))}
                       for role, c in zip(roles, cs)}}
     if version == 2: plan["transport_material_sha256"] = hx("d")
     n = [{"Id": netids[k], "Internal": True, "Driver": "bridge", "Scope": "local",

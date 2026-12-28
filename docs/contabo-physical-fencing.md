@@ -109,3 +109,28 @@ signer, real entrypoint, restart ou cutover. Em particular, a inspeção Docker
 não prova que outro ator root autorizado não alterará a topologia depois da
 leitura; o controlador deverá supervisionar isolamento efetivo e revogação.
 Repetir o preflight ou ler a palavra "VERIFIED" nunca cria autoridade.
+
+## Composição supervisionada (sem autorização de release)
+
+A entrada JVM `odisseu.bridge.pro-supervised` inicia somente congelada,
+aguarda um frame root assinado antes de conectar aos bancos e acompanha
+a validade do witness em thread independente. O leitor nativo de basis
+usa role PostgreSQL exclusiva de observação, conexão read-only e um nonce
+novo por consulta; não possui chave de assinatura. O controlador root
+combina o snapshot duplo da topologia, o status atual da VM de origem
+obtido via federação X.509 de escopo restrito e os recibos encadeados da
+exportação final, paridade nativa e migração de schema. A VM de origem
+tem de estar TERMINATED; RUNNING, STOPPING, SUSPENDED, resposta ambígua ou
+falha de comunicação recusam. O emissor usa Ed25519, sequência monotônica
+e frames de até nove segundos, publicados atomicamente; qualquer perda
+revoga definitivamente a composição. Não é autorizado restart automático.
+
+O controlador não cria claim, credenciais, receipts ou containers, não
+desliga a origem e não executa migrations nem resume o gameplay. Instalação
+root-only prevista em `/opt/odisseu-contabo-production/controller`,
+invocada explicitamente com Python isolado (`-I -B`); não há serviço
+habilitado. Os testes deste incremento são descartáveis, não simulam
+um recibo real de cutover. O teste real do observador e da consulta GCP
+é independente e somente leitura. Ainda são necessários o Compose final,
+prova de integração na topologia real, delta final, migração, fencing da
+origem e validação da sessão exclusiva, sob autorização específica.
