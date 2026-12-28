@@ -136,7 +136,17 @@
           :preexisting_frozen_maintenance_required)
     (need (= :frozen (:phase (gate/status (gate/create dir)))) :preexisting_frozen_maintenance_required)))
 
-(defn- expected-schema [files]
+(defn- read-schema-resource [scope path]
+  ;; Production migrations are immutable image resources, not paths relative
+  ;; to the Datomic distribution's process working directory. Synthetic local
+  ;; tests retain their dev repository reader. Never fall back in Pro.
+  (if (= scope :synthetic)
+    (persistence/read-edn-resource path)
+    (let [resource (io/resource path)]
+      (need (some? resource) :pro_migration_resource_missing)
+      (edn/read-string (slurp resource)))))
+
+(defn- expected-schema [scope files]
   ;; Explicitly support schema maps and the currently reviewed schema evolution
   ;; :db/add/:db/retract for uniqueness. New command shapes fail closed.
   (reduce (fn [m op]
@@ -153,7 +163,7 @@
                   :db/retract (do (need (= value (get-in m [ident attr])) :schema_evolution_refused)
                                   (update m ident dissoc attr))))
               :else (throw (ex-info "schema_evolution_refused" {}))))
-          {} (mapcat persistence/read-edn-resource files)))
+          {} (mapcat #(read-schema-resource scope %) files)))
 
 (defn- verify-schema! [db expected]
   (let [rows (d/q {:query '[:find ?ident ?type ?card :where
@@ -189,8 +199,8 @@
     (need (and (basis? (:t pdb)) (basis? (:t qdb))
                (= (native-bases witness) [(:t pdb) (:t qdb)]))
           :pro_database_basis_mismatch)
-    (let [p (verify-schema! pdb (expected-schema schema/migration-files))
-          q (verify-schema! qdb (expected-schema platform-files))
+    (let [p (verify-schema! pdb (expected-schema (:scope config) schema/migration-files))
+          q (verify-schema! qdb (expected-schema (:scope config) platform-files))
           expected (set (map #(-> % (str/replace #"^migrations/" "") (str/replace #"\.edn$" "")) schema/migration-files))
           receipts (set (map first (d/q {:query '[:find ?m :where [?e :odisseu.schema/migration-id ?m]]
                                          :args [pdb] :timeout 3000})))]
