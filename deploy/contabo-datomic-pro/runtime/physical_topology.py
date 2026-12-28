@@ -110,7 +110,17 @@ def _safe_caps(caps):
     return not ({x.upper().removeprefix("CAP_") for x in caps} & DANGEROUS_CAPS)
 
 
-def _env_keys(env, role):
+def _role_secrets(role, version):
+    if role == "native-reader" and version == 2:
+        return {"datomic_observer_password", "pg_ca"}
+    return ROLE_SECRETS[role]
+
+def _extra_binds(role, version):
+    if role == "native-reader" and version == 2:
+        return {"/proof-input": ("native-requests", False), "/proof-output": ("native-proof", True)}
+    return ROLE_EXTRA_BINDS[role]
+
+def _env_keys(env, role, version=1):
     need(isinstance(env, list) and all(isinstance(e, str) and "=" in e for e in env))
     keys = [e.split("=", 1)[0] for e in env]
     need(len(keys) == len(set(keys)))
@@ -122,17 +132,17 @@ def _env_keys(env, role):
     for e in env:
         k, val = e.split("=", 1)
         if k.endswith("_FILE"):
-            need(val in {"/run/secrets/" + name for name in ROLE_SECRETS[role]})
+            need(val in {"/run/secrets/" + name for name in _role_secrets(role, version)})
         if k in {"ODISSEU_WHATSAPP_ENABLED", "WHATSAPP_ENABLED", "WA_ENABLED"}:
             need(val in {"0", "false", "off"})
     return sorted(keys)
 
 
-def _normalized_mounts(container, role, storage_id):
+def _normalized_mounts(container, role, storage_id, version=1):
     mounts = container["Mounts"]
     need(isinstance(mounts, list))
     result = []
-    expected_secrets = ROLE_SECRETS[role]
+    expected_secrets = _role_secrets(role, version)
     seen_secrets = set()
     seen_dest = set()
     pg_volume = False
@@ -151,7 +161,7 @@ def _normalized_mounts(container, role, storage_id):
                      and source == PRODUCTION_ROOT / "secrets" / key and not m["RW"])
                 seen_secrets.add(key)
             else:
-                extra = ROLE_EXTRA_BINDS[role].get(target)
+                extra = _extra_binds(role, version).get(target)
                 need(extra is not None and source == PRODUCTION_ROOT / extra[0] and m["RW"] == extra[1])
             result.append({"type": typ, "source": str(source), "target": target, "rw": m["RW"]})
         elif typ == "volume":
@@ -165,7 +175,7 @@ def _normalized_mounts(container, role, storage_id):
         else:
             need(False)
     need(seen_secrets == expected_secrets)
-    need(set(ROLE_EXTRA_BINDS[role]).issubset(seen_dest))
+    need(set(_extra_binds(role, version)).issubset(seen_dest))
     need(pg_volume == (role == "postgres"))
     # Some Engine versions express tmpfs only in HostConfig.Tmpfs, so validate
     # that field independently in the role policy.
@@ -178,7 +188,7 @@ def _role(container, role, plan, networks, phase):
     cfg, host, state = container["Config"], container["HostConfig"], container["State"]
     need(cfg["User"] == expected["user"] and re.fullmatch(r"[1-9][0-9]*:[1-9][0-9]*", cfg["User"]))
     need(digest({"entrypoint": cfg["Entrypoint"], "cmd": cfg["Cmd"]}) == expected["command_sha256"])
-    need(_env_keys(cfg["Env"], role) == expected["env_keys"] and digest(sorted(cfg["Env"])) == expected["env_sha256"])
+    need(_env_keys(cfg["Env"], role, plan["version"]) == expected["env_keys"] and digest(sorted(cfg["Env"])) == expected["env_sha256"])
     need(host["Privileged"] is False and host["ReadonlyRootfs"] is True)
     need(host["CapDrop"] == ["ALL"] and not host["CapAdd"])
     security = host["SecurityOpt"]
@@ -209,9 +219,10 @@ def _role(container, role, plan, networks, phase):
     ports = container["NetworkSettings"]["Ports"] or {}
     need(all(v is None or v == [] for v in ports.values()))
     running = (role in {"postgres", "transactor"} or
-               (phase == "active" and role in {"peer", "writer", "peer-tunnel", "writer-tunnel"}))
-    # Native-reader must be stopped for these stable observations; it is an
-    # explicit separate controller step, not a permanent alternative client.
+               (phase == "active" and (role in {"peer", "writer", "peer-tunnel", "writer-tunnel"}
+                or (plan["version"] == 2 and role == "native-reader"))))
+    # v1 native reader stays stopped. v2 permits only the credential-limited
+    # persistent native observer, pinned to its exact own role and mounts.
     need(type(container["RestartCount"]) is int and container["RestartCount"] == 0)
     need(type(state["Pid"]) is int and (state["Pid"] > 0 if running else state["Pid"] == 0))
     for field in ("StartedAt", "FinishedAt"):
@@ -221,7 +232,7 @@ def _role(container, role, plan, networks, phase):
     need(state["Status"] == "running" if running else state["Status"] in {"created", "exited"})
     if role == "postgres":
         need(state["Health"]["Status"] == "healthy")
-    need(digest(_normalized_mounts(container, role, plan["storage_id"])) == expected["mounts_sha256"])
+    need(digest(_normalized_mounts(container, role, plan["storage_id"], plan["version"])) == expected["mounts_sha256"])
 
 
 def _foreign(container, protected_networks, storage_id, volumes):

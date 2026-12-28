@@ -127,6 +127,14 @@
   ;; continuously produce signed observations before initiating this process.
   (try
     (need! (empty? args))
+    ;; Docker must first start the waiting writer holder so the independent
+    ;; host observes its exact process/namespace before publishing frame one.
+    ;; No database connections or sockets before the signed initial frame.
+    (let [deadline (+ (System/nanoTime) 45000000000)]
+      (loop []
+        (need! (< (System/nanoTime) deadline))
+        (when-not (Files/exists (path "/witness/frame.edn") nofollow)
+          (Thread/sleep 200) (recur))))
     (let [{:keys [http monitor authority]} (start-supervised! (actual-inputs))]
       (println "SUPERVISED_PRO_FROZEN" (:port http))
       (flush)
