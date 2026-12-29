@@ -177,6 +177,20 @@ with urllib.request.urlopen(request,timeout=40) as response:
 """
 DOCKER=['/usr/bin/docker','--host','unix:///var/run/docker.sock']
 
+def exact_exec_start(raw,pins):
+    # systemd's structured ExecStart output is accepted only as one record.
+    # No suffix/prefix matches, alternate interpreter, extra argv or multiple
+    # commands. The installed controller itself is checked separately.
+    path='/opt/odisseu-contabo-production/cutover/'+pins.stage+'/controller.py'
+    expected='/usr/bin/python3 -I -B '+path
+    require(type(raw) is str and raw.count('{')==1 and raw.count('}')==1 and
+        raw.startswith('{ ') and raw.endswith(' }'),'host-execstart-record')
+    pairs=[x.strip().split('=',1) for x in raw[2:-2].split(';') if x.strip()]
+    require(all(len(x)==2 for x in pairs),'host-execstart-fields')
+    fields=dict(pairs);require(len(fields)==len(pairs) and fields.get('path')=='/usr/bin/python3' and
+        fields.get('argv[]')==expected and fields.get('ignore_errors')=='no','host-execstart-exact')
+    return Path(path)
+
 class LinuxOps:
     """No shell, arbitrary program, or externally supplied namespace PID."""
     def __init__(self,pins,writer_id):
@@ -202,8 +216,8 @@ class LinuxOps:
     def service(self):
         fields=dict(x.split('=',1) for x in self.run(['/usr/bin/systemctl','show',UNIT,'-p','ActiveState',
            '-p','MainPID','-p','ExecStart']).decode().splitlines())
-        path='/opt/odisseu-contabo-production/cutover/'+self.pins.stage+'/controller.py'
-        require(path in fields['ExecStart'],'host-service-stage')
+        path=exact_exec_start(fields['ExecStart'],self.pins)
+        raw=read_exact(path,0,0o400,1024*1024);require(sha(raw)==self.pins.controller_sha,'host-service-controller-code')
         x=self.inspect(self.writer_id)
         require(fields['ActiveState'] in ('active','inactive'),'host-service-state')
         return {'active':fields['ActiveState']=='active','pid':int(fields['MainPID']),'stage':self.pins.stage,

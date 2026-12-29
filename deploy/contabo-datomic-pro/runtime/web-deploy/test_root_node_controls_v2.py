@@ -38,6 +38,12 @@ class RootControlsTest(unittest.TestCase):
  def test_source_before_enter_refuses_without_enter(self):
   with self.assertRaises(Refused):self.run_drain(lambda:{**self.s['source'],'status':'RUNNING'})
   self.assertNotIn((20,'enter'),self.calls);self.assertFalse((self.stage/'REVOKED').exists())
+ def test_systemd_execstart_suffix_and_extra_args_refused(self):
+  path='/opt/odisseu-contabo-production/cutover/'+self.pins.stage+'/controller.py'
+  raw='{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -I -B '+path+' ; ignore_errors=no ; start_time=fixture }'
+  self.assertEqual(str(exact_exec_start(raw,self.pins)),path)
+  for bad in (raw.replace(path,path+'.bak'),raw.replace(path,path+' --other'),raw.replace('path=/usr/bin/python3','path=/bin/bash'),raw+' { path=other }'):
+   with self.assertRaises(Refused):exact_exec_start(bad,self.pins)
  def test_repin_only_literals(self):
   old=dict(zip(PIN_FIELDS,[H(str(x)) for x in range(1,5)]+[I('5')]))
   new=dict(zip(PIN_FIELDS,[H(str(x)) for x in range(6,10)]+[I('a')]))
