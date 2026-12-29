@@ -153,6 +153,15 @@ class AuthenticatedRestoreTest(unittest.TestCase):
         return result
 
     def isolated_process(self, *args, **kwargs):
+        command = args[0] if args else kwargs.get("args", [])
+        if command[:2] == ["docker", "run"] and "/audit-storage" in command:
+            self.assertIn("--read-only", command)
+            self.assertIn("--network=none", command)
+            self.assertIn("--cap-drop=ALL", command)
+            self.assertEqual([arg for arg in command if arg.startswith("--tmpfs=")],
+                ["--tmpfs=/tmp:rw,nosuid,nodev,size=256m,mode=1777",
+                 "--tmpfs=/root/.m2/repository/.locks:rw,noexec,nosuid,nodev,size=4m,mode=0700"])
+            self.assertFalse(any("dst=/root/.m2/repository" in arg for arg in command))
         result = self.subprocess_run(*args, **kwargs)
         if result.returncode:
             # Somente o laboratório sintético; o helper operacional não expõe stderr.
