@@ -2,7 +2,7 @@
   "Writer-side supervised Pro entrypoint. Root controller owns all pins,
    signing and fencing. This process never grants an authority or resumes
    writes. Loss of witness permanently revokes this instance and stops it.
-   No Local fallback, implicit migration, Node/WhatsApp or environment switch."
+   No Local fallback, implicit migration, Node/WhatsApp or environment authority switch."
   (:require [clojure.edn :as edn]
             [clojure.string :as str]
             [odisseu.bridge.host-witness :as witness]
@@ -92,6 +92,16 @@
     (need! (re-matches #"[0-9a-f]{64}" s))
     s))
 
+(defn- raid-auto-config [cfg app? flag]
+  ;; The existing root-owned application marker and physical lease remain
+  ;; prerequisites. The Docker environment is sealed by host topology. This
+  ;; switch selects a gameplay capability, never physical authority or resume.
+  (need! (contains? #{nil "false" "true"} flag))
+  (need! (or (not= "true" flag) app?))
+  (cond-> cfg
+    app? (assoc :application-bridge true)
+    (= "true" flag) (assoc :raid-auto-tick-enabled? true)))
+
 (defn- actual-inputs []
   (let [pins (read-edn-one (bounded-file (path "/witness/pins.edn") 8192))
         public (bounded-file (path "/witness/public.der") 128)
@@ -107,7 +117,7 @@
     (let [marker (path "/witness/application-bridge.txt")
           app? (Files/exists marker nofollow)
           _ (when app? (need! (= "ODISSEU_APP_BRIDGE_V1\n" (String. ^bytes (bounded-file marker 64) StandardCharsets/UTF_8))))]
-      {:pins pins :public public :config (cond-> cfg app? (assoc :application-bridge true))
+      {:pins pins :public public :config (raid-auto-config cfg app? (System/getenv "ODISSEU_BRIDGE_RAID_AUTO_TICK"))
      :read-frame #(bounded-file (path "/witness/frame.edn") 8192)})))
 
 (defn- start-supervised! [{:keys [pins public config read-frame]}]

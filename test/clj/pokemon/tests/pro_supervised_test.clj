@@ -68,3 +68,15 @@
           (is (= true (deref (get-in started [:monitor :stopped]) 2000 :timeout)))
           (is (nil? (r/observation (:authority started))))
           (finally ((get-in started [:monitor :close!]))))))))
+
+
+(deftest raid-auto-feature-is-explicit-and-not-authority
+  (let [c {:scope :contabo-mtls}]
+    (doseq [flag [nil "false"]]
+      (is (= c (#'s/raid-auto-config c false flag)))
+      (is (= (assoc c :application-bridge true) (#'s/raid-auto-config c true flag))))
+    (is (= (assoc c :application-bridge true :raid-auto-tick-enabled? true)
+           (#'s/raid-auto-config c true "true")))
+    (is (thrown? Exception (#'s/raid-auto-config c false "true")))
+    (doseq [flag ["" "TRUE" "1" "yes"]]
+      (is (thrown? Exception (#'s/raid-auto-config c true flag))))))
