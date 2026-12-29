@@ -119,7 +119,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           candidate_id="$(docker image inspect --format '{{.Id}}' a6-ci-image)"
           sudo -A env GITHUB_ACTIONS=true RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
-            GITHUB_JOB="$GITHUB_JOB" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+            GITHUB_JOB="$GITHUB_JOB" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REPOSITORY_ID="$GITHUB_REPOSITORY_ID" \
             GITHUB_EVENT_NAME="$GITHUB_EVENT_NAME" GITHUB_REF="$GITHUB_REF" SOURCE_SHA="$SOURCE_SHA" \
             A6_REPAIR_SYNTHETIC_CI=yes A6_REPAIR_TEST_IMAGE="$candidate_id" \
             python3 scripts/test-a6-repair-linux-writer.py
