@@ -62,3 +62,17 @@ misrepresented as the new release. The enrollment profile must bind
 the new root-local terminal digest with owner approval. Site provisioning
 must separately admit this initial baseline lineage before accepting
 V2 preparation; the ordinary master-artifact verifier remains unchanged.
+
+
+The original master promotion is not a green release: master A6
+workflow 52567552110 failed in the legacy administrative homologation.
+The approved correction receipt must separately identify the corrected
+master and all its actual CI runs. It must preserve the original failed
+run, the original immutable artifact and both original trees. Only the
+three exact #394 non-runtime Git blob changes are permitted in this
+one-time proof, and the remaining 3,400 Git tree entries must have the
+same reviewed projection digest on both revisions. The corrected master
+is the initial V2 revision; this does not claim its source was the
+original artifact build. The receipt is independently owner-approved
+and bound through the root plan/terminal digest; the future corrected
+commit/tree are not hardcoded into the code that may later be reviewed.
