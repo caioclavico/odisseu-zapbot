@@ -1,6 +1,5 @@
-from pathlib import Path
-import base64,copy,hashlib,hmac,importlib.util,sys,unittest
-spec=importlib.util.spec_from_file_location('plan_contract',Path(__file__).with_name('plan_contract.py'));p=importlib.util.module_from_spec(spec);sys.modules[spec.name]=p;spec.loader.exec_module(p)
+import base64,copy,hashlib,hmac,unittest
+import plan_contract as p
 NOW=1800000000;H=lambda c:c*64;I=lambda c:'sha256:'+H(c)
 LIVE=p.Live(H('a'),H('b'),H('c'),I('d'),I('e'),True,True,H('f'))
 PLAN={'protocol':p.PROTOCOL,'sourceSha':'1'*40,'version':'v0.24.3','currentEnrollmentSha256':LIVE.enrollment,'currentTopologySha256':LIVE.topology,'currentClaimSha256':LIVE.claim,'currentNodeImage':LIVE.node_image,'currentWriterImage':LIVE.writer_image,'candidateNodeImage':I('2'),'candidateWriterImage':LIVE.writer_image,'candidateProofSha256':H('3'),'checkpointSha256':LIVE.checkpoint_sha,'backupReceiptSha256':H('4'),'rollbackReceiptSha256':H('5'),'createdAt':NOW-10,'expiresAt':NOW+600,'announcement':{'mode':'none','audience':None,'previewSha256':None}}
