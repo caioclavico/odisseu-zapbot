@@ -1,6 +1,6 @@
-import os,pathlib,tempfile,unittest,copy
+import os,pathlib,tempfile,unittest,copy,types,subprocess
 from unittest.mock import patch
-from admitted_host_v2 import Host
+from admitted_host_v2 import Host,native_attempt_result,SCANNER
 from native_checkpoint_v2 import native_id_sha,observation_checkpoint
 from candidate_builder import exclusive
 from plan_contract import canonical,sha,Refused
@@ -34,4 +34,31 @@ class HostEvidenceTest(unittest.TestCase):
    exclusive(d/'staged'/'candidate-topology.json',canonical(top))
    with patch('admitted_host_v2.read_exact',side_effect=lambda path,uid,mode,limit:actual_read(path,os.getuid(),mode,limit)):
     self.assertIsNone(h.staged_top({'top':top}))
+ def test_native_process_classification_never_persists_raw_output(self):
+  secret=b'SYNTHETIC_SECRET_NOT_ALLOWED'
+  a=native_attempt_result(2,b'NATIVE_SOURCE_CHECKPOINT_REFUSED_NO_RELEASE fresh-basis native-refusal\n',secret+b' Syntax error',True)
+  self.assertEqual((a['stage'],a['classification']),('fresh-basis','native-refusal'))
+  self.assertTrue(a['stderrCategories']['compile']);self.assertNotIn(secret,canonical(a))
+  b=native_attempt_result(2,b'NATIVE_SOURCE_CHECKPOINT_REFUSED_NO_RELEASE rogue-label arbitrary-label\n',secret,True)
+  self.assertEqual((b['stage'],b['classification']),('unclassified','unclassified'))
+  self.assertEqual(native_attempt_result(0,b'valid',b'',True)['status'],'NATIVE_SCANNER_PROCESS_RETURNED_NO_RELEASE')
+  for result in (native_attempt_result(0,b'valid',b'',False),native_attempt_result(0,b'',b'',True),native_attempt_result(None,b'',b'',False,timeout=True)):
+   self.assertEqual(result['status'],'NATIVE_SCANNER_PROCESS_REFUSED_PRESERVED')
+ def test_failed_scan_durable_intent_and_sanitized_result_no_cache(self):
+  with tempfile.TemporaryDirectory() as td:
+   h=Host.__new__(Host);h.base=pathlib.Path(td).resolve();h.scans=h.base/'native-observations';h.scans.mkdir(mode=0o700)
+   cp=b'/synthetic/classpath';image='sha256:'+H('a');cid=H('b');item={'id':cid,'image_id':image}
+   h.cfg={'proImage':image,'nativeClasspathSha256':sha(cp)}
+   h.native_code={n:b'synthetic fixture' for n in SCANNER}
+   h.docker=types.SimpleNamespace(inspect=lambda *a:{'Id':cid,'Image':image,'State':{'Running':True,'Pid':42},'HostConfig':{'Memory':1536*1024**2}},call=lambda *a:cp)
+   h.signed_bases=lambda x:({'pokemon':1,'platform':1},H('c'))
+   h.cached_checkpoint=lambda *a:None
+   secret=b'SYNTHETIC_SECRET_NOT_ALLOWED'
+   def fail(*a,**kw):
+    jobs=list(h.scans.iterdir());self.assertEqual(len(jobs),1);self.assertTrue((jobs[0]/'scan-intent.json').is_file())
+    return subprocess.CompletedProcess(a,2,b'NATIVE_SOURCE_CHECKPOINT_REFUSED_NO_RELEASE history unsupported-native-value\n',secret)
+   with patch('admitted_host_v2.subprocess.run',side_effect=fail):
+    with self.assertRaisesRegex(Refused,'admitted-native-scan'):h.scan({'top':{'roles':{'native-reader':item}}})
+   job=next(h.scans.iterdir());r=(job/'scan-result.json').read_bytes()
+   self.assertIn(b'unsupported-native-value',r);self.assertNotIn(secret,r);self.assertFalse((h.base/'native-cache.json').exists())
 if __name__=='__main__':unittest.main()
