@@ -48,7 +48,7 @@ A imagem candidata e a imagem anterior são verificadas em builds offline,
 sem sessão, bancos ou volumes de produção. O PostgreSQL exporta um snapshot
 repeatable-read somente leitura da tabela Datomic KVS; `pg_dump` usa esse
 mesmo snapshot. O restore usa uma instância PostgreSQL inteiramente isolada
-em tmpfs BuildKit, sem rede, recebendo o dump por secret mount, e prova a
+em tmpfs BuildKit, sem rede, recebendo apenas ciphertext no contexto de build e uma senha aleatória de 64 bytes por secret mount, e prova a
 contagem e SHA-256 de todas as linhas (incluindo bytes e nulos). Backup local
 AES-GCM é verificado por descriptografia e hash antes de remover a cópia
 plaintext redundante; não é backup externo nem disaster recovery. Limites de
@@ -61,3 +61,5 @@ validação/rehearsal do adaptador das fases protegidas permanece requisito
 independente. Os entrypoints `root_prepare_proof_only` e
 `transport_prepare_proof_only` não chamam a publicação. O botão web deve
 mostrar fases assinadas e nunca inferir `READY` a partir desta prova.
+
+Uma recusa comprovada por `secret backup too big. max size 500KiB` pode ser reconciliada uma única vez por intenção root vinculada ao recibo original, sem repetir imagem ou backup. O dump original é verificado por SHA-256 e não entra no contexto; ciphertext AES-256-CTR (senha aleatória independente, PBKDF2-SHA256) é fixado por SHA-256, descriptografado dentro do tmpfs e o hash do dump é novamente conferido antes do restore. A chave transitória é descartada depois do build; o backup durável é cifrado e verificado por AES-GCM. O recibo original continua preservado e a recuperação não concede autoridade de publicação.

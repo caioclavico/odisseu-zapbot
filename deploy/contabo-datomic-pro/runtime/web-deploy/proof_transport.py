@@ -18,7 +18,7 @@ def cycle(key,token,out=OUT,inbox=IN,clock=lambda:int(time.time()),transport=sen
  if p.exists():
   raw=read(p,(0,),(0o444,));e=decoded(raw)
   if type(e.get('at')) is int and abs(clock()-e['at'])<=25:
-   need(e.get('protocol')==PROTOCOL and decoded(e['data'].encode('ascii')).get('kind') in ('root-proof-heartbeat','root-proof-progress'))
+   need(e.get('protocol')==PROTOCOL and decoded(e['data'].encode('ascii')).get('kind') in ('root-proof-heartbeat','root-proof-progress','root-proof-recovery-progress'))
    code,res=transport('progress',raw,token);need(code in (200,409,503))
  code,res=transport('poll',poll_envelope(key,clock()),token)
  if code==503 and res=={'state':'proof-executor-not-enrolled'}:return 'PROOFS_DISABLED'

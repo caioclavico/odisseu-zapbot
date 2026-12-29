@@ -4,7 +4,7 @@ from plan_contract import canonical,decode,require,sha,matches,HEX40,HEX64,TICKE
 from preparation_bridge import read_exact,directory
 from candidate_builder import exclusive,sync
 from production_guard import guard
-from proof_operations import snapshot_dump,restore_dockerfile,build_proof,seal_dump,candidate_and_rollback_image,resource_guard
+from proof_operations import snapshot_dump,build_proof,seal_dump,candidate_and_rollback_image,resource_guard,file_sha,MAX_DUMP
 PROTOCOL='odisseu-contabo-proofs-v1';PREFIX='/api/contabo/proofs/';MACHINE='odisseu-contabo-release-machine-v1'
 PHASES=('image','backup','restore','rollback-image','completed-no-release','failed-preserved')
 FIELDS={'protocol','ticket','sourceSha','version','action','prepReceiptSha256','issuedAt','expiresAt'}
@@ -44,9 +44,53 @@ def operations(folder,q,built,fixture,emit):
  # execution or production plan has been admitted yet.
  emit('image');resource_guard(folder);img=candidate_and_rollback_image(folder,state,built,fixture);exclusive(folder/'image.json',canonical(img));require(guard()==state,'image-drift')
  emit('backup');resource_guard(folder);pg,image=exact_pg(state);raw,proof=snapshot_dump(pg,folder);exclusive(folder/'snapshot.json',canonical(proof));require(guard()==state,'backup-drift')
- emit('restore');resource_guard(folder);tag='odisseu-proof-pg:base-'+image[7:23];restore=build_proof(folder,tag,image,restore_dockerfile(tag,proof),b'EXACT_KVS_RESTORE_PARITY_PASS',secret=raw);exclusive(folder/'restore.json',canonical(restore));encrypted=seal_dump(folder,raw,proof);exclusive(folder/'encrypted.json',canonical(encrypted));require(guard()==state,'restore-drift')
+ emit('restore');resource_guard(folder);tag='odisseu-proof-pg:base-'+image[7:23];restore=build_proof(folder,tag,image,proof,b'EXACT_KVS_RESTORE_PARITY_PASS',secret=raw);exclusive(folder/'restore.json',canonical(restore));encrypted=seal_dump(folder,raw,proof);exclusive(folder/'encrypted.json',canonical(encrypted));require(guard()==state,'restore-drift')
  emit('rollback-image');require(img['rollbackExecutionVerified'] is False and img['images']['previous']['image']==state['nodeImage'] and guard()==state,'rollback-image-drift')
  return {'status':'IMAGE_BACKUP_RESTORE_AND_ROLLBACK_IMAGE_PROOFS_NO_RELEASE','sourceSha':q['sourceSha'],'version':q['version'],'candidateImage':built['imageId'],'releaseAuthority':False,'rollbackExecutionVerified':False,'backupReceiptSha256':sha(canonical(encrypted)),'restoreReceiptSha256':sha(canonical(restore)),'imageReceiptSha256':sha(canonical(img))}
+
+# One-time reconciliation for the proved BuildKit 500 KiB refusal. The
+# original request, terminal and completed image/backup evidence stay intact.
+LIMIT_ERROR=b'ERROR: failed to build: secret backup too big. max size 500KiB\n'
+
+def restore_continuation(stage,recovery,q,built,emit):
+ state=guard();require(all(state[k]==built[k] for k in ('enrollmentSha256','topologySha256','claimSha256','writerImage')) and state['nodeImage']==built['parentImage'],'recovery-live-guard')
+ imgraw=read_exact(stage/'image.json',0,0o400,16384);img=decode(imgraw);require(img['status']=='CANDIDATE_AND_RETAINED_IMAGE_VERIFIED_NO_RELEASE' and img['releaseAuthority'] is False and img['rollbackExecutionVerified'] is False and img['writerImage']==state['writerImage'] and img['images']['candidate']['image']==built['imageId'] and img['images']['candidate']['fileHashes']==built['files'] and img['images']['previous']['image']==state['nodeImage'],'recovery-image-proof')
+ require(read_exact(stage/'restore-build.log',0,0o600,256)==LIMIT_ERROR,'recovery-exact-limit-error')
+ require(not any(os.path.lexists(stage/n) for n in ('restore.json','encrypted.json','snapshot.dump.gcm','proofs.json')),'recovery-prior-stage')
+ proof=decode(read_exact(stage/'snapshot.json',0,0o400,4096));raw=stage/'snapshot.dump';st=raw.lstat();require(raw.resolve()==raw and stat.S_ISREG(st.st_mode) and st.st_uid==0 and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600 and 500*1024<st.st_size==proof['dumpBytes']<=MAX_DUMP and file_sha(raw)==proof['dumpSha256'],'recovery-exact-dump')
+ emit('restore');resource_guard(recovery);pg,image=exact_pg(state);tag='odisseu-proof-pg:base-'+image[7:23];restore=build_proof(recovery,tag,image,proof,b'EXACT_KVS_RESTORE_PARITY_PASS',secret=raw);exclusive(recovery/'restore.json',canonical(restore));encrypted=seal_dump(recovery,raw,proof);exclusive(recovery/'encrypted.json',canonical(encrypted));require(guard()==state,'recovery-restore-drift')
+ emit('rollback-image');require(guard()==state,'recovery-rollback-image-drift')
+ return {'status':'IMAGE_BACKUP_RESTORE_AND_ROLLBACK_IMAGE_PROOFS_NO_RELEASE','sourceSha':q['sourceSha'],'version':q['version'],'candidateImage':built['imageId'],'releaseAuthority':False,'rollbackExecutionVerified':False,'backupReceiptSha256':sha(canonical(encrypted)),'restoreReceiptSha256':sha(canonical(restore)),'imageReceiptSha256':sha(imgraw),'priorFailureReceiptSha256':sha(canonical(q))}
+
+def recover(base,stage,q,t,out,key,clock):
+ prior=sha(canonical(q));require(t=={'phase':'failed-preserved','receiptSha256':prior},'recovery-original-terminal')
+ intent=decode(read_exact(stage/'restore-recovery-request.json',0,0o400,4096));require(intent=={'sourceSha':q['sourceSha'],'ticket':q['ticket'],'priorFailureReceiptSha256':prior,'action':'continue-exact-buildkit-secret-limit-refusal-no-release'},'recovery-request')
+ recovery=stage/'restore-recovery-v2';phase=['restore'];done=threading.Event();lock=threading.Lock()
+ def data(p,receipt):return {'kind':'root-proof-recovery-progress','ticket':q['ticket'],'sourceSha':q['sourceSha'],'phase':p,'receiptSha256':receipt,'priorFailureReceiptSha256':prior}
+ def publish(p,receipt):public(out,signed(data(p,receipt),key,clock()))
+ def pulse():
+  with lock:publish(phase[0],None)
+ def emit(p):
+  require(p in ('restore','rollback-image') and PHASES.index(p)>=PHASES.index(phase[0]),'recovery-phase');phase[0]=p;pulse()
+ def loop():
+  while not done.wait(10):
+   try:pulse()
+   except Exception:pass
+ if os.path.lexists(recovery):
+  directory(recovery,0,0o700);term=recovery/'terminal.json'
+  if not term.exists():exclusive(term,canonical({'phase':'failed-preserved','receiptSha256':sha(canonical(intent))}));sync(recovery)
+  r=decode(read_exact(term,0,0o400,4096));require(r['phase'] in ('completed-no-release','failed-preserved') and matches(HEX64,r['receiptSha256']),'recovery-terminal')
+  if r['phase']=='completed-no-release':require(sha(read_exact(recovery/'proofs.json',0,0o400,16384))==r['receiptSha256'],'recovery-proof-pin')
+  else:require(r['receiptSha256']==sha(canonical(intent)),'recovery-failure-pin')
+  publish(r['phase'],r['receiptSha256']);return r['phase']
+ built,_fixture=prepared(base,q);recovery.mkdir(mode=0o700);exclusive(recovery/'intent.json',canonical(intent));sync(recovery);sync(stage)
+ pulse();th=threading.Thread(target=loop,daemon=True);th.start()
+ try:
+  result=restore_continuation(stage,recovery,q,built,emit);require(result['releaseAuthority'] is False and result['rollbackExecutionVerified'] is False and result['priorFailureReceiptSha256']==prior,'recovery-result');receipt=exclusive(recovery/'proofs.json',canonical(result));terminal='completed-no-release'
+ except Exception as ex:
+  print('PROOF_RECOVERY_STAGE_REFUSED',phase[0],type(ex).__name__,flush=True);receipt=sha(canonical(intent));terminal='failed-preserved'
+ finally:done.set();th.join(timeout=3)
+ exclusive(recovery/'terminal.json',canonical({'phase':terminal,'receiptSha256':receipt}));sync(recovery);publish(terminal,receipt);return terminal
 
 def cycle(base,inbox,uid,out,verify,key,clock=lambda:int(time.time()),runner=operations):
  directory(base,0,0o700);directory(inbox,uid,0o700);root=base/'proof-jobs';directory(root,0,0o700);require(not os.path.lexists(base/'admitted'),'proof-only')
@@ -58,7 +102,9 @@ def cycle(base,inbox,uid,out,verify,key,clock=lambda:int(time.time()),runner=ope
    stage=jobs[0];directory(stage,0,0o700);q=decode(read_exact(stage/'request.json',0,0o400,4096));require(q['ticket']==stage.name,'proof-intent')
    term=stage/'terminal.json'
    if not term.exists():exclusive(term,canonical({'phase':'failed-preserved','receiptSha256':sha(canonical(q))}));sync(stage)
-   t=decode(read_exact(term,0,0o400,4096));data={'kind':'root-proof-progress','ticket':q['ticket'],'sourceSha':q['sourceSha'],'phase':t['phase'],'receiptSha256':t['receiptSha256']};public(out,signed(data,key,clock()));return t['phase']
+   t=decode(read_exact(term,0,0o400,4096));
+   if os.path.lexists(stage/'restore-recovery-request.json'):return recover(base,stage,q,t,out,key,clock)
+   data={'kind':'root-proof-progress','ticket':q['ticket'],'sourceSha':q['sourceSha'],'phase':t['phase'],'receiptSha256':t['receiptSha256']};public(out,signed(data,key,clock()));return t['phase']
   try:raw=read_exact(inbox/'proof-ticket.json',uid,0o600,4096)
   except FileNotFoundError:public(out,signed({'kind':'root-proof-heartbeat'},key,clock()));return 'PROOFS_IDLE_NO_RELEASE'
   q=verify_request(raw,clock(),verify);built,fixture=prepared(base,q);stage=root/q['ticket'];stage.mkdir(mode=0o700);exclusive(stage/'request.json',canonical(q));sync(stage);sync(root)
