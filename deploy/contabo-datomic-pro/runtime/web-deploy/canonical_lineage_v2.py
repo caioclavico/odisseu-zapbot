@@ -4,7 +4,7 @@ The historical V1 journal remains immutable; local canonical publication
 only qualifies as an enrollment baseline after exact full terminal, receipt,
 master/artifact and live-holder verification. Not a generic release path.
 """
-import pathlib,re
+import pathlib,re,time
 from plan_contract import require,matches,HEX64,decode,sha
 from preparation_bridge import read_exact,directory
 from phase_journal import PHASES
@@ -43,11 +43,11 @@ def lineage(expected,*,admitted=None,canonical=None,owner_uid=0):
     prior=terminal_at(old,PREVIOUS,owner_uid)
     require(prior['sourceSha']=='f85687b1d0325763acf900456900abac37c78ddc' and prior['version']=='v0.24.4','canonical-prior-version')
     wrap=decode(read_exact(new/'canonical-terminal.json',owner_uid,0o400,65536),65536)
-    require(set(wrap)=={'status','sourceSha','artifactSourceSha','artifactSha256','masterReceiptSha256','previousLegacyReceiptSha256','terminalReceiptSha256','current','announcement','v2Authority'} and
+    require(set(wrap)=={'status','sourceSha','artifactSourceSha','artifactSha256','masterReceiptSha256','previousLegacyReceiptSha256','terminalReceiptSha256','terminalAt','current','announcement','v2Authority'} and
       wrap['status']=='LOCAL_OWNER_AUTHORIZED_CANONICAL_RELEASE_COMPLETED' and wrap['sourceSha']==MASTER and wrap['artifactSourceSha']==ARTIFACT_SOURCE and
       wrap['artifactSha256']==ARTIFACT and wrap['previousLegacyReceiptSha256']==PREVIOUS and wrap['terminalReceiptSha256']==expected and wrap['announcement']=='none' and wrap['v2Authority'] is False,'canonical-wrapper')
     r=terminal_at(new,expected,owner_uid)
-    require(r['sourceSha']==MASTER and r['version']=='v0.24.5' and r['announcement']=='none','canonical-terminal')
+    require(r['sourceSha']==MASTER and r['version']=='v0.24.5' and r['announcement']=='none' and type(wrap['terminalAt']) is int and type(r['claimedAt']) is int and r['claimedAt']<=wrap['terminalAt']<=int(time.time()),'canonical-terminal')
     raw=read_exact(new/'plan.json',owner_uid,0o400,65536);p=decode(raw,65536)
     require(sha(raw)==r['planSha256'] and p['sourceSha']==MASTER and p['artifactSourceSha']==ARTIFACT_SOURCE and p['artifactTreeSha']==TREE and
        p['artifactSha256']==ARTIFACT and p['imageId']==IMAGE and p['version']=='v0.24.5' and p['announcement']=='none' and p['releaseAuthority'] is False and
@@ -71,3 +71,10 @@ def plan_images(root,p):
     if root==CANONICAL:
         return p['imageId'],p['current']['writerImage']
     return p['candidateNodeImage'],p['currentWriterImage']
+
+def genesis(expected,profile):
+    r,root,wrap=lineage(expected)
+    if wrap is None:return None
+    require(matches(HEX64,profile),'canonical-genesis-profile')
+    master=decode(read_exact(root/'master-evidence.json',0,0o400,65536),65536)
+    return {'kind':'root-genesis-v2','profileSha256':profile,'masterTreeSha':master['masterTreeSha'],'wrapper':wrap}

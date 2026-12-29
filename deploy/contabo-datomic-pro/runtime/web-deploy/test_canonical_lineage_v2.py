@@ -15,7 +15,7 @@ class CanonicalLineageTest(unittest.TestCase):
   p.write_bytes(canonical(v));p.chmod(mode);return sha(p.read_bytes())
  def make_terminal(self,root,source,version,ticket,plan,local):
   j=root/'journal';j.mkdir(mode=0o700);proofs=root/'proofs';proofs.mkdir(mode=0o700)
-  initial={'ticket':ticket,'planSha256':plan,'sourceSha':source,'version':version,'announcement':'none','phase':'claimed','state':'complete','receipts':[]}
+  initial={'ticket':ticket,'planSha256':plan,'sourceSha':source,'version':version,'announcement':'none','claimedAt':100,'phase':'claimed','state':'complete','receipts':[]}
   self.put(j/(ticket+'.json'),initial,0o600)
   rows=[]
   for phase in PHASES:
@@ -33,7 +33,7 @@ class CanonicalLineageTest(unittest.TestCase):
   p={'sourceSha':c.MASTER,'artifactSourceSha':c.ARTIFACT_SOURCE,'artifactTreeSha':c.TREE,'artifactSha256':c.ARTIFACT,'imageId':c.IMAGE,'version':'v0.24.5','announcement':'none','releaseAuthority':False,'masterReceiptSha256':mh,'current':old}
   pin=self.put(self.new/'plan.json',p)
   terminal=self.make_terminal(self.new,c.MASTER,'v0.24.5','2'*48,pin,True)
-  self.wrap={'status':'LOCAL_OWNER_AUTHORIZED_CANONICAL_RELEASE_COMPLETED','sourceSha':c.MASTER,'artifactSourceSha':c.ARTIFACT_SOURCE,'artifactSha256':c.ARTIFACT,'masterReceiptSha256':mh,'previousLegacyReceiptSha256':self.previous,'terminalReceiptSha256':terminal,'current':self.live,'announcement':'none','v2Authority':False}
+  self.wrap={'status':'LOCAL_OWNER_AUTHORIZED_CANONICAL_RELEASE_COMPLETED','sourceSha':c.MASTER,'artifactSourceSha':c.ARTIFACT_SOURCE,'artifactSha256':c.ARTIFACT,'masterReceiptSha256':mh,'previousLegacyReceiptSha256':self.previous,'terminalReceiptSha256':terminal,'terminalAt':110,'current':self.live,'announcement':'none','v2Authority':False}
   self.put(self.new/'canonical-terminal.json',self.wrap)
   return terminal
  def verify(self,digest):return c.lineage(digest,admitted=self.old,canonical=self.new,owner_uid=os.getuid())

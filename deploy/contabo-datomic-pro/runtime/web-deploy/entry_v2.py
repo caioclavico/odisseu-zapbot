@@ -81,7 +81,8 @@ def main():
     runtime=NodeRuntime(BASE,Journal(BASE/'journal'),profile,node_policy,fixture,evidence,verify,baseline_key=baseline_key)
     transport_uid=pwd.getpwnam('odisseu-release-v2-transport').pw_uid;require0(transport_uid>0)
     clock=lambda:int(time.time())
-    coordinator=RootCoordinator(runtime,IN,Outbox(OUT,key,clock),p['priorLegacyReceiptSha256'],clock=clock,transport_uid=transport_uid)
+    from canonical_lineage_v2 import genesis
+    coordinator=RootCoordinator(runtime,IN,Outbox(OUT,key,clock),p['priorLegacyReceiptSha256'],clock=clock,transport_uid=transport_uid,genesis=lambda:genesis(p['priorLegacyReceiptSha256'],profile.sha256))
     print(coordinator.cycle(),flush=True)
 if __name__=='__main__':
     try:main()

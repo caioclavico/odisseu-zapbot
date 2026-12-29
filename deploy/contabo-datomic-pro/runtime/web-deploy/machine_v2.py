@@ -7,7 +7,7 @@ POLL={'prepare/poll':'prepare-poll','proofs/poll':'proof-poll','release/poll':'r
 ROOT={'prepare/progress':'root-prep-progress','prepare/receipt':'root-prep-receipt-v2',
       'proofs/progress':'root-proof-progress-v2','proofs/receipt':'root-proof-receipt-v2',
       'release/progress':'root-release-progress','release/receipt':'root-receipt',
-      'release/readiness':'root-readiness-v2','release/baseline':'root-baseline-rotation-v2','release/heartbeat':'root-v2-heartbeat'}
+      'release/readiness':'root-readiness-v2','release/genesis':'root-genesis-v2','release/baseline':'root-baseline-rotation-v2','release/heartbeat':'root-v2-heartbeat'}
 ALL={**POLL,**ROOT}
 MAX=131072
 ARTIFACT_MAX=16*1024*1024
