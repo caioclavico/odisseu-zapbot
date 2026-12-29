@@ -79,3 +79,40 @@
               (is (= [[lid] [lid] [lid]] @calls))))
           (p/catch (fn [e] (is false (str e))))
           (p/finally done)))))
+
+(deftest ban-por-resposta-com-identidade-parcial-do-bot
+  (async done
+    (let [gid "12345@g.us"
+          admin "51001@c.us"
+          self "51002@c.us"
+          self-lid "72002@lid"
+          target "51003@c.us"
+          target-lid "72003@lid"
+          calls (atom [])
+          member (fn [id role] #js {:id #js {:_serialized id} :isAdmin role :isSuperAdmin false})
+          entries (atom #js [(member admin true) (member self-lid true) (member target-lid false)])
+          chat #js {:id #js {:_serialized gid}
+                    :participants @entries
+                    :removeParticipants (fn [ids]
+                                          (swap! calls conj (vec ids))
+                                          (reset! entries #js [(member admin true) (member self-lid true)])
+                                          (p/resolved #js {:status 200}))}
+          message #js {:from gid :author admin :hasQuotedMsg true
+                       :client #js {:info #js {:wid #js {:_serialized self}}
+                                    :getContactLidAndPhone (fn [ids]
+                                      (p/resolved (condp = (aget ids 0)
+                                                    self #js [#js {:pn self :lid self-lid}]
+                                                    target #js [#js {:pn target :lid target-lid}]
+                                                    #js [])))
+                                    :pupPage #js {:evaluate (fn [_ group]
+                                      (p/resolved (if group
+                                                    #js {:id group :participants @entries}
+                                                    #js {:pn self :lid nil})))}}
+                       :getChat (fn [] (p/resolved chat))
+                       :getMentions (fn [] (p/resolved #js []))
+                       :getQuotedMessage (fn [] (p/resolved #js {:from gid :author target}))}]
+      (-> (p/let [r (mod/banir message)]
+            (is (re-find #"FIM DA JORNADA" r))
+            (is (= [[target-lid]] @calls)))
+          (p/catch (fn [e] (is false (str e))))
+          (p/finally done)))))
