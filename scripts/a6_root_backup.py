@@ -158,14 +158,7 @@ def _collect():
     else:
         node_state = _stopped_node_state(node)
     marker = (Path(DATOMIC_SOURCE) / '.a6-maintenance/bridge-maintenance.edn').read_text()
-    try:
-        from a6_retained_rollback import load_committed, witnessed_mount_exclusions
-        committed = load_committed()
-        excluded = witnessed_mount_exclusions(docs, committed, DATOMIC_VOLUME) if committed is not None else frozenset()
-    except Exception:
-        excluded = frozenset()
-    filtered_docs = tuple(d for d in docs if d.get('Id') not in excluded)
-    return Collection('docker-inspect-subprocess', filtered_docs, _read(['ps', '-eo', 'args']),
+    return Collection('docker-inspect-subprocess', tuple(docs), _read(['ps', '-eo', 'args']),
                       _token(marker, ':phase').lstrip(':'), node_state.get('phase'),
                       _jvm_active_writes(marker), _node_active_operations(node_state),
                       DATOMIC_VOLUME, 'odisseu-a6-jvm'), vm
@@ -333,143 +326,7 @@ def cli(argv=None):
     post_ops = ('--post-v3-preflight', '--post-v3-backup', '--post-v3-audit', '--post-v3-status',
                 '--post-v3-live-gate', '--post-v3-gate-status', '--post-v3-provision-plan',
                 '--post-v3-auto-plan', '--post-v3-auto-plan-check')
-    actions = {
-        '--snapshot-proof-begin': 'begin',
-        '--snapshot-proof-source': 'source',
-        '--snapshot-proof-diagnose-source': 'diagnose-source',
-        '--snapshot-proof-submit': 'submit',
-        '--snapshot-proof-seal': 'seal',
-        '--snapshot-proof-finish': 'finish',
-        '--snapshot-proof-drain': 'drain',
-        '--snapshot-proof-drain-preflight': 'drain-preflight',
-        '--snapshot-proof-reopen': 'reopen',
-    }
-    if len(args) == 2 and args[0] == '--snapshot-policy-reenroll':
-        from a6_snapshot_policy import reenroll_snapshot_policy
-        try:
-            result = reenroll_snapshot_policy(authorization=args[1])
-        except Exception as exc:
-            reasons={"snapshot_policy_postsubmit_restore_get_denied","snapshot_policy_postsubmit_verifier_get_denied"}
-            reason=str(exc)
-            if reason not in reasons:
-                reason="snapshot_policy_reenroll_refused"
-            print('backup_admin_blocked '+reason, file=sys.stderr)
-            return 2
-        print(json.dumps(result))
-        return 0
-    if len(args) == 3 and args[0] in ("--repair-physical-backup","--repair-physical-reopen","--repair-physical-preflight"):
-        # Deliberately root-only: the existing unprivileged deployment
-        # installer sudoers allowlist is not broadened by this interface.
-        from a6_repair_backup import main as repair_main
-        old = os.umask(0o077)
-        try:
-            result = repair_main(args[1], args[2], reopen_only=args[0]=="--repair-physical-reopen",
-                                 preflight_only=args[0]=="--repair-physical-preflight")
-        except Exception:
-            print("backup_admin_blocked repair_refused_or_recovery_required", file=sys.stderr)
-            return 2
-        finally:
-            os.umask(old)
-        print(json.dumps(result))
-        return 0
-    if len(args) == 3 and args[0] == "--repair-inspect-history":
-        from a6_repair_inspect import main as inspect_main
-        old = os.umask(0o077)
-        try:
-            result = inspect_main(args[1], args[2])
-        except Exception:
-            print("backup_admin_blocked repair_inspection_unproven", file=sys.stderr)
-            return 2
-        finally:
-            os.umask(old)
-        print(json.dumps(result))
-        return 0
-    if len(args) == 3 and args[0] in ("--repair02-rehearsal-aggregate-preflight", "--repair02-rehearsal-aggregate"):
-        # Root incident-only private-copy observation; no sudoers expansion.
-        from a6_rehearsal_aggregate_host import main as aggregate_main
-        old = os.umask(0o077)
-        try:
-            result = aggregate_main(args[1], args[2], preflight=args[0].endswith("-preflight"))
-        except Exception as exc:
-            reasons={"rehearsal_aggregate_authorization_refused","rehearsal_aggregate_generation_refused",
-                     "rehearsal_aggregate_baseline_refused","rehearsal_aggregate_closure_refused",
-                     "rehearsal_aggregate_runtime_refused","rehearsal_aggregate_plan_refused",
-                     "rehearsal_aggregate_physical_refused","rehearsal_aggregate_source_refused",
-                     "rehearsal_aggregate_guard_refused","rehearsal_aggregate_assets_refused",
-                     "rehearsal_aggregate_context_refused","rehearsal_aggregate_mount_inventory_refused",
-                     "rehearsal_aggregate_retained_mount_refused","rehearsal_aggregate_prior_uncertain",
-                     "rehearsal_aggregate_attempt_consumed","rehearsal_aggregate_receipt_refused",
-                     "rehearsal_aggregate_copy_refused","rehearsal_aggregate_image_refused",
-                     "rehearsal_aggregate_capacity_refused",
-                     "rehearsal_aggregate_process_refused","rehearsal_aggregate_output_refused"}
-            code=str(exc)
-            print("backup_admin_blocked "+(code if code in reasons else "rehearsal_aggregate_refused"),file=sys.stderr)
-            return 2
-        finally:
-            os.umask(old)
-        print(json.dumps(result))
-        return 0
-    repair_apply_actions={"--repair-apply-origin":"origin","--repair-apply-origin-successor":"origin-successor","--repair-apply-origin-resource-successor":"origin-resource-successor","--repair-apply-guard-probe":"guard-probe","--repair-apply-preflight":"preflight",
-                          "--repair-apply-execute":"execute","--repair-apply-recover":"recover",
-                          "--repair-apply-next-probe":"next-probe","--repair-apply-next-preflight":"next-preflight",
-                          "--repair-apply-next-execute":"next-execute","--repair-apply-next-recover":"next-recover"}
-    if len(args)==3 and args[0] in repair_apply_actions:
-        from a6_repair_apply import main as apply_main, ApplyGateError
-        old=os.umask(0o077)
-        try:
-            result=apply_main(args[1],args[2],action=repair_apply_actions[args[0]])
-        except ApplyGateError as exc:
-            code=str(exc)
-            if not re.fullmatch(r"repair_apply_refused_[a-z_]{1,40}",code):
-                code="repair_apply_refused_unknown"
-            print("backup_admin_blocked "+code,file=sys.stderr)
-            return 2
-        except Exception:
-            print("backup_admin_blocked repair_apply_refused_unknown",file=sys.stderr)
-            return 2
-        finally:
-            os.umask(old)
-        print(json.dumps(result))
-        return 0
-    completed_actions = {
-        '--snapshot-proof-begin-normal-success': 'begin-normal-success',
-        '--snapshot-proof-park-normal-success': 'park-normal-success',
-        '--snapshot-proof-return-normal-success-names': 'return-normal-success-names',
-        '--snapshot-proof-finish-normal-sealed-reopened': 'finish-normal-sealed-reopened',
-        '--snapshot-proof-begin-completed': 'begin-completed',
-        '--snapshot-proof-begin-completed-both': 'begin-completed-both',
-        '--snapshot-proof-begin-completed-diagnostic': 'begin-completed-diagnostic',
-        '--snapshot-proof-begin-completed-diagnostic-v2': 'begin-completed-diagnostic-v2',
-        '--snapshot-proof-park-completed': 'park-completed',
-        '--snapshot-proof-finish-sealed-reopened': 'finish-sealed-reopened',
-        '--snapshot-proof-return-completed-names': 'return-completed-names',
-    }
-    if len(args) == 3 and args[0] in completed_actions:
-        from a6_snapshot_window_host import main as snapshot_host_main
-        try:
-            # Explicit root-only maintenance authorization; no deploy dispatch.
-            result = snapshot_host_main(args[1], action=completed_actions[args[0]], authorization=args[2])
-        except (ProductionBackupError, DeployError, OSError, KeyError, TypeError, ValueError) as exc:
-            reason = str(exc) if args[0] in ('--snapshot-proof-finish-sealed-reopened','--snapshot-proof-finish-normal-sealed-reopened') else ''
-            if not re.fullmatch(r'snapshot_[a-z0-9_]{2,90}',reason):
-                reason = 'snapshot_completed_begin_refused'
-            print('backup_admin_blocked '+reason, file=sys.stderr)
-            return 2
-        print(json.dumps(result))
-        return 0
-    if len(args) == 2 and args[0] in actions:
-        from a6_snapshot_window_host import main as snapshot_host_main
-        try:
-            result = snapshot_host_main(args[1], action=actions[args[0]])
-        except (ProductionBackupError, DeployError, OSError, KeyError, TypeError, ValueError) as exc:
-            reason = str(exc)
-            if not re.fullmatch(r'snapshot_[a-z0-9_]{2,90}', reason):
-                reason = 'snapshot_protected_window_refused'
-            print('backup_admin_blocked ' + reason, file=sys.stderr)
-            return 2
-        print(json.dumps(result))
-        return 0
-    if len(args) != 2 or args[0] not in ('--backup', '--ensure', '--preflight', '--status', '--snapshot-status', *post_ops):
+    if len(args) != 2 or args[0] not in ('--backup', '--ensure', '--preflight', '--status', *post_ops):
         print('uso: a6-root-backup --preflight|--backup|--ensure|--status WINDOW_ID', file=sys.stderr)
         return 2
     try:
@@ -490,13 +347,6 @@ def cli(argv=None):
                     import a6_post_v3_backup as post
                     result = post.preflight(args[1]) if action == 'preflight' else (
                         getattr(post, action)(sys.modules[__name__], args[1]))
-            elif args[0] == '--snapshot-status':
-                from a6_fresh_snapshot_emission import fresh_status
-                from a6_snapshot_archive_link import ComputeRead
-                from a6_production_contract import VM
-                destination = _destination(args[1])
-                preflight(destination / 'data')
-                result = fresh_status(destination, DATOMIC_VOLUME, ComputeRead(VM["project"], VM["zone"]))
             else:
                 result = ({'ready': True, **preflight(BACKUP_ROOT / args[1] / 'data')}
                       if args[0] == '--preflight' else

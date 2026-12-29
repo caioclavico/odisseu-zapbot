@@ -1,0 +1,27 @@
+[Unit]
+Description=Odisseu sealed release transport (no production authority)
+[Service]
+Type=oneshot
+User=odisseu-release-transport
+Group=odisseu-release-transport
+UMask=0077
+StateDirectory=odisseu-release-transport
+StateDirectoryMode=0700
+LoadCredential=transport-key:/opt/odisseu-contabo-sealed-release-v1/identity/transport-signing.der
+LoadCredential=site-token:/opt/odisseu-contabo-sealed-release-v1/identity/site-token
+ExecStart=/usr/bin/python3 -I -B /opt/odisseu-contabo-release-code/release_transport.py
+TimeoutStartSec=90
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock -/opt/odisseu-contabo-production -/opt/odisseu-contabo-sealed-release-v1
+ReadOnlyPaths=/run/odisseu-sealed-release-public
+ReadWritePaths=/var/lib/odisseu-release-transport

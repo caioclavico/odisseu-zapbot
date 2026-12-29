@@ -1,0 +1,12 @@
+[Unit]
+Description=Odisseu locally sealed release executor (no Site bearer)
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+RuntimeDirectory=odisseu-sealed-release-public
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 -I -B /opt/odisseu-contabo-release-code/root_bridge.py
+TimeoutStartSec=1800
+Restart=no

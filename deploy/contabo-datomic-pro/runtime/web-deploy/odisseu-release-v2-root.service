@@ -1,0 +1,12 @@
+[Unit]
+Description=Odisseu independently enrolled V2 root executor (staged only)
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+RuntimeDirectory=odisseu-release-v2-public
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 -I -B /opt/odisseu-contabo-release-code-v2/entry_v2.py root
+TimeoutStartSec=2400
+Restart=no

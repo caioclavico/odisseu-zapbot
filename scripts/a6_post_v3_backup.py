@@ -32,13 +32,6 @@ CHECKS = ("requiredSchemaVerified", "pokemonIdentityVerified",
           "historicalReceiptVerified", "historicalProvenanceVerified")
 # 1g esgotou o heap em Arrays/copyOf na cópia isolada; 2g concluiu o processo.
 AUDIT_MEMORY = "2g"
-# Clojure tools.deps/Maven resolver atualiza apenas metadados transitórios
-# ao montar o classpath offline, mesmo com os JARs já presentes na imagem.
-# Preserve o repositório de artefatos e a raiz inteiros somente-leitura;
-# não permitir downloads, execuções ou cache persistente nesse diretório.
-AUDIT_MAVEN_META_TMPFS = (
-    "--tmpfs=/root/.m2/repository/.meta:rw,nosuid,nodev,noexec,size=4m,mode=0700,uid=0,gid=0"
-)
 _REASON = re.compile(r"^[a-z][A-Za-z0-9]*(-[a-z0-9]+)*$")
 
 
@@ -128,53 +121,6 @@ def semantic_audit_failure(audit):
     return "post_v3_semantic_audit_failed:" + ",".join(parts)
 
 
-# Explicit public diagnostic vocabulary from audit-post-v3 and growth.clj.
-# Unknown exception codes are counted, never exposed as strings.
-DIAGNOSTIC_REASONS = frozenset({
-    "missing-identity-or-level", "immutable-drift-or-invalid-conversion", "conversion-error",
-    "partial-v3-progress", "flat9-ambiguous-legacy-xp", "flat9-recon-nivel-mismatch",
-    "flat9-recon-residual-mismatch", "flat9-recon-bad-target", "flat9-recon-level-changed",
-    "progressive-xp-invalid", "progressive-xp-invalid-level", "progressive-xp-missing-residual",
-    "progressive-xp-unknown-version", "progressive-xp-invalid-flat9-residual", "progressive-xp-level-drift",
-})
-
-
-def diagnostic_audit_summary(audit):
-    """Only typed aggregate facts, no row, identifier, free text, or fingerprint."""
-    def count(value):
-        return type(value) is int and 0 <= value <= 10**15
-    if (type(audit) is not dict or audit.get("status") not in ("PASS", "BLOCKED")
-            or not count(audit.get("blocked")) or any(not count(audit.get(k)) for k in COUNTS)
-            or any(type(audit.get(k)) is not bool for k in CHECKS)):
-        raise ProductionBackupError("snapshot_diagnostic_audit_output_invalid")
-    reasons = audit.get("blockedReasons")
-    if (type(reasons) is not dict or any(type(k) is not str or not count(v) or not v for k,v in reasons.items())
-            or sum(reasons.values()) != audit["blocked"] or audit["blocked"] > audit["pokemonCount"]):
-        raise ProductionBackupError("snapshot_diagnostic_audit_output_invalid")
-    if audit["status"] == "PASS":
-        validate_audit(audit)
-    elif (audit["blocked"] == 0 and audit["pokemonCount"] > 0 and all(audit[k] for k in CHECKS)):
-        raise ProductionBackupError("snapshot_diagnostic_audit_output_invalid")
-    # The Clojure JSON encoder camelizes keyword/string keys, including
-    # nested reason map keys. Recognize only the precise finite aliases.
-    aliases = {key:key for key in DIAGNOSTIC_REASONS}
-    aliases.update({key.split("-")[0] + "".join(part.capitalize() for part in key.split("-")[1:]):key
-                    for key in DIAGNOSTIC_REASONS})
-    counts, unknown = {}, 0
-    for key,value in reasons.items():
-        canonical_key = aliases.get(key)
-        if canonical_key is None:
-            unknown += value
-        else:
-            if canonical_key in counts:
-                raise ProductionBackupError("snapshot_diagnostic_audit_output_invalid")
-            counts[canonical_key] = value
-    counts = dict(sorted(counts.items()))
-    return {"status": audit["status"], "blocked": audit["blocked"], "blockedReasons": counts,
-            "unclassifiedBlocked": unknown, "checks": {k:audit[k] for k in CHECKS},
-            "counts": {k:audit[k] for k in COUNTS}}
-
-
 def validate_audit(audit):
     if (not isinstance(audit, dict) or audit.get("status") != "PASS"
             or type(audit.get("blocked")) is not int or audit["blocked"] != 0
@@ -215,7 +161,7 @@ def plan(window):
     return value
 
 
-def _run(args, timeout=240, *, audit_process=False):
+def _run(args, timeout=240):
     try:
         result = subprocess.run(args, capture_output=True, text=True, check=False, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
@@ -229,14 +175,6 @@ def _run(args, timeout=240, *, audit_process=False):
     if (result.returncode == 2 and isinstance(document, dict)
             and document.get("status") == "BLOCKED"):
         return result.stdout
-    if audit_process:
-        # O stderr da JVM pode conter conteúdo do banco. Exporte somente
-        # categorias estáticas; jamais copie uma linha/argumento ao recibo.
-        if ("/root/.m2/repository/.meta/resolver-status.properties: Read-only file system"
-                in result.stderr):
-            raise ProductionBackupError("post_v3_audit_maven_metadata_readonly")
-        if "Error building classpath" in result.stderr:
-            raise ProductionBackupError("post_v3_audit_classpath_failed")
     raise ProductionBackupError("post_v3_process_failed")
 
 
@@ -321,7 +259,7 @@ def _physical(admin, window, value):
     return admin.status(window)
 
 
-def _audit_image(value, image, restored, work_parent, *, diagnostic_only=False):
+def _audit_image(value, image, restored, work_parent):
     with tempfile.TemporaryDirectory(prefix="post-v3-audit-", dir=work_parent) as directory:
         work = Path(directory) / "storage"
         shutil.copytree(restored, work)
@@ -337,10 +275,8 @@ def _audit_image(value, image, restored, work_parent, *, diagnostic_only=False):
                    "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
                    "--user=0:0", "--memory=" + AUDIT_MEMORY, "--pids-limit=256",
                    "--tmpfs=/tmp:rw,nosuid,nodev,size=256m,mode=1777",
-                   AUDIT_MAVEN_META_TMPFS,
                    "--workdir=/tmp",
                    "--env=POKEMON_PROGRESSIVE_XP_V3=true",
-                   "--env=CLJ_JVM_OPTS=-Daether.syncContext.named.factory=rwlock-local",
                    "--mount=type=bind,src=" + str(work) + ",dst=/audit-storage",
                    "--mount=type=bind,src=" + str(CODE_ROOT) + ",dst=/audit-code,readonly",
                    "--entrypoint=sh", image, "-c",
@@ -350,12 +286,12 @@ def _audit_image(value, image, restored, work_parent, *, diagnostic_only=False):
                    '"/app/modules/pokemon/domain" "/app/modules/pokemon/infrastructure"]}',
                    "-M", "-e", expression, "--", "/audit-storage", value["system"],
                    value["database"], "abb8955f-7ebe-4084-a634-fd74cfa9bf62"]
-        raw = _run(command, audit_process=True)
+        raw = _run(command)
         try:
             result = json.loads(raw.splitlines()[-1])
         except (ValueError, IndexError) as exc:
             raise ProductionBackupError("post_v3_audit_output_invalid") from exc
-        return diagnostic_audit_summary(result) if diagnostic_only else validate_audit(result)
+        return validate_audit(result)
 
 
 def _proof_payload(value, attestation, audit):
@@ -506,17 +442,7 @@ def gate_status(admin, window):
     value = plan(window)
     proof = status(admin, window)
     _exclusive_writer(admin)
-    gate_path = admin._destination(window) / "post-v3-live-gate.json"
-    try:
-        gate_path.lstat()
-    except FileNotFoundError as exc:
-        raise ProductionBackupError("post_v3_record_invalid") from exc
-    except OSError as exc:
-        raise ProductionBackupError("post_v3_live_gate_invalid_file") from exc
-    try:
-        gate = _read(gate_path)
-    except ProductionBackupError as exc:
-        raise ProductionBackupError("post_v3_live_gate_invalid_file") from exc
+    gate = _read(admin._destination(window) / "post-v3-live-gate.json")
     body = {"windowId": window, "proofSha256": proof["proofSha256"],
             "planSha256": digest(value), "containers": _containers(admin, value), "verified": True}
     if gate != {**body, "gateSha256": digest(body)}:

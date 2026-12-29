@@ -1,0 +1,9 @@
+[Unit]
+Description=Poll V2 Site without production authority
+[Timer]
+OnBootSec=10
+OnUnitInactiveSec=10
+AccuracySec=1s
+Unit=odisseu-release-v2-transport.service
+[Install]
+WantedBy=timers.target

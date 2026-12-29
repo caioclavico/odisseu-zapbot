@@ -35,7 +35,6 @@ EXPECTED = {
     "a6_maintenance_ops.py",
     "a6_capacity.py",
     "a6_install_admin.py",
-    "a6_validate_admin_bundle.py",
     "a6_image_transfer.py",
     "a6_github_app.py",
     "a6_operational_window.py",
@@ -49,41 +48,7 @@ EXPECTED = {
     "a6_runtime_materialize.py",
     "a6_release_announcement.py",
     "a6_oauth_scope_transition.py",
-    "a6_post_v3_plan.py",
-    "a6_plan_oidc.py",
-    "a6_recovery_admission.py",
-    "a6_admin_lineage.py",
-    "a6_operational_baseline.py",
-    "a6_retained_rollback.py",
-    "a6_node_topology_normalize.py",
-    "a6_web_release_package.py",
-    "a6_snapshot_backup.py",
-    "a6_rollback_replacement.py",
-    "a6_snapshot_archive_link.py",
-    "a6_fresh_snapshot_emission.py",
-    "a6_restore_disk_observation.py",
-    "a6_snapshot_audit_coordinator.py",
-    "a6_snapshot_operation_poll.py",
-    "a6_snapshot_window_producer.py",
-    "a6_snapshot_window_host.py",
-    "a6_repair_backup.py",
-    "a6_repair_physical.py",
-    "a6_repair_inspect.py",
-    "a6_rehearsal_aggregate_host.py",
-    "a6_rehearsal_export_plan.clj",
-    "a6_rehearsal_aggregate.clj",
-    "a6_rehearsal_aggregate_main.clj",
-    "a6_repair_apply.py",
-    "a6_repair_apply_physical.py",
-    "a6_repair_apply_executor.py",
-    "a6_repair_professor_xp_apply.clj",
-
-    "a6_repair_inspect.clj",
-    "a6_repair_xp_reconciliation.clj",
-    "a6_repair_professor_xp_history.clj",
-    "a6_snapshot_policy.py",
-    "a6_panel_lineage_attestation.py",
-    "a6_jvm_memory_recovery.py",
+    "a6_post_v3_plan.py", "a6_plan_oidc.py",
     "a6-operational-window.sh",
     "a6-hold-recovery.sh",
     "bundle-manifest.json",
@@ -121,15 +86,6 @@ def validate(data, expected):
                 files = manifest["files"]
                 if (manifest["schema"] != 1
                         or not re.fullmatch(r"[0-9a-f]{40}", manifest["revision"])
-                        or set(manifest) - {"schema", "revision", "files", "runtimeTreeSha256", "compatibleRuntimeReleases"}
-                        or ("runtimeTreeSha256" in manifest
-                            and not re.fullmatch(r"[0-9a-f]{64}", str(manifest["runtimeTreeSha256"])))
-                        or ("compatibleRuntimeReleases" in manifest
-                            and (not isinstance(manifest["compatibleRuntimeReleases"], list)
-                                 or not manifest["compatibleRuntimeReleases"]
-                                 or manifest["revision"] not in manifest["compatibleRuntimeReleases"]
-                                 or any(not isinstance(item, str) or not re.fullmatch(r"[0-9a-f]{40}", item)
-                                        for item in manifest["compatibleRuntimeReleases"])))
                         or set(files) != EXPECTED - {"bundle-manifest.json"}
                         or any(hashlib.sha256(contents).hexdigest() != files[name]
                                for name, contents in members.items() if name != "bundle-manifest.json")):

@@ -1,6 +1,13 @@
 # Versões do Odisseu
 
-## 0.24.4 — candidata, ainda não publicada
+## 0.24.5 — candidata, ainda não publicada
+
+- Moderação: reforça o reconhecimento de administradores PN/LID e exige confirmação da remoção pelo WhatsApp, inclusive em respostas a mensagens.
+- Deploy: prepara o fluxo Contabo V2 de candidatas, provas, backups, recibos protegidos, rollback de código e atualização automática da baseline. A ativação em produção exige homologação e autorização separadas.
+- Anúncios: prepara validação assinada de escopo restrito aos grupos com atividade confirmada nos últimos sete dias, sem envio automático durante a publicação canônica.
+- Infraestrutura: prepara a verificação independente dos checkpoints nativos Datomic e aposentadoria protegida da origem antiga.
+
+## 0.24.4 — publicada
 
 - Moderação: `!ban` verifica quem solicitou o comando e deixa o WhatsApp decidir a permissão do Odisseu para remover o participante; a mensagem de sucesso continua exigindo confirmação da remoção no mesmo grupo.
 

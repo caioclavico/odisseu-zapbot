@@ -109,7 +109,7 @@ flowchart LR
 
 As responsabilidades são separadas mesmo quando os componentes residem na mesma VPS. Novas regras de Pokémon entram no domínio JVM; texto, imagens e integração com o WhatsApp entram nos adaptadores de apresentação. O domínio não depende de Chromium, HTTP ou detalhes de storage. O uso de eventos e outbox é pragmático: Kafka não é requisito da arquitetura atual.
 
-Leia também as [fronteiras do jogo](docs/pokemon-code-boundaries.md), o [mapa do repositório](https://github.com/caioclavico/odisseu-zapbot/blob/dev/docs/architecture/estrutura-repositorio.md) e o [ADR de arquitetura e eventos](https://github.com/caioclavico/odisseu-zapbot/blob/dev/docs/architecture/adr-001-event-driven.md).
+Leia também as [fronteiras do jogo](docs/pokemon-code-boundaries.md), o [mapa do repositório](docs/architecture/estrutura-repositorio.md) e o [ADR de arquitetura e eventos](docs/architecture/adr-001-event-driven.md).
 
 ### Dados e migração
 
@@ -139,7 +139,7 @@ A primeira publicação real da `0.24.4` pelo painel Contabo comprovou esse flux
 
 Os anúncios, quando a capacidade correspondente for homologada, devem ser opção explícita e somente após READY, limitados aos grupos com atividade confirmada nos últimos sete dias e às preferências de cada grupo. Sem anúncio é o padrão.
 
-**Atenção:** não aplique `docker compose up`/`down -v`, resets, scripts antigos de GCP/Oracle ou restaurações diretamente na produção. O [Compose canônico Contabo](https://github.com/caioclavico/odisseu-zapbot/blob/dev/deploy/contabo-datomic-pro/compose.yaml) documenta a infraestrutura de homologação sintética, e não substitui o executor de produção. Consulte o [contrato do deploy web](https://github.com/caioclavico/odisseu-zapbot/blob/dev/deploy/contabo-datomic-pro/runtime/web-deploy/README.md), o [inventário de infraestrutura](docs/odisseu-container-inventory.md) e o [guia da janela A6](docs/a6-auto-deploy.md) como referências técnicas, observando os respectivos marcos históricos.
+**Atenção:** não aplique `docker compose up`/`down -v`, resets, scripts antigos de GCP/Oracle ou restaurações diretamente na produção. O [Compose canônico Contabo](deploy/contabo-datomic-pro/compose.yaml) documenta a infraestrutura de homologação sintética, e não substitui o executor de produção. Consulte o [contrato do deploy web](deploy/contabo-datomic-pro/runtime/web-deploy/README.md), o [inventário de infraestrutura](docs/odisseu-container-inventory.md) e o [guia da janela A6](docs/a6-auto-deploy.md) como referências técnicas, observando os respectivos marcos históricos.
 
 ### Telemetria privada
 
@@ -152,7 +152,7 @@ Os anúncios, quando a capacidade correspondente for homologada, devem ser opç�
 
 Em ensaio sintético documentado, com **80 treinadores e 20 grupos**, duas baterias concluíram **2.110 de 2.110 comandos**, sem erros de infraestrutura ou descarte. O p95 local a 10 comandos/s ficou entre **397 e 453 ms**; em burst de 20 comandos/s, entre **523 e 555 ms**. As ondas de 30 e 80 comandos terminaram em aproximadamente 1,45 s e 2,92 s respectivamente, incluindo recusas válidas por regra do jogo. O teste usa Datomic Local, bridge e apresentação Node; não mede a entrega real do WhatsApp nem garante capacidade de produção Contabo.
 
-Relatório, metodologia e dados brutos: [benchmark de carga](https://github.com/caioclavico/odisseu-zapbot/blob/dev/docs/benchmark-carga-pokemon.md) e [métricas de performance](docs/performance-metrics.md).
+Relatório, metodologia e dados brutos: [benchmark de carga](docs/benchmark-carga-pokemon.md) e [métricas de performance](docs/performance-metrics.md).
 
 ## Desenvolvimento local
 
@@ -230,13 +230,13 @@ Crie branches `feature/*`, `fix/*` ou `docs/*` a partir de `dev`, abra PRs com t
 
 ## Documentação e histórico
 
-- [Arquitetura e ADRs](https://github.com/caioclavico/odisseu-zapbot/blob/dev/docs/architecture/README.md)
+- [Arquitetura e ADRs](docs/architecture/README.md)
 - [Fronteiras do jogo Pokémon](docs/pokemon-code-boundaries.md)
-- [Infraestrutura Contabo / Datomic Pro](https://github.com/caioclavico/odisseu-zapbot/blob/dev/deploy/contabo-datomic-pro/README.md) (homologação e histórico técnico)
-- [Fencing físico](https://github.com/caioclavico/odisseu-zapbot/blob/dev/docs/contabo-physical-fencing.md) e [admissão Pro](https://github.com/caioclavico/odisseu-zapbot/blob/dev/docs/contabo-pro-runtime-admission.md) (fundamentos e etapas históricas)
-- [Contrato do painel de deploy](https://github.com/caioclavico/odisseu-zapbot/blob/dev/deploy/contabo-datomic-pro/runtime/web-deploy/README.md)
+- [Infraestrutura Contabo / Datomic Pro](deploy/contabo-datomic-pro/README.md) (homologação e histórico técnico)
+- [Fencing físico](docs/contabo-physical-fencing.md) e [admissão Pro](docs/contabo-pro-runtime-admission.md) (fundamentos e etapas históricas)
+- [Contrato do painel de deploy](deploy/contabo-datomic-pro/runtime/web-deploy/README.md)
 - [Eventos sazonais](docs/pokemon-eventos-sazonais-2026-2027.md)
-- [Changelog da dev](https://github.com/caioclavico/odisseu-zapbot/blob/dev/CHANGELOG.md) e [histórico da master](https://github.com/caioclavico/odisseu-zapbot/blob/master/CHANGELOG.md) — o estado publicado é confirmado pelo recibo/telemetria, não só pelo texto do changelog.
+- [Changelog da dev](CHANGELOG.md) e [histórico da master](https://github.com/caioclavico/odisseu-zapbot/blob/master/CHANGELOG.md) — o estado publicado é confirmado pelo recibo/telemetria, não só pelo texto do changelog.
 - [README anterior, preservado integralmente como referência histórica](docs/historico-readme-pre-contabo.md) — contém detalhes de versões antigas do jogo, Cassandra/Oracle, comandos e layout legados. Não usar como runbook de produção.
 
 ## Avisos e créditos

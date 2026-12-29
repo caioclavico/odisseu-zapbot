@@ -1,0 +1,26 @@
+name: Contabo web deploy contract (no deploy)
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - 'deploy/contabo-datomic-pro/runtime/web-deploy/**'
+      - '.github/workflows/contabo-web-deploy-contract.yml'
+  push:
+    branches: [dev]
+    paths:
+      - 'deploy/contabo-datomic-pro/runtime/web-deploy/**'
+      - '.github/workflows/contabo-web-deploy-contract.yml'
+permissions:
+  contents: read
+jobs:
+  contract-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Test with OS-packaged cryptography and no production credentials
+        run: |
+          /usr/bin/python3 -c 'import cryptography' || (sudo apt-get update && sudo apt-get install -y python3-cryptography)
+          /usr/bin/python3 -B -m unittest discover -s deploy/contabo-datomic-pro/runtime/web-deploy -p 'test_*.py' -v

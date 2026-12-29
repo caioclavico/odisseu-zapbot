@@ -19,16 +19,6 @@ VM = {
 DATOMIC_VOLUME = "odisseu-a6-cutover-datomic"
 DATOMIC_SOURCE = "/var/lib/docker/volumes/odisseu-a6-cutover-datomic/_data"
 NETWORK = "odisseu-a6-cutover_default"
-JVM_MIN_MEMORY_BYTES = 3 * 1024 * 1024 * 1024
-JVM_MIN_HEAP_MB = 2048
-JVM_DEFAULT_HEAP_FLAG = "-Xmx2g"
-JVM_CLOJURE_HEAP_OVERRIDE_FLAG = f"-J{JVM_DEFAULT_HEAP_FLAG}"
-JVM_CONTAINER_CMD = (
-    "/usr/local/bin/jvm-storage-entrypoint.sh",
-    "clojure",
-    JVM_CLOJURE_HEAP_OVERRIDE_FLAG,
-    "-M:bridge-http",
-)
 
 JVM_MOUNTS = (
     {"type": "volume", "name": DATOMIC_VOLUME, "destination": "/data/datomic-local", "rw": True},
@@ -71,12 +61,10 @@ NODE_ENV_KEYS = (
 
 
 def preserved_legacy_container_name(name):
-    """Names of archived rollback or preserved historical containers that must remain stopped."""
+    """Names of archived rollback containers that must remain stopped and preserved."""
     return bool(re.fullmatch(
-        r"odisseu-a6-(?:(?:jvm|node)-(?:previous-archived-janela-[A-Za-z0-9_-]+"
-        r"|rollback-[0-9a-f]{7,40})"
-        r"|scope-reader-[a-z0-9-]+"
-        r"|guarded-(?:reader|rollback)-[a-z0-9-]+)",
+        r"odisseu-a6-(?:jvm|node)-(?:previous-archived-janela-[0-9]{8}-[0-9]{4}"
+        r"|rollback-[0-9a-f]{7,40})",
         str(name or ""),
     ))
 
@@ -96,7 +84,7 @@ CURRENT = {
         "capEff": "00000000a80425fb",
         "security": [],
         "publish": "127.0.0.1:18092:18090",
-        "memory": JVM_MIN_MEMORY_BYTES,
+        "memory": 805306368,
         "health": "healthy",
         "phase": "open",
         "mounts": [dict(item) for item in JVM_MOUNTS],

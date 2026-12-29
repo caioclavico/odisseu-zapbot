@@ -1,0 +1,88 @@
+"""Single fixed service entry for independently staged V2 role.
+
+Requires root-owned activation/profile, exact code manifest and independent
+host evidence code. Absence of any input refuses. No installation here.
+"""
+import os,sys,stat,pathlib,hashlib,json,re
+
+CODE=pathlib.Path('/opt/odisseu-contabo-release-code-v2')
+BASE=pathlib.Path('/opt/odisseu-contabo-sealed-release-v2')
+CONFIG=pathlib.Path('/etc/odisseu-contabo-release-v2')
+OUT=pathlib.Path('/run/odisseu-release-v2-public')
+IN=pathlib.Path('/var/lib/odisseu-release-v2-transport')
+
+def require0(value):
+    if not value:raise ValueError('v2-entry-refused')
+def read0(path,owner,mode,limit=1024*1024):
+    require0(path.resolve()==path)
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,'rb') as f:
+        s=os.fstat(f.fileno());require0(stat.S_ISREG(s.st_mode) and s.st_uid==owner and s.st_nlink==1 and stat.S_IMODE(s.st_mode)==mode and 0<s.st_size<=limit)
+        raw=f.read(limit+1);require0(len(raw)==s.st_size);return raw
+def canon0(value):return json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=True,allow_nan=False).encode('ascii')
+def json0(raw):
+    value=json.loads(raw);require0(canon0(value)==raw);return value
+def sha0(raw):return hashlib.sha256(raw).hexdigest()
+def verify_code(pin):
+    raw=read0(CODE/'manifest.json',0,0o444,65536);require0(sha0(raw)==pin)
+    manifest=json0(raw)
+    require0(set(manifest)=={'protocol','files'} and manifest['protocol']=='odisseu-root-code-v2' and type(manifest['files']) is dict)
+    actual={p.name for p in CODE.glob('*.py')}
+    require0(set(manifest['files'])==actual and 'entry_v2.py' in actual and all(re.fullmatch('[a-z][a-z0-9_]*\\.py',n) for n in actual))
+    for name,digest in manifest['files'].items():require0(sha0(read0(CODE/name,0,0o444))==digest)
+    for d in (CODE,CONFIG):
+        s=d.lstat();require0(d.resolve()==d and stat.S_ISDIR(s.st_mode) and s.st_uid==0 and not s.st_mode&0o022)
+def main():
+    require0(sys.flags.isolated and sys.dont_write_bytecode and len(sys.argv)==2 and sys.argv[1] in ('root','transport') and pathlib.Path(__file__).resolve()==CODE/'entry_v2.py')
+    role=sys.argv[1]
+    public=json0(read0(CONFIG/'transport-profile.json',0,0o444,8192))
+    require0(set(public)=={'profileSha256','codeManifestSha256','protocol'} and public['protocol']=='odisseu-contabo-service-v2')
+    require0(all(re.fullmatch('[a-f0-9]{64}',public[x]) for x in ('profileSha256','codeManifestSha256')))
+    verify_code(public['codeManifestSha256']);sys.path.insert(0,str(CODE))
+    from cryptography.hazmat.primitives.serialization import load_der_private_key
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    if role=='transport':
+        require0(os.geteuid()!=0)
+        from release_transport import read
+        from transport_v2 import cycle
+        cred=pathlib.Path(os.environ['CREDENTIALS_DIRECTORY'])
+        key=load_der_private_key(read(cred/'transport-key',(0,os.getuid()),(0o400,0o440),256),None)
+        token=read(cred/'site-token',(0,os.getuid()),(0o400,0o440),512).decode('ascii')
+        require0(isinstance(key,Ed25519PrivateKey) and re.fullmatch('[A-Za-z0-9_-]{43}',token))
+        print(cycle(key,token,public['profileSha256'],OUT,IN),flush=True);return
+    require0(os.geteuid()==0)
+    from plan_contract import decode,canonical,require,pinned_ed25519_verifier
+    from node_successor_v2 import NodePolicy
+    from lifecycle_v2 import LocalProfile
+    from phase_journal import Journal
+    from node_runtime_v2 import NodeRuntime,Evidence
+    from root_service_v2 import RootCoordinator,Outbox
+    import pwd,time,types
+    profile_raw=read0(BASE/'profile.json',0,0o400,32768);require0(sha0(profile_raw)==public['profileSha256'])
+    p=decode(profile_raw,32768)
+    require0(set(p)=={'protocol','capabilities','slots','fixtureSha256','evidenceSha256','priorLegacyReceiptSha256','siteSPKI','siteKeySha256','workflowSha256','builderTreeSha','hostProfileSha256'} and
+        p['protocol']=='odisseu-contabo-local-node-service-v2' and p['capabilities']==['node'] and
+        re.fullmatch('[a-f0-9]{40}',p['builderTreeSha']) and re.fullmatch('[a-f0-9]{64}',p['workflowSha256']))
+    # Local evidence module is separately owner-enrolled after independent
+    # source/native/provenance verification. Never provided by candidate ZIP.
+    raw=read0(BASE/'admitted_host_v2.py',0,0o400);require0(sha0(raw)==p['evidenceSha256'])
+    module=types.ModuleType('admitted_host_v2');module.__file__=str(BASE/'admitted_host_v2.py')
+    exec(compile(raw,module.__file__,'exec'),module.__dict__)
+    evidence=module.enroll(BASE,p)
+    require0(type(evidence) is Evidence)
+    fixture=read0(BASE/'fixture.cjs',0,0o400,128000)
+    key=load_der_private_key(read0(BASE/'identity'/'root-signing.der',0,0o600,256),None)
+    require0(isinstance(key,Ed25519PrivateKey))
+    profile=LocalProfile(public['profileSha256'],frozenset(p['capabilities']))
+    node_policy=NodePolicy(profile.sha256,p['slots'],p['fixtureSha256'])
+    verify=pinned_ed25519_verifier(p['siteSPKI'],p['siteKeySha256'])
+    baseline_key=load_der_private_key(read0(BASE/'identity'/'baseline-signing.der',0,0o600,256),None)
+    require0(isinstance(baseline_key,Ed25519PrivateKey))
+    runtime=NodeRuntime(BASE,Journal(BASE/'journal'),profile,node_policy,fixture,evidence,verify,baseline_key=baseline_key)
+    transport_uid=pwd.getpwnam('odisseu-release-v2-transport').pw_uid;require0(transport_uid>0)
+    clock=lambda:int(time.time())
+    coordinator=RootCoordinator(runtime,IN,Outbox(OUT,key,clock),p['priorLegacyReceiptSha256'],clock=clock,transport_uid=transport_uid)
+    print(coordinator.cycle(),flush=True)
+if __name__=='__main__':
+    try:main()
+    except Exception as e:print('V2_EXECUTOR_REFUSED',type(e).__name__,flush=True);raise SystemExit(2)

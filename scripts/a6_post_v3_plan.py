@@ -19,7 +19,6 @@ from a6_production_deploy import DeployError
 
 INPUT_ROOT = Path("/root/odisseu-a6-plans")
 PLAN_ROOT = post.PLAN_ROOT
-ROOT_UID = 0
 PLAN_KEYS = {
     "protocol", "windowId", "imageSha", "jvmDigest", "nodeDigest",
     "rollbackSha", "rollbackJvmDigest", "rollbackNodeDigest",
@@ -122,7 +121,7 @@ def _capacity():
 
 
 def _validate(window, source_root, plan_root, runner):
-    if os.geteuid() != ROOT_UID:
+    if os.geteuid() != 0:
         raise DeployError("backup_root_required")
     value = _read_source(window, source_root)
     _verify_audit_code(value)
@@ -257,38 +256,6 @@ def _rollback_from_registry(bootstrap, runner):
             revisions.add(entry["imageSha"])
     if (anchor["rollbackJvmDigest"], anchor["rollbackNodeDigest"]) == (jvm, node):
         revisions.add(anchor["rollbackSha"])
-    # Once the canonical operational seal has been established from a
-    # recovered release, registry ancestry alone cannot authorize a NEW
-    # automatic plan. In particular a closed pre-cutover failure may have
-    # restarted the original JVM: old images match but StartedAt does not.
-    # Preserve older bootstrap behavior only when no completed seal exists.
-    baseline_file = PLAN_ROOT.parent / "official-operational-baseline.json"
-    if os.path.lexists(baseline_file):
-        try:
-            from a6_operational_baseline import _checked_seal, _private_root_file, verify_active_baseline
-            base_raw = _private_root_file(baseline_file)
-            base_doc = _checked_seal(base_raw)
-            base_state = base_doc["state"]
-            completed = base_state.get("provenance",{}).get("kind") in (
-                "canonical-completed-recovery-v1","canonical-completed-deploy-v1")
-            if completed or not revisions:
-                def baseline_runner(args):
-                    return runner(args,capture_output=True,text=True,check=False,timeout=30)
-                verified_base = verify_active_baseline(active_path=baseline_file,runner=baseline_runner)
-                c_jvm = base_state.get("jvm") or {}
-                c_node = base_state.get("node") or {}
-                if (verified_base.get("verified") is not True
-                        or verified_base.get("baselineSha256") != base_doc.get("baselineSha256")
-                        or _private_root_file(baseline_file) != base_raw
-                        or verified_base.get("currentJvm") != jvm or verified_base.get("currentNode") != node
-                        or c_jvm.get("imageDigest") != jvm or c_node.get("imageDigest") != node
-                        or not re.fullmatch(r"[0-9a-f]{40}", str(c_jvm.get("revision") or ""))
-                        or c_jvm.get("revision") != c_node.get("revision")
-                        or (revisions and c_jvm["revision"] not in revisions)):
-                    raise DeployError("post_v3_auto_baseline_unverified")
-                revisions.add(c_jvm["revision"])
-        except Exception as exc:
-            raise DeployError("post_v3_auto_baseline_unverified") from exc
     if len(revisions) != 1:
         raise DeployError("post_v3_auto_baseline_unknown")
     return revisions.pop(), jvm, node, anchor
@@ -296,11 +263,10 @@ def _rollback_from_registry(bootstrap, runner):
 
 def automatic(window, payload, *, check=False, runner=subprocess.run):
     """Restricted helper; check-only performs the same validations without writing."""
-    from a6_admin_lineage import installed_bundle_allows_candidate
     from a6_operational_window import github_hold
     from a6_plan_oidc import LIMIT, master_head, verify
 
-    if os.geteuid() != ROOT_UID:
+    if os.geteuid() != 0:
         raise DeployError("backup_root_required")
     if len(payload) > LIMIT + 512:
         raise DeployError("post_v3_auto_request_invalid")
@@ -311,20 +277,12 @@ def automatic(window, payload, *, check=False, runner=subprocess.run):
             or ("announcementPreview" in value and not re.fullmatch(r"[a-f0-9]{64}", value["announcementPreview"]))):
         raise DeployError("post_v3_auto_request_invalid")
     policy = _auto_policy()
-    live_master = master_head()
-    lineage_verified = False
-    if live_master != value["sha"]:
-        if not installed_bundle_allows_candidate(value["sha"], live_master):
-            raise DeployError("post_v3_auto_master_changed")
-        lineage_verified = True
     options = {"announcement_preview": value["announcementPreview"]} if "announcementPreview" in value else {}
     if check:
         options["check_only"] = True
-    if lineage_verified:
-        options["workflow_head"] = live_master
     expires = verify(value["proof"], window, value["sha"], value["jvmDigest"], value["nodeDigest"], policy, **options)
     hold = github_hold()
-    if master_head() != live_master:
+    if master_head() != value["sha"]:
         raise DeployError("post_v3_auto_master_changed")
     if hold.read() != "true":
         raise DeployError("hold_not_protected")
@@ -348,7 +306,7 @@ def automatic(window, payload, *, check=False, runner=subprocess.run):
     post.verify_images(candidate)
     sources, capacity = _source_containers(candidate, runner), _capacity()
     validated = _validate_target(window, candidate, PLAN_ROOT, sources, capacity)
-    if master_head() != live_master:
+    if master_head() != value["sha"]:
         raise DeployError("post_v3_auto_master_changed")
     if hold.read() != "true":
         raise DeployError("hold_not_protected")

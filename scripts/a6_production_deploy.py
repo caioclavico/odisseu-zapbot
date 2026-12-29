@@ -15,8 +15,6 @@ import time
 from a6_mount_policy import LIVE_VOLUME, assess, assess_observed
 from a6_production_contract import (
     CURRENT,
-    JVM_CONTAINER_CMD,
-    JVM_MIN_MEMORY_BYTES,
     JVM_MOUNTS,
     NODE_MOUNTS,
     mounts_match,
@@ -98,14 +96,13 @@ def recreate_argv(service, image, live, docker_direct=False):
             raise DeployError("mount_mismatch")
         if _socket_exposed(live.get("mounts")):
             raise DeployError("docker_socket_exposed")
-        jvm_memory = max(int(live.get("memory") or 0), JVM_MIN_MEMORY_BYTES)
         argv = prefix + [
             "run", "-d",
             "--name", "odisseu-a6-jvm",
             "--pull", "never",
             "--network", live["network"],
             "--restart", live["restart"],
-            "--memory", str(jvm_memory),
+            "--memory", str(live["memory"]),
             "--publish", live["publish"],
             "--user", live["user"] or "root",
             "--cap-drop", "SYS_ADMIN",
@@ -116,7 +113,6 @@ def recreate_argv(service, image, live, docker_direct=False):
             "--mount", "type=bind,source=/run/odisseu-control,target=/run/odisseu-control",
             "--env-file", "<inspect-ao-vivo-sem-log>",
             image,
-            *JVM_CONTAINER_CMD,
         ]
     elif service == "node":
         if not mounts_match(live["mounts"], NODE_MOUNTS):

@@ -1,0 +1,9 @@
+[Unit]
+Description=Check only locally admitted Odisseu sealed plans
+[Timer]
+OnBootSec=15
+OnUnitInactiveSec=15
+AccuracySec=1s
+Unit=odisseu-release-root.service
+[Install]
+WantedBy=timers.target

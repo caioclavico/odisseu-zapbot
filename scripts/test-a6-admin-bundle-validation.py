@@ -3,9 +3,6 @@
 import hashlib
 import io
 import json
-import os
-import sys
-from unittest.mock import patch
 import pathlib
 import shutil
 import subprocess
@@ -20,19 +17,11 @@ EXPECTED = (
     "a6_production_contract.py", "a6_production_deploy.py",
     "a6_mount_policy.py", "a6_writer_policy.py", "a6_post_v3_backup.py",
     "a6_post_v3_restore_audit.clj", "xp_reconciliation.clj", "chromium-seccomp.json",
-    "a6_maintenance_ops.py", "a6_capacity.py", "a6_install_admin.py", "a6_validate_admin_bundle.py", "a6_image_transfer.py",
+    "a6_maintenance_ops.py", "a6_capacity.py", "a6_install_admin.py", "a6_image_transfer.py",
     "a6_github_app.py", "a6_operational_window.py", "a6_supervised_deploy.py",
     "a6_post_v3_upgrade.py", "a6_window_journal.py", "a6_v3_release_gate.py",
     "a6_admin_backup_client.py", "a6_auto_deploy.py", "a6_container_residues.py", "a6_runtime_materialize.py", "a6_release_announcement.py",
     "a6_oauth_scope_transition.py", "a6_post_v3_plan.py", "a6_plan_oidc.py",
-    "a6_recovery_admission.py", "a6_admin_lineage.py", "a6_operational_baseline.py",
-    "a6_retained_rollback.py", "a6_node_topology_normalize.py", "a6_web_release_package.py",
-    "a6_snapshot_backup.py", "a6_rollback_replacement.py", "a6_snapshot_archive_link.py",
-    "a6_fresh_snapshot_emission.py", "a6_restore_disk_observation.py",
-    "a6_snapshot_audit_coordinator.py", "a6_snapshot_operation_poll.py",
-    "a6_snapshot_window_producer.py", "a6_snapshot_window_host.py", "a6_repair_backup.py", "a6_repair_physical.py", "a6_repair_inspect.py", "a6_rehearsal_aggregate_host.py", "a6_rehearsal_export_plan.clj", "a6_rehearsal_aggregate.clj", "a6_rehearsal_aggregate_main.clj", "a6_repair_apply.py", "a6_repair_apply_physical.py", "a6_repair_apply_executor.py", "a6_repair_professor_xp_apply.clj", "a6_repair_inspect.clj",
-    "a6_repair_xp_reconciliation.clj", "a6_repair_professor_xp_history.clj", "a6_snapshot_policy.py",
-    "a6_panel_lineage_attestation.py", "a6_jvm_memory_recovery.py",
     "a6-operational-window.sh", "a6-hold-recovery.sh", "bundle-manifest.json",
 )
 
@@ -99,77 +88,6 @@ class AdministrativeBundleValidationTest(unittest.TestCase):
                 self.assertEqual((stage / name).read_bytes(), b"x")
             self.assertEqual((stage / name).stat().st_mode & 0o777, 0o600)
         shutil.rmtree(stage)
-
-    def test_policy_observation_imports_validator_from_installed_generation(self):
-        import a6_build_admin_bundle
-        import a6_install_admin
-        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT.parent, text=True).strip()
-        kit_dir = self.root / "kit"
-        kit_dir.mkdir()
-        kit = a6_build_admin_bundle.build(kit_dir, revision)
-        result = self.validate(kit_dir / "admin.tar", kit["bundleSha256"])
-        self.assertEqual(result.returncode, 0, result.stderr)
-        stage = pathlib.Path(json.loads(result.stdout)["stage"])
-        self.assertEqual((stage / VALIDATOR.name).read_bytes(), (kit_dir / VALIDATOR.name).read_bytes())
-        # Execute the actual installation algorithm, but in a disposable prefix
-        # with synthetic ownership/visudo on portable non-root runners. Actual
-        # root ownership and the bootstrap shell are also tested in the Linux
-        # administrative privilege boundary harness.
-        installed = self.root / "installed"
-        installed.mkdir()
-        with patch.object(a6_install_admin.os, "geteuid", return_value=0), \
-             patch.object(a6_install_admin, "private"), \
-             patch.object(a6_install_admin.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
-            record = a6_install_admin.install(stage, kit["bundleSha256"], installed)
-        generation = pathlib.Path(record["generation"])
-        self.assertEqual((generation / VALIDATOR.name).read_bytes(), VALIDATOR.read_bytes())
-        code = r"""
-import hashlib, json, os, pathlib, sys
-from unittest.mock import patch
-sys.dont_write_bytecode = True
-generation = pathlib.Path(sys.argv[1])
-sys.path.insert(0, str(generation))
-import a6_snapshot_policy as policy
-raw = (generation / "bundle-manifest.json").read_bytes()
-manifest = json.loads(raw)
-verified = {"resolvedDir": generation, "revision": manifest["revision"],
-            "manifestSha256": hashlib.sha256(raw).hexdigest()}
-metadata = {"hostname": os.uname().nodename.split(".")[0]}
-baseline = {"baselineSha256": "b"*64, "state": {"vm": metadata, "provenance": {"checkpointSha256":"c"*64}}}
-with patch.object(policy, "_completed_baseline", return_value=baseline), \
-     patch.object(policy, "observe_gce", return_value={}), \
-     patch.object(policy, "github_master_head", return_value=manifest["revision"]), \
-     patch.object(policy, "_verify_installed_bundle", return_value=verified), \
-     patch.object(policy, "_read_trusted_file", return_value=raw), \
-     patch.object(policy, "ComputeRead"), patch.object(policy, "_provider_evidence", return_value={}):
-    observation = policy._observe({"sourceDisk":"fixture"}, 1000)
-    assert observation["generation"] == generation.name
-    from a6_validate_admin_bundle import EXPECTED
-    import a6_validate_admin_bundle as validator
-    assert pathlib.Path(validator.__file__).parent == generation
-    import a6_snapshot_window_host as host
-    import a6_operational_baseline as baseline
-    import a6_root_backup as root_backup
-    assert pathlib.Path(host.__file__).parent == generation
-    assert baseline.main(["--reconcile-completed-after-aborted-snapshot","cold-fixture","--authorization","bad"]) == 2
-    assert root_backup.cli(["--snapshot-proof-begin-completed-diagnostic","cold-fixture","bad"]) == 2
-    assert set(manifest["files"]) == EXPECTED - {"bundle-manifest.json"}
-    assert manifest["files"]["a6_validate_admin_bundle.py"] == hashlib.sha256((generation/"a6_validate_admin_bundle.py").read_bytes()).hexdigest()
-    # A subset manifest still fails, even with otherwise trusted observations.
-    del manifest["files"]["a6_validate_admin_bundle.py"]
-    changed = json.dumps(manifest).encode()
-    verified["manifestSha256"] = hashlib.sha256(changed).hexdigest()
-    with patch.object(policy, "_read_trusted_file", return_value=changed):
-        try:
-            policy._observe({"sourceDisk":"fixture"}, 1000)
-        except policy.SnapshotPolicyError as err:
-            assert str(err) == "snapshot_policy_generation_unverified"
-        else:
-            raise AssertionError("Incomplete installed manifest accepted")
-"""
-        isolated = subprocess.run([sys.executable, "-I", "-c", code, str(generation)],
-                                  cwd=self.root, text=True, capture_output=True, env={"PATH": os.defpath})
-        self.assertEqual(isolated.returncode, 0, isolated.stdout + isolated.stderr)
 
     def test_rejects_unknown_missing_duplicate_and_macos_entries(self):
         cases = {
@@ -249,21 +167,6 @@ with patch.object(policy, "_completed_baseline", return_value=baseline), \
         archive = self.root / "large.tar"
         make_archive(archive, overrides={EXPECTED[0]: (tarfile.REGTYPE, 16 * 1024 * 1024 + 1, "")})
         self.assert_rejected_without_staging(archive)
-
-    def test_build_without_git_binary_falls_back_to_synthetic_revision_list(self):
-        from unittest.mock import patch
-        import a6_build_admin_bundle
-        out_dir = self.root / "built-no-git"
-        out_dir.mkdir()
-        with patch.object(a6_build_admin_bundle.shutil, "which", return_value=None):
-            kit = a6_build_admin_bundle.build(out_dir, "a" * 40)
-        self.assertEqual(kit["revision"], "a" * 40)
-        result = self.validate(out_dir / "admin.tar", kit["bundleSha256"])
-        self.assertEqual(result.returncode, 0, result.stderr)
-        stage = pathlib.Path(json.loads(result.stdout)["stage"])
-        manifest = json.loads((stage / "bundle-manifest.json").read_text())
-        self.assertEqual(manifest["compatibleRuntimeReleases"], ["a" * 40])
-        shutil.rmtree(stage)
 
 
 if __name__ == "__main__":

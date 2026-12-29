@@ -1,0 +1,28 @@
+[Unit]
+Description=Odisseu V2 outbound transport (no root authority)
+[Service]
+Type=oneshot
+User=odisseu-release-v2-transport
+Group=odisseu-release-v2-transport
+UMask=0077
+StateDirectory=odisseu-release-v2-transport
+StateDirectoryMode=0700
+LoadCredential=transport-key:/opt/odisseu-contabo-sealed-release-v2/identity/transport-signing.der
+LoadCredential=site-token:/opt/odisseu-contabo-sealed-release-v2/identity/site-token
+ExecStart=/usr/bin/python3 -I -B /opt/odisseu-contabo-release-code-v2/entry_v2.py transport
+TimeoutStartSec=120
+Restart=no
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock -/opt/odisseu-contabo-production -/opt/odisseu-contabo-sealed-release-v1 -/opt/odisseu-contabo-sealed-release-v2
+ReadOnlyPaths=/run/odisseu-release-v2-public
+ReadWritePaths=/var/lib/odisseu-release-v2-transport

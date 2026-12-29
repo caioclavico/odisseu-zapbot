@@ -1,0 +1,74 @@
+name: Contabo Node successor V2 (artifact only)
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - 'deploy/contabo-datomic-pro/runtime/web-deploy/**'
+      - '.github/workflows/contabo-node-successor-v2.yml'
+  push:
+    branches: [dev, master]
+permissions:
+  contents: read
+jobs:
+  contract:
+    if: github.repository == 'caioclavico/odisseu-zapbot' && github.repository_id == '1317446134'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Synthetic provenance and artifact admission, no deploy
+        run: |
+          /usr/bin/python3 -c 'import cryptography' || (sudo apt-get update && sudo apt-get install -y python3-cryptography)
+          cd deploy/contabo-datomic-pro/runtime/web-deploy
+          /usr/bin/python3 -B -m unittest -v test_github_node_artifact_v2 test_pack_node_successor_v2
+  artifact:
+    needs: contract
+    if: github.repository == 'caioclavico/odisseu-zapbot' && github.repository_id == '1317446134' && github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify root signed public baseline and build exact public sources
+        shell: bash
+        env:
+          PUBLIC_BASELINE: ${{ vars.CONTABO_NODE_V2_PUBLIC_BASELINE }}
+          BASELINE_SIGNING_PUBLIC: ${{ vars.CONTABO_NODE_V2_BASELINE_SIGNING_PUBLIC }}
+          BASELINE_SIGNING_PIN: ${{ vars.CONTABO_NODE_V2_BASELINE_SIGNING_PIN }}
+          CANDIDATE_SHA: ${{ github.sha }}
+          BUILDER_TREE: ${{ vars.CONTABO_NODE_V2_BUILDER_TREE }}
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -c 'import cryptography' || (sudo apt-get update && sudo apt-get install -y python3-cryptography)
+          [[ "$BUILDER_TREE" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD:deploy/contabo-datomic-pro/runtime/web-deploy)" = "$BUILDER_TREE"
+          module="$PWD/deploy/contabo-datomic-pro/runtime/web-deploy/github_node_pack_v2.py"
+          export CANDIDATE_VERSION="v$(/usr/bin/python3 -c 'import json; print(json.load(open("package.json"))["version"])')"
+          previous="$(/usr/bin/python3 -B "$module" --validate-only)"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          for role in previous candidate; do
+            if [ "$role" = previous ]; then sha="$previous"; else sha="$GITHUB_SHA"; fi
+            tree="$tmp/$role"
+            mkdir "$tree"
+            git archive "$sha" | tar -x -C "$tree"
+            image="odisseu-public-build:$sha"
+            docker build --platform linux/amd64 --target build --tag "$image" "$tree"
+            cid="$(docker create --network none "$image")"
+            mkdir -p "$tree/target"
+            docker cp "$cid:/app/target/main.js" "$tree/target/main.js"
+            docker rm "$cid"
+          done
+          /usr/bin/python3 -B "$module" --previous-tree "$tmp/previous" --candidate-tree "$tmp/candidate" --output "$RUNNER_TEMP/contabo-node-successor"
+      - name: Upload immutable manifest ZIP (no release authority)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: contabo-node-successor-${{ github.sha }}
+          path: ${{ runner.temp }}/contabo-node-successor/contabo-node-successor.json
+          if-no-files-found: error
+          retention-days: 14

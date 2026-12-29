@@ -5,7 +5,6 @@ com --execute e autorização explícita, containers parados, históricos e
 sem dado próprio que montam o volume Datomic. Containers live, necessários
 ao rollback, ativos ou desconhecidos são sempre recusados.
 """
-from dataclasses import dataclass
 import argparse
 import hashlib
 import json
@@ -96,89 +95,15 @@ CONTRACT_MOUNTS = tuple((m.get("name") or m.get("source"), m["destination"], m["
                         for m in JVM_MOUNTS + NODE_MOUNTS)
 
 
-@dataclass(frozen=True)
-class RetainedArchive:
-    jvm_name: str
-    datomic_mounted: bool
-
-
 def datomic_holders(holders):
     """Holders (nome, estado) do Datomic que não são a JVM live: bloqueiam o T0."""
     return [(name, state) for name, state in holders if name != "odisseu-a6-jvm"]
 
 
-def require_exclusive_holders(holders, *, observed_archive=None):
+def require_exclusive_holders(holders):
     extra = datomic_holders(holders)
-    if observed_archive is not None:
-        if isinstance(observed_archive, RetainedArchive):
-            expected = [(observed_archive.jvm_name, "exited")] if observed_archive.datomic_mounted else []
-        else:
-            expected = [(observed_archive, "exited")]
-        if extra != expected:
-            raise DeployError("retained_datomic_holder_inventory_divergent")
-        return
     if extra:
         raise DeployError("datomic_holder_requires_resolution")
-
-
-def observed_retained_archive(runner, prefix):
-    """Fresh Docker evidence for both sealed archives. The base guard stays strict without it."""
-    from a6_retained_rollback import ArchiveError, load_committed, witnessed_mount_exclusions
-    try:
-        receipt = load_committed()
-        if receipt is None:
-            return None
-        identities = [receipt["roles"][role]["id"] for role in ("node", "jvm")]
-        docs = json.loads(_read(runner, prefix + ["inspect", *identities]))
-        if not isinstance(docs, list) or len(docs) != 2:
-            raise ArchiveError("retained_archive_identity_missing_or_duplicate")
-        exclusions = witnessed_mount_exclusions(docs, receipt, DATOMIC_VOLUME)
-        return RetainedArchive(
-            receipt["roles"]["jvm"]["after"], receipt["roles"]["jvm"]["id"] in exclusions)
-    except ArchiveError as exc:
-        raise DeployError(str(exc)) from exc
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise DeployError("retained_archive_receipt_unreadable") from exc
-
-
-def require_normal_retention(runner,prefix):
-    """Normal-success paths require the exact verified latest retained pair."""
-    from a6_operational_baseline import ACTIVE_BASELINE,_private_root_file,_checked_seal,BaselineError
-    from a6_retained_rollback import ArchiveError,read_normal_retention,witnessed_mount_exclusions
-    if not os.path.lexists(ACTIVE_BASELINE):
-        return
-    try:
-        raw=_private_root_file(ACTIVE_BASELINE)
-        observed=json.loads(raw)
-        if not isinstance(observed,dict):
-            raise ArchiveError("retained_normal_baseline_invalid")
-        if (observed.get("state") or {}).get("provenance",{}).get("kind")!="canonical-completed-deploy-v1":
-            return
-        baseline=_checked_seal(raw)
-        receipt=read_normal_retention(baseline)
-        ids=[receipt["roles"][role]["id"] for role in ("node","jvm")]
-        docs=json.loads(_read(runner,prefix+["inspect",*ids]))
-        if not isinstance(docs,list) or len(docs)!=2 or witnessed_mount_exclusions(docs,receipt,DATOMIC_VOLUME):
-            raise ArchiveError("retained_normal_pair_unverified")
-    except (ArchiveError,BaselineError,OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
-        raise DeployError("retained_normal_pair_unverified") from exc
-
-
-def require_new_window_slots(runner, prefix):
-    """Check before issuing a receipt as well as before the real cutover."""
-    names = _read(runner, prefix + ["ps", "-a", "--filter", "name=odisseu-a6-", "--format", "{{.Names}}"]).splitlines()
-    if any(name in {"odisseu-a6-node-previous", "odisseu-a6-jvm-previous"} for name in names):
-        raise DeployError("previous_container_requires_resolution")
-    if not {"odisseu-a6-node", "odisseu-a6-jvm"} <= set(names):
-        raise DeployError("retained_container_inventory_unreadable")
-    from a6_supervised_deploy import _volume_holders
-    holders = _volume_holders(runner, prefix)
-    if holders.count(("odisseu-a6-jvm", "running")) != 1:
-        raise DeployError("retained_live_datomic_writer_not_unique")
-    retained = observed_retained_archive(runner, prefix)
-    require_exclusive_holders(holders, observed_archive=retained)
-    require_normal_retention(runner,prefix)
-    return retained is not None
 
 
 def _canonical(value):

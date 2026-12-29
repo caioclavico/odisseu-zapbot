@@ -176,46 +176,6 @@ class PlannerTests(unittest.TestCase):
             approved.assert_called_once_with(WINDOW, SHA, "c" * 64)
         self.assertFalse(self.installed.exists())
 
-    def test_canonical_completed_seal_is_required_even_when_registry_matches_images(self):
-        import a6_operational_baseline as baseline
-        registry = self.path / "registry"
-        registry.mkdir()
-        self.add_patch(planner, "PLAN_ROOT", registry)
-        path=self.path / "official-operational-baseline.json"
-        path.write_bytes(b"fixture")
-        document={"baselineSha256":"a"*64,"state":{"provenance":{"kind":"canonical-completed-recovery-v1"},
-            "jvm":{"imageDigest":OLD_JVM,"revision":OLD},"node":{"imageDigest":OLD_NODE,"revision":OLD}}}
-        runner=lambda *a,**kw: subprocess.CompletedProcess(a,0,self.rows,"")
-        with patch.object(baseline,"_private_root_file",return_value=b"fixture"), \
-             patch.object(baseline,"_checked_seal",return_value=document):
-            with patch.object(baseline,"verify_active_baseline",side_effect=baseline.BaselineError("baseline_live_state_diverged_from_seal")):
-                with self.assertRaisesRegex(DeployError,"post_v3_auto_baseline_unverified"):
-                    planner._rollback_from_registry("bootstrap",runner)
-            observed={"verified":True,"baselineSha256":"a"*64,"currentJvm":OLD_JVM,"currentNode":OLD_NODE}
-            with patch.object(baseline,"verify_active_baseline",return_value={**observed,"baselineSha256":"b"*64}):
-                with self.assertRaisesRegex(DeployError,"post_v3_auto_baseline_unverified"):
-                    planner._rollback_from_registry("bootstrap",runner)
-            with patch.object(baseline,"_private_root_file",side_effect=[b"fixture",b"changed"]), \
-                 patch.object(baseline,"verify_active_baseline",return_value=observed):
-                with self.assertRaisesRegex(DeployError,"post_v3_auto_baseline_unverified"):
-                    planner._rollback_from_registry("bootstrap",runner)
-            with patch.object(baseline,"verify_active_baseline",return_value=observed) as verify:
-                self.assertEqual(planner._rollback_from_registry("bootstrap",runner)[:3],(OLD,OLD_JVM,OLD_NODE))
-                verify.assert_called_once()
-            # Normal successor is equally protected by the baseline CAS;
-            # registry ancestry is not authorization if its live seal is stale.
-            document["state"]["provenance"]["kind"]="canonical-completed-deploy-v1"
-            with patch.object(baseline,"verify_active_baseline",side_effect=baseline.BaselineError("baseline_live_state_diverged_from_seal")):
-                with self.assertRaisesRegex(DeployError,"post_v3_auto_baseline_unverified"):
-                    planner._rollback_from_registry("bootstrap",runner)
-            with patch.object(baseline,"verify_active_baseline",return_value=observed) as verify:
-                self.assertEqual(planner._rollback_from_registry("bootstrap",runner)[:3],(OLD,OLD_JVM,OLD_NODE))
-                verify.assert_called_once()
-            document["state"]["jvm"]["revision"]="e"*40
-            with patch.object(baseline,"verify_active_baseline",return_value=observed):
-                with self.assertRaisesRegex(DeployError,"post_v3_auto_baseline_unverified"):
-                    planner._rollback_from_registry("bootstrap",runner)
-
     def test_conflict_cannot_overwrite(self):
         self.run_plan()
         existing = json.loads(self.installed.read_text())
@@ -257,73 +217,6 @@ class CheckTransportTests(unittest.TestCase):
         with patch.object(client, "_call", return_value={**receipt, "nodeDigest": OLD_NODE}):
             with self.assertRaisesRegex(client.ProductionBackupError, "post_v3_auto_check_invalid"):
                 client.automatic_plan_check(source, spec, "dry-proof")
-
-    def test_oidc_binding_and_verify_token_head_preserve_exact_mode_and_pin_lineage_head(self):
-        admin_head = "c" * 40
-        other_head = "d" * 40
-        preview = "9" * 64
-        header = {"alg": "RS256", "kid": "k1", "typ": "JWT"}
-
-        def make_tok(aud, head_sha):
-            claims = {
-                "iss": proof.ISSUER, "aud": aud,
-                "repository": proof.REPO, "repository_id": POLICY["repositoryId"],
-                "ref": proof.REF, "sha": head_sha, "workflow_ref": proof.WORKFLOW, "workflow_sha": head_sha,
-                "event_name": "workflow_dispatch", "run_id": "123", "run_attempt": "1",
-                "actor_id": POLICY["actorId"], "runner_environment": "github-hosted",
-                "nbf": 950, "iat": 950, "exp": 1250,
-            }
-            body = ".".join(enc(json.dumps(part).encode()) for part in (header, claims))
-            return body + "." + enc(b"sig")
-
-        # Modo exact-head preserva domínios originais sem regressão
-        self.assertTrue(proof.binding(WINDOW, SHA, JVM, NODE).startswith("urn:odisseu:a6:plan:v1:"))
-        self.assertEqual(proof.binding(WINDOW, SHA, JVM, NODE), proof.binding(WINDOW, SHA, JVM, NODE, workflow_head=SHA))
-        self.assertTrue(
-            proof.binding(WINDOW, SHA, JVM, NODE, preview, check_only=True).startswith(
-                "urn:odisseu:a6:plan-with-announcement:v1:check-only:"
-            )
-        )
-        # Modo admin-lineage usa domínio separado vinculado a workflow_head
-        lin_aud = proof.binding(WINDOW, SHA, JVM, NODE, preview, workflow_head=admin_head)
-        self.assertTrue(lin_aud.startswith("urn:odisseu:a6:plan-lineage-with-announcement:v1:"))
-        self.assertNotEqual(lin_aud, proof.binding(WINDOW, SHA, JVM, NODE, preview, workflow_head=other_head))
-
-        tok_exact = make_tok(proof.binding(WINDOW, SHA, JVM, NODE, preview), SHA)
-        self.assertEqual(
-            proof.verify_token_head(
-                tok_exact, WINDOW, SHA, JVM, NODE,
-                announcement_preview=preview, now=lambda: 1000,
-                fetch=lambda *_: {"keys": [{"kid": "k1", "kty": "RSA"}]},
-                signature_check=lambda _k, _m, s: s == b"sig",
-            ),
-            SHA,
-        )
-        tok_lin = make_tok(lin_aud, admin_head)
-        self.assertEqual(
-            proof.verify_token_head(
-                tok_lin, WINDOW, SHA, JVM, NODE,
-                announcement_preview=preview, now=lambda: 1000,
-                fetch=lambda *_: {"keys": [{"kid": "k1", "kty": "RSA"}]},
-                signature_check=lambda _k, _m, s: s == b"sig",
-            ),
-            admin_head,
-        )
-        # Replay de token admin_head contra other_head ou assinatura inválida é recusado
-        with self.assertRaisesRegex(DeployError, "post_v3_auto_proof_invalid"):
-            proof.verify(
-                tok_lin, WINDOW, SHA, JVM, NODE, POLICY,
-                announcement_preview=preview, workflow_head=other_head, now=lambda: 1000,
-                fetch=lambda *_: {"keys": [{"kid": "k1", "kty": "RSA"}]},
-                signature_check=lambda _k, _m, s: s == b"sig",
-            )
-        with self.assertRaisesRegex(DeployError, "post_v3_auto_proof_invalid"):
-            proof.verify_token_head(
-                tok_lin, WINDOW, SHA, JVM, NODE,
-                announcement_preview=preview, now=lambda: 1000,
-                fetch=lambda *_: {"keys": [{"kid": "k1", "kty": "RSA"}]},
-                signature_check=lambda *_: False,
-            )
 
 
 if __name__ == "__main__":
