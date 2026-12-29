@@ -275,3 +275,41 @@ t('ban não usa identidades próprias para liberar autor comum e não adivinha a
   missing.client.pupPage={evaluate:async()=>null};
   a.equal((await inspectGroupAdmin(missing,{checkBot:true})).bot,'unavailable');
 });
+
+t('ban completa PN/LID ausente da própria sessão somente pelo mapeamento oficial', async () => {
+  for (const [cached, alternative, snapshot] of [
+    [self, selfLid, {pn:self,lid:null}],
+    [selfLid, self, {pn:null,lid:selfLid}],
+  ]) {
+    const m=mock([member(phone,true),member(alternative,true)]);
+    m.client.info.wid={_serialized:cached};
+    m.client.pupPage={evaluate:async(_fn,group)=>group?{id:group,participants:(await m.getChat()).participants}:snapshot};
+    m.client.getContactLidAndPhone=async ids=>{a.deepEqual(ids,[cached]);return [{pn:self,lid:selfLid}]};
+    const r=await inspectGroupAdmin(m,{checkBot:true,requireGroup:true});
+    a.equal(r.actor,'admin');
+    a.equal(r.bot,'admin');
+    a.equal(r.chat,await m.getChat());
+  }
+});
+t('ban mantém recusa com par parcial sem mapeamento, mapeamento incorreto ou cargo negado', async () => {
+  for (const [role,mapping,expected] of [
+    [true,[], 'unavailable'],
+    [true,[{pn:'59999@c.us',lid:selfLid}], 'unavailable'],
+    [false,[{pn:self,lid:selfLid}], 'not-admin'],
+    [undefined,[{pn:self,lid:selfLid}], 'unavailable'],
+  ]) {
+    const other={id:{_serialized:selfLid}};
+    if(role!==undefined){other.isAdmin=role;other.isSuperAdmin=false;}
+    const m=mock([member(phone,true),other]);
+    m.client.pupPage={evaluate:async(_fn,group)=>group?{id:group,participants:(await m.getChat()).participants}:{pn:self,lid:null}};
+    m.client.getContactLidAndPhone=async()=>mapping;
+    const r=await inspectGroupAdmin(m,{checkBot:true});
+    a.equal(r.bot,expected);
+  }
+});
+t('ban não usa outra consulta quando a sessão já confirmou duas identidades divergentes', async () => {
+  const m=mock([member(phone,true),member('55555@lid',true)]);
+  m.client.pupPage={evaluate:async(_fn,group)=>group?{id:group,participants:(await m.getChat()).participants}:{pn:self,lid:selfLid}};
+  m.client.getContactLidAndPhone=async()=>a.fail('do not override complete self identity');
+  a.equal((await inspectGroupAdmin(m,{checkBot:true})).bot,'unavailable');
+});

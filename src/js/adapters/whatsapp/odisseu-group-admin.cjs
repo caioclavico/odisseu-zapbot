@@ -105,7 +105,17 @@ async function checkBotRole(chat, client, ownId) {
   if (direct === notAdmin || direct === inconsistent) return direct;
   const ids = await currentSelfIds(client, ownId);
   if (ids === inconsistent) return inconsistent;
-  if (ids) return roleFor(chat.participants, ids) ?? unavailable;
+  if (ids) {
+    const role = roleFor(chat.participants, ids);
+    if (role !== null) return role;
+    // The authenticated page may expose only one of PN/LID. The absence
+    // of the other is not a contradiction. Complete the pair exclusively
+    // through the exact official contact mapping, and check the same group
+    // snapshot again. A complete or contradictory self identity is final.
+    if (ids.size !== 1) return unavailable;
+    const aliases = await verifiedAliases(client, ids.values().next().value);
+    return aliases ? (roleFor(chat.participants, aliases) ?? unavailable) : unavailable;
+  }
   // Retain the existing exact ID/official contact-map behavior when the
   // page accessor is unavailable, rather than guessing any equivalence.
   return checkRole(chat, client, ownId);
