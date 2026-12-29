@@ -69,8 +69,10 @@ def terminal_at(admitted,expected,owner_uid=0):
     require(len(rows)==1,'enroll-legacy-terminal');r=rows[0]
     require(r['state']=='complete' and r['phase']=='completed' and [x['phase'] for x in r['receipts']]==list(PHASES),'enroll-legacy-complete')
     for f in (admitted/'journal').iterdir():
-        if re.fullmatch('[a-f0-9]{48}\\.json',f.name):
-            claim=decode(read_exact(f,owner_uid,0o600,65536),65536);term=decode(read_exact(f.with_name(f.stem+'-complete.json'),owner_uid,0o600,65536),65536)
+        if re.fullmatch(r'[a-f0-9]{48}\.json',f.name):
+            terminal=f.with_name(f.stem+'-complete.json')
+            require(terminal.is_file() and not terminal.is_symlink(),'enroll-legacy-orphan')
+            claim=decode(read_exact(f,owner_uid,0o600,65536),65536);term=decode(read_exact(terminal,owner_uid,0o600,65536),65536)
             require(claim['ticket']==term['ticket'] and claim['planSha256']==term['planSha256'] and term['state']=='complete' and term['phase']=='completed','enroll-legacy-orphan')
     return r
 

@@ -1,4 +1,4 @@
-import os,pathlib,tempfile,unittest
+import os,pathlib,tempfile,unittest,sys,subprocess
 from transport_v2 import *
 from stage_service_v2 import stage,CODE,UNITS,SETUP
 from test_lifecycle_v2 import SIGN,H,R,envelope as signed
@@ -37,4 +37,15 @@ class TransportTest(unittest.TestCase):
    self.assertTrue((d/'staged'/'code'/'manifest.json').exists())
    with self.assertRaises(Refused):stage(s,d/'bad',{**pins,'entry_v2.py':H('0')},os.getuid())
    self.assertFalse((d/'bad').exists())
+ def test_staged_executables_import_without_checkout(self):
+  with tempfile.TemporaryDirectory() as td:
+   d=pathlib.Path(td).resolve();source=pathlib.Path(__file__).resolve().parent
+   pins={n:sha((source/n).read_bytes()) for n in CODE+UNITS+SETUP}
+   stage(source,d/'staged',pins,os.getuid())
+   staged=d/'staged'/'code'
+   self.assertTrue((staged/'pack_node_successor_v2.py').is_file())
+   # No PYTHONPATH, repository cwd or installed fallback modules.
+   modules=[n.removesuffix('.py') for n in CODE]
+   program='import sys,importlib,pathlib; sys.path.insert(0,sys.argv[1]); root=pathlib.Path(sys.argv[1]); mods=[importlib.import_module(n) for n in sys.argv[2:]]; assert all(pathlib.Path(m.__file__).parent==root for m in mods)'
+   subprocess.run([sys.executable,'-I','-B','-c',program,str(staged),*modules],cwd=d,check=True)
 if __name__=='__main__':unittest.main()
