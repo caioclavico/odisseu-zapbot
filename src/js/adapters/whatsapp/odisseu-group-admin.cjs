@@ -94,8 +94,16 @@ async function currentSelfIds(client, cached) {
       || (self.lid != null && (!identity(lid) || !lid.endsWith('@lid')))) return inconsistent;
   const ids = new Set([pn, lid].filter(identity));
   if (!ids.size) return null;
-  // Do not turn a cached ID for a different session into a permission.
-  if (identity(cached) && !ids.has(cached)) return inconsistent;
+  // A different ID in the same namespace is a contradiction. When the
+  // current authenticated page returns only the other namespace, the cached
+  // ID is not evidence of a different session by itself. Never grant a role
+  // using that cached ID without an exact, consistent official mapping.
+  if (identity(cached) && !ids.has(cached)) {
+    const namespace = cached.split('@')[1];
+    if ([...ids].some(id => id.endsWith('@'+namespace))) return inconsistent;
+    const mapped = await verifiedAliases(client, cached);
+    if (mapped) return [...ids].every(id => mapped.has(id)) ? mapped : inconsistent;
+  }
   return ids;
 }
 
@@ -142,14 +150,22 @@ async function refreshedGroup(client, id, independent = false) {
     if (fresh?.id?._serialized !== requested) return null;
     const entries = fresh.groupMetadata?.participants?.serialize();
     if (!Array.isArray(entries)) return null;
+    // WhatsApp's native GroupChat add operation itself checks iAmAdmin().
+    // Read that boolean on this exact refreshed model, never another group;
+    // unavailable or non-boolean data cannot authorize anything.
+    let selfAdmin = null;
+    try {
+      const native = typeof fresh.iAmAdmin === 'function' ? fresh.iAmAdmin() : null;
+      if (typeof native === 'boolean') selfAdmin = native;
+    } catch (_) {}
     // Return only identity and role for this one group, not contact records.
-    return {id: requested, participants: entries.map(p => ({
+    return {id: requested, selfAdmin, participants: entries.map(p => ({
       id: typeof p.id === 'string' ? p.id : {
         _serialized: p.id?._serialized, user: p.id?.user, server: p.id?.server,
       },
       isAdmin: p.isAdmin, isSuperAdmin: p.isSuperAdmin,
     }))};
-  }, id), 1700).then(chat => serial(chat?.id) === id &&
+  }, id), 4000).then(chat => serial(chat?.id) === id &&
       Array.isArray(chat.participants) && chat.participants.length > 0 ? chat : null);
   if (!independent) pending.set(id, request);
   try { return await request; }
@@ -187,7 +203,13 @@ async function inspectGroupAdmin(message, options = {}) {
     if (!chat && options.checkBot) chat = await currentGroup(message, id);
     if (options.checkBot && !chat) return {actor, bot: unavailable, chat: null};
     bot = options.checkBot && bot !== notAdmin ? await checkBotRole(fresh, message.client, ownId) : bot;
-    if (bot === inconsistent) bot = unavailable;
+    if (options.checkBot) {
+      // A proven denial or contradictory identity/role remains final. The
+      // native group-model role resolves only absence of our serialized row.
+      if (bot === inconsistent) bot = unavailable;
+      else if (fresh.selfAdmin === false) bot = bot === isAdmin ? unavailable : notAdmin;
+      else if (bot === unavailable && fresh.selfAdmin === true) bot = isAdmin;
+    }
     return {actor, bot, chat: chat ?? fresh, participants: fresh.participants};
   }
   return {actor, bot, chat, participants: chat?.participants};
