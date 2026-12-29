@@ -1,4 +1,4 @@
-import copy,os,pathlib,tempfile,unittest
+import copy,os,pathlib,tempfile,unittest,stat,types
 from root_node_controls_v2 import *
 from test_lifecycle_v2 import H,I,R,live,plan,candidate
 from plan_contract import Refused
@@ -51,4 +51,20 @@ class RootControlsTest(unittest.TestCase):
   self.assertNotEqual(repin_source(raw,old,new),raw)
   with self.assertRaises(Refused):repin_source(raw+b'\n#'+old['node'].encode(),old,new)
   with self.assertRaises(Refused):repin_source(raw,old,{**new,'claimSha256':old['node']})
+ def test_exact_admitted_token_metadata_and_readonly_bind(self):
+  namespace={'stat':stat};exec(TOKEN_METADATA_HELPER,namespace);check=namespace['exact_token_metadata']
+  parent={'st_mode':stat.S_IFDIR|0o700,'st_uid':0,'st_gid':0,'st_nlink':2}
+  token={'st_mode':stat.S_IFREG|0o444,'st_uid':0,'st_gid':0,'st_nlink':1,'st_size':65}
+  self.assertTrue(check(TOKEN_PATH,TOKEN_PATH,types.SimpleNamespace(**parent),types.SimpleNamespace(**token)))
+  for k,v in [('st_mode',stat.S_IFDIR|0o755),('st_uid',1),('st_gid',1),('st_nlink',3)]:
+   self.assertFalse(check(TOKEN_PATH,TOKEN_PATH,types.SimpleNamespace(**{**parent,k:v}),types.SimpleNamespace(**token)))
+  for k,v in [('st_mode',stat.S_IFREG|0o644),('st_mode',stat.S_IFLNK|0o444),('st_uid',1),('st_gid',1),('st_nlink',2),('st_size',64)]:
+   self.assertFalse(check(TOKEN_PATH,TOKEN_PATH,types.SimpleNamespace(**parent),types.SimpleNamespace(**{**token,k:v})))
+  self.assertFalse(check(TOKEN_PATH,TOKEN_PATH+'.other',types.SimpleNamespace(**parent),types.SimpleNamespace(**token)))
+  self.assertFalse(check(TOKEN_PATH+'.other',TOKEN_PATH+'.other',types.SimpleNamespace(**parent),types.SimpleNamespace(**token)))
+  mount={'Type':'bind','Destination':TOKEN_BIND,'Source':TOKEN_PATH,'RW':False,'Propagation':'rprivate'}
+  self.assertTrue(exact_writer_token_bind({'Mounts':[mount]}))
+  for k,v in [('RW',True),('Destination','/run/secrets/other'),('Source','/tmp/other'),('Propagation','shared'),('Type','volume')]:
+   with self.assertRaises(Refused):exact_writer_token_bind({'Mounts':[{**mount,k:v}]})
+  with self.assertRaises(Refused):exact_writer_token_bind({'Mounts':[mount,mount]})
 if __name__=='__main__':unittest.main()
