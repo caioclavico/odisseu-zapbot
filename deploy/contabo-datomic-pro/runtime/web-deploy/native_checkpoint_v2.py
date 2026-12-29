@@ -112,23 +112,23 @@ ENV JAVA_HOME=/opt/java/openjdk PATH=/opt/java/openjdk/bin:/usr/lib/postgresql/1
 USER root
 RUN --network=none --mount=type=tmpfs,target=/proof --mount=type=tmpfs,target=/tmp --mount=type=secret,id=backup-key,required=true,mode=0400 --mount=type=bind,source=backup.enc,target=/backup.enc,readonly --mount=type=bind,source=code,target=/proof-code,readonly \\
   set -eu; umask 077; mkdir -p /proof/data /proof/socket /proof/native; chmod 711 /proof; chown postgres:postgres /proof/data /proof/socket; chmod 700 /proof/data /proof/socket; chown 10001:10001 /proof/native; chmod 700 /proof/native; \\
-  gosu postgres initdb -D /proof/data -A trust --no-locale --encoding=UTF8 >/proof/init.log 2>&1; \\
+  echo NATIVE_CLONE_PHASE_INIT; gosu postgres initdb -D /proof/data -A trust --no-locale --encoding=UTF8 >/proof/init.log 2>&1; \\
   printf 'local all postgres trust\\nlocal all all reject\\nhost proofdb datomic_proof_observer 127.0.0.1/32 trust\\nhost all all 127.0.0.1/32 reject\\n' >/proof/data/pg_hba.conf; chown postgres:postgres /proof/data/pg_hba.conf; chmod 600 /proof/data/pg_hba.conf; \
   gosu postgres pg_ctl -D /proof/data -l /proof/data/postgres.log -o "-c listen_addresses=127.0.0.1 -k /proof/socket -c shared_buffers=64MB -c max_connections=8" -w start >/proof/start.log 2>&1; \\
   trap 'gosu postgres pg_ctl -D /proof/data -m immediate -w stop >/dev/null 2>&1 || true' EXIT; \\
-  printf '%s  /backup.enc\\n' '{cipher_sha}' | sha256sum -c --status; \\
+  echo NATIVE_CLONE_PHASE_DECRYPT; printf '%s  /backup.enc\\n' '{cipher_sha}' | sha256sum -c --status; \\
   openssl enc -d -aes-256-ctr -nosalt -md sha256 -pbkdf2 -iter 100000 -pass file:/run/secrets/backup-key -in /backup.enc -out /proof/backup.dump; \\
   printf '%s  /proof/backup.dump\\n' '{snapshot['dumpSha256']}' | sha256sum -c --status; \\
-  createdb -h /proof/socket -U postgres proofdb; \\
+  echo NATIVE_CLONE_PHASE_RESTORE; createdb -h /proof/socket -U postgres proofdb; \\
   pg_restore --exit-on-error --no-owner --no-acl -h /proof/socket -U postgres -d proofdb /proof/backup.dump >/proof/restore.log 2>&1; \\
   actual=$(psql -X -qAt -v ON_ERROR_STOP=1 -h /proof/socket -U postgres -d proofdb -c "{query}"); test "$actual" = "{expected}"; \\
-  psql -X -qAt -v ON_ERROR_STOP=1 -h /proof/socket -U postgres -d proofdb -c 'REVOKE ALL ON DATABASE proofdb FROM PUBLIC; REVOKE ALL ON SCHEMA public FROM PUBLIC; REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC; CREATE ROLE datomic_proof_observer LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS; GRANT CONNECT ON DATABASE proofdb TO datomic_proof_observer; GRANT USAGE ON SCHEMA public TO datomic_proof_observer; GRANT SELECT ON public.datomic_kvs TO datomic_proof_observer; ALTER ROLE datomic_proof_observer SET default_transaction_read_only=on' >/proof/role.log 2>&1; \\
+  echo NATIVE_CLONE_PHASE_READONLY_ROLE; psql -X -qAt -v ON_ERROR_STOP=1 -h /proof/socket -U postgres -d proofdb -c 'REVOKE ALL ON DATABASE proofdb FROM PUBLIC; REVOKE ALL ON SCHEMA public FROM PUBLIC; REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC; CREATE ROLE datomic_proof_observer LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS; GRANT CONNECT ON DATABASE proofdb TO datomic_proof_observer; GRANT USAGE ON SCHEMA public TO datomic_proof_observer; GRANT SELECT ON public.datomic_kvs TO datomic_proof_observer; ALTER ROLE datomic_proof_observer SET default_transaction_read_only=on' >/proof/role.log 2>&1; \\
   privilege=$(psql -X -qAt -v ON_ERROR_STOP=1 -h /proof/socket -U postgres -d proofdb -c "SELECT has_table_privilege('datomic_proof_observer','public.datomic_kvs','SELECT') AND NOT has_table_privilege('datomic_proof_observer','public.datomic_kvs','INSERT,UPDATE,DELETE,TRUNCATE') AND NOT has_schema_privilege('datomic_proof_observer','public','CREATE')"); test "$privilege" = t; \\
   test "$(gosu 10001:10001 psql -X -qAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -U datomic_proof_observer -d proofdb -c 'SELECT current_user')" = datomic_proof_observer; if gosu 10001:10001 psql -X -qAt -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d proofdb -c 'SELECT current_user' >/proof/denied.log 2>&1; then exit 2; fi; \
   printf '{code_checks}' | sha256sum -c --status; cd /opt/datomic; cp=$(bin/classpath); \\
-  gosu 10001:10001 env HOME=/proof/native ODISSEU_NATIVE_CLONE_ONLY=true java -Xms128m -Xmx1024m --enable-native-access=ALL-UNNAMED -cp "$cp" clojure.main -i /proof-code/native_checkpoint_kernel.clj /proof-code/native_checkpoint_observer.clj isolated-clone-only-v1 >/proof/native/out.log 2>&1; \\
+  echo NATIVE_CLONE_PHASE_DATOMIC; gosu 10001:10001 env HOME=/proof/native ODISSEU_NATIVE_CLONE_ONLY=true java -Xms128m -Xmx1024m --enable-native-access=ALL-UNNAMED -cp "$cp" clojure.main -i /proof-code/native_checkpoint_kernel.clj /proof-code/native_checkpoint_observer.clj isolated-clone-only-v1 >/proof/native/out.log 2>&1; \\
   grep -E '^NATIVE_CHECKPOINT_DB (pokemon|platform) [0-9a-f]{{64}} [1-9][0-9]* ([1-9][0-9]* [0-9a-f]{{64}} ){{2}}[1-9][0-9]* [0-9a-f]{{64}}$' /proof/native/out.log; grep -Fx 'EXACT_NATIVE_DATOMIC_CLONE_PROBE_NO_RELEASE' /proof/native/out.log; \\
-  after=$(psql -X -qAt -v ON_ERROR_STOP=1 -h /proof/socket -U postgres -d proofdb -c "{query}"); test "$after" = "$actual"; \\
+  echo NATIVE_CLONE_PHASE_FINAL_KVS; after=$(psql -X -qAt -v ON_ERROR_STOP=1 -h /proof/socket -U postgres -d proofdb -c "{query}"); test "$after" = "$actual"; \\
   gosu postgres pg_ctl -D /proof/data -m fast -w stop >/proof/stop.log 2>&1; trap - EXIT
 '''.encode()
 

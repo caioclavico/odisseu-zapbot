@@ -12,6 +12,13 @@ snap={'rows':int(rows),'rowSha256':digest,'dumpBytes':raw.stat().st_size,'dumpSh
 code={k:(Path(__file__).parent/k).read_bytes() for k in CODE_SLOTS}
 policy=NativePolicy(pg,pro,{k:sha(v) for k,v in code.items()})
 restored={'status':'ISOLATED_KVS_RESTORE_PARITY_PASS','releaseAuthority':False,'image':pg}
-r=verify_native_restore(d,raw,snap,restored,cp,policy=policy,code=code,budget=lambda _:None)
+try:
+    r=verify_native_restore(d,raw,snap,restored,cp,policy=policy,code=code,budget=lambda _:None)
+except Exception:
+    # All inputs are synthetic, including the dump and code; no private logs.
+    log=d/'native-clone-v2'/'build.log'
+    if log.is_file():
+        print(log.read_text(errors='replace')[-16000:])
+    raise
 assert r['checkpoint']==cp and r['isolated'] and r['noRuntimeMutation']
 print('SYNTHETIC_REAL_DATOMIC_NATIVE_CLONE_PARITY_PASS')
