@@ -1,0 +1,52 @@
+name: Contabo native checkpoint synthetic restore (no deploy)
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - 'deploy/contabo-datomic-pro/runtime/web-deploy/*native_checkpoint*'
+      - '.github/workflows/contabo-native-checkpoint.yml'
+  push:
+    branches: [dev]
+    paths:
+      - 'deploy/contabo-datomic-pro/runtime/web-deploy/*native_checkpoint*'
+      - '.github/workflows/contabo-native-checkpoint.yml'
+permissions:
+  contents: read
+jobs:
+  real-native-clone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Disposable synthetic native source and encrypted isolated clone
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_ACTIONS" == true && "$RUNNER_OS" == Linux && "$(uname -m)" == x86_64 ]]
+          [[ $(docker context show) == default && $(docker context inspect default --format '{{.Endpoints.docker.Host}}') == unix:///var/run/docker.sock ]]
+          /usr/bin/python3 -c 'import cryptography' || (sudo apt-get update && sudo apt-get install -y python3-cryptography)
+          root="$PWD/deploy/contabo-datomic-pro"
+          code="$root/runtime/web-deploy"
+          pg='postgres:17.12-bookworm@sha256:c971265bf9c7e0a53d124a8d1d08ec8ced4d51476eba8ae119301a925f8b83f5'
+          java='eclipse-temurin:21.0.13.1_2-jdk-noble@sha256:06f327270060467879f070294ecf79e41423a181d275cebc5d8c8b9dcf3f2cde'
+          docker pull "$pg"
+          docker pull "$java"
+          (cd "$root"; ./prepare-build.sh; docker build --pull=false --network=none --build-arg "JAVA_IMAGE=$java" -t native-checkpoint-pro:synthetic .)
+          pgid=$(docker image inspect -f '{{.Id}}' "$pg")
+          proid=$(docker image inspect -f '{{.Id}}' native-checkpoint-pro:synthetic)
+          stage=$(mktemp -d "$RUNNER_TEMP/native-checkpoint.XXXXXXXX")
+          mkdir "$stage/context" "$stage/output"
+          cat > "$stage/context/Dockerfile" <<DOCKERFILE
+          FROM native-checkpoint-pro:synthetic AS native
+          FROM $pg
+          COPY --from=native /opt/datomic /opt/datomic
+          COPY --from=native /opt/java/openjdk /opt/java/openjdk
+          ENV JAVA_HOME=/opt/java/openjdk PATH=/opt/java/openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          USER root
+          DOCKERFILE
+          docker build --pull=false --network=none -t native-checkpoint-seed:synthetic "$stage/context"
+          docker run --rm --network none --tmpfs /proof:rw,nosuid,nodev,size=1g --tmpfs /tmp:rw,nosuid,nodev,size=256m --mount "type=bind,source=$code,target=/fixture-code,readonly" --mount "type=bind,source=$stage/output,target=/out" --entrypoint /bin/bash native-checkpoint-seed:synthetic /fixture-code/ci_native_checkpoint_fixture.sh synthetic-only-no-production
+          sudo env GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted CI=true /usr/bin/python3 -B "$code/ci_native_checkpoint.py" "$stage/output" "$pgid" "$proid"
