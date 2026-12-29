@@ -1,0 +1,9 @@
+[Unit]
+Description=Poll Contabo sealed release queue
+[Timer]
+OnBootSec=15
+OnUnitInactiveSec=15
+AccuracySec=1s
+Unit=odisseu-release-transport.service
+[Install]
+WantedBy=timers.target

@@ -3,7 +3,9 @@
 Root signs only locally verified readiness and terminal journal receipts.
 The transport owns the opaque inbox, not any execution code or root journal.
 """
-import base64, os,pathlib,re,secrets,stat,tempfile,time
+import base64, os,pathlib,re,secrets,stat,tempfile,time,sys
+if __name__=="__main__" and sys.flags.isolated:
+ sys.path.insert(0,"/opt/odisseu-contabo-release-code")
 from plan_contract import canonical,decode,require,sha,matches,HEX64,TICKET
 from root_admission import RootAdmission
 
@@ -77,3 +79,22 @@ def cycle(admission,root_key,inbox,transport_uid,out,clock=lambda:int(time.time(
  require(terminal is not None,'terminal-receipt-missing')
  write_public(out,'receipt.json',root_envelope('receipt',terminal,root_key,clock()),admission.sealed.owner_uid)
  return 'TERMINAL_RECEIPT'
+
+def main():
+ import pwd
+ from cryptography.hazmat.primitives.serialization import load_der_private_key
+ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+ require(os.geteuid()==0,'root-required')
+ base=pathlib.Path('/opt/odisseu-contabo-sealed-release-v1')
+ plan=base/'admitted'
+ if not plan.exists():
+  print('SEALED_PLAN_NOT_ENROLLED',flush=True);return
+ p=base/'identity'/'root-signing.der';s=p.lstat()
+ require(p.resolve()==p and stat.S_ISREG(s.st_mode) and s.st_uid==0 and s.st_nlink==1 and stat.S_IMODE(s.st_mode)==0o600,'root-key-metadata')
+ key=load_der_private_key(p.read_bytes(),None);require(isinstance(key,Ed25519PrivateKey),'root-key-type')
+ uid=pwd.getpwnam('odisseu-release-transport').pw_uid;require(uid>0,'transport-uid')
+ print(cycle(RootAdmission(plan),key,pathlib.Path('/var/lib/odisseu-release-transport'),uid,pathlib.Path('/run/odisseu-sealed-release-public')),flush=True)
+if __name__=='__main__':
+ try:main()
+ except Exception as e:
+  print('SEALED_ROOT_REFUSED',type(e).__name__,flush=True);raise SystemExit(2)
