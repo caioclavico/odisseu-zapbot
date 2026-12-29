@@ -1,6 +1,10 @@
 # Versões do Odisseu
 
-## 0.24.2 — candidata, ainda não publicada
+## 0.24.3 — candidata, ainda não publicada
+
+- Moderação: `!ban` confirma o cargo atual do próprio Odisseu no WhatsApp quando os identificadores da sessão e do grupo não bastam, sem aceitar permissões contraditórias ou dispensar a confirmação da remoção.
+
+## 0.24.2 — publicada
 
 - Moderação: corrige a identificação parcial PN/LID da sessão do Odisseu ao usar `!ban`, inclusive respondendo a uma mensagem; mantém a verificação do cargo, o mapeamento oficial e a confirmação da remoção.
 
