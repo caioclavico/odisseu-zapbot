@@ -67,9 +67,14 @@
     (need (and (= (set (keys config))
                   (cond-> #{:scope :endpoint :pokemon-db :platform-db :pokemon-db-id :platform-db-id
                     :access-key :peer-secret :token :maintenance-token :instance-id :maintenance-dir}
-                    (contains? config :application-bridge) (conj :application-bridge)))
+                    (contains? config :application-bridge) (conj :application-bridge)
+                    (contains? config :raid-auto-tick-enabled?) (conj :raid-auto-tick-enabled?)))
                (or (not (contains? config :application-bridge))
                    (and (= scope :contabo-mtls) (true? (:application-bridge config))))
+               ;; Scheduling is opt-in only in the independently fenced app bridge.
+               (or (not (contains? config :raid-auto-tick-enabled?))
+                   (and (= scope :contabo-mtls) (true? (:application-bridge config))
+                        (true? (:raid-auto-tick-enabled? config))))
                fixed (= endpoint (:endpoint fixed))
                (= pokemon-db (:pokemon-db fixed)) (= platform-db (:platform-db fixed))
                (uuid-string? instance-id)
@@ -223,8 +228,9 @@
   "Start actual application stores and bridge, always initially FROZEN.
    Only a trusted host composition root may supply PhysicalLeasePort, after
    physical fencing, durable maintenance state and migration reconciliation.
-   No CLI/environment activation exists. No WA/session transport, scheduling
-   feature activation or implicit migration. Returns the ordinary bridge handle."
+   No CLI/environment authority activation exists. No WA/session transport
+   or implicit migration; raid ticks require explicit supervised app
+   configuration. Returns the ordinary bridge handle."
   [config authority]
   (let [fixed (pin-config! config)
         pin (lease-pin! config authority)
@@ -249,7 +255,7 @@
                                  :store (pokemon/make-store pconn)
                                  :platform-store (platform/->PlatformStore qconn)
                                  :allow-private-bind app? :allow-test-rng false
-                                 :raid-auto-tick-enabled? false
+                                 :raid-auto-tick-enabled? (and app? (true? (:raid-auto-tick-enabled? config)))
                                  :maintenance-dir (:maintenance-dir config)
                                  :maintenance-token (:maintenance-token config)
                                  :admission-guard guard :resume-admission-guard resume-guard

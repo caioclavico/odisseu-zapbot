@@ -331,6 +331,10 @@
         evidence (atom (proof c)) a (authority evidence)]
     (is (false? (:validate-hostnames (#'runtime/pin-config! c))))
     (is (map? (#'runtime/pin-config! (assoc c :application-bridge true))))
+    (is (map? (#'runtime/pin-config! (assoc c :application-bridge true :raid-auto-tick-enabled? true))))
+    (is (thrown? Exception (#'runtime/pin-config! (assoc c :raid-auto-tick-enabled? true))))
+    (is (thrown? Exception (#'runtime/pin-config! (assoc c :application-bridge true :raid-auto-tick-enabled? "true"))))
+    (is (thrown? Exception (#'runtime/pin-config! (assoc (config (tmp)) :raid-auto-tick-enabled? true))))
     (is (thrown? Exception (#'runtime/pin-config! (assoc c :application-bridge false))))
     (is (thrown? Exception (#'runtime/pin-config! (assoc (config (tmp)) :application-bridge true))))
     (is (thrown? Exception (#'runtime/pin-config! (assoc c :endpoint "odisseu-pro-peer:8998"))))
@@ -338,3 +342,29 @@
     (swap! evidence assoc :kind :independently-fenced-and-reconciled-mtls-v3)
     (is (map? (#'runtime/lease-pin! c a)))
     (is (thrown? Exception (#'runtime/pin-config! (assoc c :scope :contabo))))))
+
+
+(deftest supervised-raid-capability-reaches-bridge-without-opening-gate
+  (let [c (assoc (config (tmp)) :scope :contabo-mtls :endpoint "127.0.0.1:8998"
+                 :pokemon-db "odisseu-pokemon" :platform-db "odisseu-platform"
+                 :pokemon-db-id "odisseu-rehearsal-core-original"
+                 :platform-db-id "odisseu-rehearsal-platform-original"
+                 :application-bridge true)
+        p (atom (assoc (proof c) :kind :independently-fenced-and-reconciled-mtls-v3))
+        seen (atom [])]
+    (frozen! (:maintenance-dir c))
+    (let [mock-gate (gate/create (:maintenance-dir c))]
+      (with-redefs-fn {#'runtime/connect-pro! (fn [& _] [:pokemon :platform])
+                       #'runtime/inspect-dbs! (fn [& _])
+                       #'pokemon/make-store identity
+                       #'platform/->PlatformStore identity
+                       #'bridge/start! (fn [opts] (swap! seen conj opts) {:maintenance-gate mock-gate})}
+        #(do
+           (runtime/start! c (authority p))
+           (runtime/start! (assoc c :raid-auto-tick-enabled? true) (authority p))))
+      (is (= [false true] (mapv :raid-auto-tick-enabled? @seen)))
+      (is (every? :require-frozen-start? @seen))
+      (is (= :frozen (:phase (gate/status mock-gate))))
+      (is (every? #(true? ((:admission-guard %))) @seen))
+      (reset! p nil)
+      (is (every? #(false? ((:admission-guard %))) @seen)))))

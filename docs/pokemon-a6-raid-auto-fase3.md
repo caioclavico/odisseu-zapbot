@@ -33,6 +33,28 @@ Schema aditivo: `migrations/pokemon/030-raid-auto.edn` (agenda + outbox + `:raid
 
 Enquanto qualquer um dos passos 2–4 faltar, **nada aparece**.
 
+## Runtime supervisionado Contabo / Datomic Pro
+
+A composição Pro deve preservar os dois interruptores independentes: o Node
+solicita o tick com `POKEMON_RAID_AUTO_TICK=true`; o writer supervisionado
+só o executa com `ODISSEU_BRIDGE_RAID_AUTO_TICK=true`, no perfil de
+aplicação Contabo mTLS existente. O valor ausente ou `false` mantém o tick
+desligado; valores inválidos são recusados. O modo sintético e os perfis sem
+o marcador de aplicação não admitem ativação.
+
+Trata-se de configuração de gameplay, não de autoridade: a topologia selada,
+o marcador root-owned, os testemunhos assinados e a porta de manutenção
+continuam obrigatórios. Enquanto o writer estiver congelado ou sem autoridade,
+nenhum tick pode escrever. Não há cron/job paralelo; o Node existente continua
+sendo o solicitante, e a transação de agendamento/outbox mantém a idempotência,
+limites, janelas e filtros por grupo. O `GET /health` da bridge confirma
+somente o booleano efetivo `raidAutoTickEnabled`, sem disparar tick. Um
+retorno HTTP 200 do POST com `enabled=false` **não** confirma geração de raid.
+
+A reativação em produção exige nova imagem JVM revisada, configuração de
+topologia autorizada e prova de admissão; não é efetuada por este código
+automaticamente.
+
 ## Testes executados
 
 | Suite | Resultado |
