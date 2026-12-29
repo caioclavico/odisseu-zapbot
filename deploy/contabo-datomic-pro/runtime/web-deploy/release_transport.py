@@ -70,7 +70,7 @@ def cycle(key,token,out=OUT,inbox=IN,clock=lambda:int(time.time()),transport=sen
   except ValueError:continue # root must refresh signature; do not edit it
   code,res=transport(route,raw,token);need(code in (200,409,503) and isinstance(res,dict))
  code,res=transport('poll',envelope('poll',{'kind':'release-poll'},key,clock()),token)
- if code==503 and res=={'state':'release-not-enrolled'}:return 'SEALED_RELEASE_DISABLED'
+ if code==503 and res=={'state':'executor-not-enrolled','ready':False}:return 'SEALED_RELEASE_DISABLED'
  need(code==200 and set(res)=={'state','envelope'} and res['state']=='sealed-poll')
  if res['envelope'] is None:return 'SEALED_TRANSPORT_IDLE'
  store_ticket(inbox,res['envelope']);return 'SEALED_TICKET_STAGED_NO_AUTHORITY'
