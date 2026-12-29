@@ -13,6 +13,7 @@ from candidate_builder import exclusive,sync
 from stage_service_v2 import CODE,UNITS
 from admitted_host_v2 import enroll
 from enroll_host_v2 import find_legacy_terminal
+from canonical_lineage_v2 import lineage
 from entry_v2 import CODE as DEST_CODE,BASE as DEST_BASE,CONFIG as DEST_CONFIG
 LEGACY=Path('/opt/odisseu-contabo-sealed-release-v1/identity')
 OLD_TIMERS=('odisseu-release-root.timer','odisseu-release-transport.timer')
@@ -24,6 +25,32 @@ def run(*args,timeout=90):
     return subprocess.check_output(['/usr/bin/systemctl',*args],stderr=subprocess.DEVNULL,timeout=timeout)
 def state(unit):return run('show',unit,'-p','ActiveState','--value').strip()
 def controller_id():return run('show',CONTROLLER,'-p','ActiveState','-p','MainPID','-p','ExecStart','-p','Result')
+def legacy_unit(unit):
+    require(unit in (*OLD_SERVICES,*OLD_TIMERS),'v2-install-legacy-unit')
+    fields=('ActiveState','SubState') if unit in OLD_TIMERS else ('ActiveState','SubState','MainPID','Result','ExecMainStatus')
+    args=[v for k in fields for v in ('-p',k)]
+    data=dict(row.split('=',1) for row in run('show',unit,*args).decode('ascii').splitlines())
+    require(set(data)==set(fields),'v2-install-legacy-unit-properties')
+    return data
+
+def legacy_idle(expected,*,show=legacy_unit,verify=lineage):
+    # A failed zero-PID legacy root is only the exact observed, completed
+    # canonical bootstrap retirement. Never reset failed units or reinterpret
+    # arbitrary service errors as idle. The lineage validator proves BOTH
+    # journals have no active or orphan ticket and all terminal receipts agree.
+    terminal,_,wrapper=verify(expected)
+    root,transport=(show(n) for n in OLD_SERVICES)
+    dead=lambda d:d['ActiveState']=='inactive' and d['SubState']=='dead' and d['MainPID']=='0'
+    failed=root=={'ActiveState':'failed','SubState':'failed','MainPID':'0','Result':'exit-code','ExecMainStatus':'2'}
+    require(dead(root) or (failed and wrapper is not None and terminal['version']=='v0.24.5' and
+        wrapper['terminalReceiptSha256']==expected and wrapper['status']=='LOCAL_OWNER_AUTHORIZED_CANONICAL_RELEASE_COMPLETED'),
+        'v2-install-legacy-root-not-exact-idle')
+    require(dead(transport),'v2-install-legacy-transport-not-idle')
+    for n in OLD_TIMERS:
+        t=show(n)
+        require(t['ActiveState']=='inactive' and t['SubState']=='dead','v2-install-legacy-timer-not-idle')
+    return True
+
 def private_copy(src,dst,mode,limit=4096):
     # Local credential transfer between fixed root-only directories. No
     # value ever becomes argv, stdout, repository artifact or Site payload.
@@ -59,13 +86,14 @@ def install(prepared,digest,github_token_path):
     api=github_api(raw.decode('ascii').strip());require(repository(api(GITHUB_BASE)),'v2-install-github-repo')
     require(type(api(GITHUB_BASE+'/actions/workflows?per_page=10').get('workflows')) is list,'v2-install-github-actions')
     del raw,api
+    # Verify the exact legacy retirement before recording any activation
+    # intent or touching timers. In particular a historical failed unit with
+    # no process is not a reason to repeatedly reset or rerun the old executor.
+    require(legacy_idle(r['legacyReceiptSha256']) and controller_id()==before,'v2-install-controller-drift')
     exclusive(prepared/'activation.intent',canonical({'enrollmentReceiptSha256':digest,'controllerPreserved':True,'releaseAuthority':False}));sync(prepared)
-    # Disable only old executor timers and wait independently for exact idle.
+    # Disable only already-idle legacy timers; verify exact idle again.
     run('disable','--now',*OLD_TIMERS)
-    deadline=time.monotonic()+120
-    while any(state(n)!=b'inactive' for n in OLD_SERVICES):
-        require(time.monotonic()<deadline and controller_id()==before,'v2-install-old-executor-busy');time.sleep(1)
-    find_legacy_terminal(r['legacyReceiptSha256']);require(controller_id()==before,'v2-install-controller-drift')
+    require(legacy_idle(r['legacyReceiptSha256']) and controller_id()==before,'v2-install-controller-drift')
     for p,m in ((DEST_CODE,0o755),(DEST_BASE,0o700),(DEST_CONFIG,0o755)):p.mkdir(mode=m);sync(p.parent)
     for name in CODE+('manifest.json',):
         exclusive(DEST_CODE/name,read_exact(prepared/'service'/'code'/name,0,0o444,1024*1024),0o444)

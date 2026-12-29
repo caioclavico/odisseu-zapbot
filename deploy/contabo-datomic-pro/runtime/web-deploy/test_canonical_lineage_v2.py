@@ -74,5 +74,14 @@ class CanonicalLineageTest(unittest.TestCase):
   with self.assertRaises(Refused):self.verify(t)
  def test_old_orphan_refused(self):
   t=self.canonical();self.put(self.old/'journal'/('3'*48+'.json'),{'ticket':'3'*48},0o600)
-  with self.assertRaises((Refused,FileNotFoundError)):self.verify(t)
+  with self.assertRaisesRegex(Refused,'enroll-legacy-orphan'):self.verify(t)
+ def test_local_canonical_orphan_refused(self):
+  t=self.canonical();self.put(self.new/'journal'/('3'*48+'.json'),{'ticket':'3'*48},0o600)
+  with self.assertRaisesRegex(Refused,'enroll-legacy-orphan'):self.verify(t)
+ def test_completed_orphan_ticket_mismatch_refused(self):
+  t=self.canonical();j=self.new/'journal';ticket='2'*48
+  import json
+  claim=json.loads((j/(ticket+'.json')).read_bytes());claim['ticket']='3'*48
+  self.put(j/(ticket+'.json'),claim,0o600)
+  with self.assertRaisesRegex(Refused,'enroll-legacy-orphan'):self.verify(t)
 if __name__=='__main__':unittest.main()

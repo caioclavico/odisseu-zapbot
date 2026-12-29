@@ -18,7 +18,7 @@ CODE=('entry_v2.py','machine_v2.py','transport_v2.py','root_service_v2.py','node
       'stage_code_v2.py','claim_promotion_v2.py','local_release_phases.py','production_guard.py',
       'proof_operations.py','preparation_bridge.py','phase_journal.py','plan_contract.py',
       'lifecycle_v2.py','lifecycle_proofs_v2.py','sealed_executor.py','coordinator.py','release_transport.py','proof_bridge.py',
-      'native_checkpoint_v2.py','github_node_provenance_v2.py','github_node_pack_v2.py','baseline_rotation_v2.py','canonical_lineage_v2.py')
+      'native_checkpoint_v2.py','github_node_provenance_v2.py','github_node_pack_v2.py','pack_node_successor_v2.py','baseline_rotation_v2.py','canonical_lineage_v2.py')
 def stage(source,target,pins,owner_uid=0):
     source,target=Path(source).resolve(strict=True),Path(target)
     directory(target.parent,owner_uid,0o700)
