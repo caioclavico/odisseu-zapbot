@@ -48,8 +48,8 @@ function parseFrame(raw, publicKey, now = Date.now()) {
   need(fields['writer-container-id'] !== fields['peer-container-id'] && fields['pokemon-db-id'] !== fields['platform-db-id']);
   for (const name of VAR_FIELDS) need(BigInt(fields[name]) < 2n ** 63n);
   const issued = Number(fields['issued-at-ms']), expires = Number(fields['expires-at-ms']);
-  need(Number.isSafeInteger(issued) && Number.isSafeInteger(expires) && issued <= now + 1000 && expires > now && expires > issued && expires - issued <= 10000);
-  return { fields, digest: crypto.createHash('sha256').update(raw).digest('hex'), remaining: Math.min(10000, expires - now) };
+  need(Number.isSafeInteger(issued) && Number.isSafeInteger(expires) && issued <= now + 1000 && expires > now && expires > issued && expires - issued <= 20000);
+  return { fields, digest: crypto.createHash('sha256').update(raw).digest('hex'), remaining: Math.min(20000, expires - now) };
 }
 class LeaseTracker {
   constructor() { this.current = null; this.deadline = 0; this.revoked = false; }
@@ -75,7 +75,32 @@ function releaseMatches(raw, f) {
   need(r && Object.keys(r).sort().join(',') === 'claimSha256,releaseAuthority,topologySha256' && r.releaseAuthority === true);
   need(r.claimSha256 === f.fields['claim-sha256'] && r.topologySha256 === f.fields['topology-sha256']);
 }
+const AI_FILES = Object.freeze({GEMINI_API_KEY:'/run/secrets/gemini_api_key',GROQ_API_KEY:'/run/secrets/groq_api_key',TMDB_API_KEY:'/run/secrets/tmdb_api_key',SPOTIFY_CLIENT_ID:'/run/secrets/spotify_client_id',SPOTIFY_CLIENT_SECRET:'/run/secrets/spotify_client_secret',ODISSEU_TELEMETRY_HMAC_KEY:'/run/secrets/telemetry_hmac_key',ODISSEU_DASHBOARD_ADMIN_TOKEN:'/run/secrets/dashboard_admin_token'});
+function aiProviderSecrets(env, reader=readRoot) {
+  need(Object.keys(AI_FILES).every(k => !(k in env)));
+  const configured=Object.keys(AI_FILES).filter(k=>Object.hasOwn(env,k+'_FILE'));
+  need(configured.includes('SPOTIFY_CLIENT_ID')===configured.includes('SPOTIFY_CLIENT_SECRET'));
+  need(configured.includes('ODISSEU_TELEMETRY_HMAC_KEY')===configured.includes('ODISSEU_DASHBOARD_ADMIN_TOKEN'));
+  if(configured.includes('ODISSEU_TELEMETRY_HMAC_KEY')){
+    need(env.ODISSEU_TELEMETRY_ENABLED==='true' && env.ODISSEU_DASHBOARD_ENABLED==='true' && env.ODISSEU_DASHBOARD_ADMIN_ONLY==='true' && env.ODISSEU_TELEMETRY_FILE==='/app/data/dashboard-telemetry/aggregates.json');
+  } else need(env.ODISSEU_TELEMETRY_ENABLED!=='true' && env.ODISSEU_DASHBOARD_ENABLED!=='true');
+  const result={};
+  for (const k of configured) {
+    need(env[k+'_FILE']===AI_FILES[k]);
+    const v=reader(AI_FILES[k],257).toString('ascii').trim();
+    need(/^[A-Za-z0-9_.~+\/=-]{20,256}$/.test(v)); result[k]=v;
+    if(k==='ODISSEU_TELEMETRY_HMAC_KEY'||k==='ODISSEU_DASHBOARD_ADMIN_TOKEN')need(HEX.test(v));
+  }
+  if(configured.includes('ODISSEU_TELEMETRY_HMAC_KEY'))need(result.ODISSEU_TELEMETRY_HMAC_KEY!==result.ODISSEU_DASHBOARD_ADMIN_TOKEN);
+  return result;
+}
 function validateEnvironment(env) {
+  need(Object.keys(AI_FILES).every(k=>!(k in env)));
+  const aiPaths=Object.keys(AI_FILES).filter(k=>Object.hasOwn(env,k+'_FILE'));
+  need(aiPaths.every(k=>env[k+'_FILE']===AI_FILES[k]) && aiPaths.includes('SPOTIFY_CLIENT_ID')===aiPaths.includes('SPOTIFY_CLIENT_SECRET'));
+  need(aiPaths.includes('ODISSEU_TELEMETRY_HMAC_KEY')===aiPaths.includes('ODISSEU_DASHBOARD_ADMIN_TOKEN'));
+  if(aiPaths.includes('ODISSEU_TELEMETRY_HMAC_KEY'))need(env.ODISSEU_TELEMETRY_ENABLED==='true' && env.ODISSEU_DASHBOARD_ENABLED==='true' && env.ODISSEU_DASHBOARD_ADMIN_ONLY==='true' && env.ODISSEU_TELEMETRY_FILE==='/app/data/dashboard-telemetry/aggregates.json');
+  else need(env.ODISSEU_TELEMETRY_ENABLED!=='true' && env.ODISSEU_DASHBOARD_ENABLED!=='true');
   need(env.WHATSAPP_TRANSPORT === 'disabled' && env.APP_ENV === 'production' && env.POKEMON_ADAPTER === 'jvm' && env.PLATFORM_ADAPTER === 'datomic');
   need(env.POKEMON_JVM_URL === 'http://odisseu-a6-jvm:18090' && env.PLATFORM_JVM_URL === env.POKEMON_JVM_URL);
   need(env.WWEBJS_DATA_PATH === '/app/.wwebjs_auth_a6_cutover' && env.WWEBJS_CLIENT_ID === 'core');
@@ -108,7 +133,8 @@ async function main() {
         const profileStat=fs.lstatSync(profile);
         need(profileStat.isDirectory() && !profileStat.isSymbolicLink() && fs.realpathSync(profile)===profile);
         const token=readRoot('/run/secrets/bridge_http_token',128).toString('ascii').trim(); need(HEX.test(token));
-        child=spawn(process.execPath,['/app/target/main.js'],{stdio:'inherit',env:{...process.env,WHATSAPP_TRANSPORT:'enabled',POKEMON_JVM_TOKEN:token,PLATFORM_JVM_TOKEN:token}});
+        const aiSecrets=aiProviderSecrets(process.env);
+        child=spawn(process.execPath,['/app/target/main.js'],{stdio:'inherit',env:{...process.env,...aiSecrets,WHATSAPP_TRANSPORT:'enabled',POKEMON_JVM_TOKEN:token,PLATFORM_JVM_TOKEN:token}});
         child.once('error',()=>process.exit(2)); child.once('exit',()=>process.exit(2));
       }
     } catch (_) { console.error('CONTABO_NODE_FENCED'); stop(); break; }
@@ -116,4 +142,4 @@ async function main() {
   }
 }
 if (require.main === module) main().catch(()=>{ console.error('CONTABO_NODE_REFUSED'); process.exit(2); });
-module.exports={parseFrame,LeaseTracker,releaseMatches,validateEnvironment,PIN_FIELDS,VAR_FIELDS};
+module.exports={parseFrame,LeaseTracker,releaseMatches,validateEnvironment,aiProviderSecrets,PIN_FIELDS,VAR_FIELDS};

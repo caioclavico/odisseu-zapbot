@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   public-node:
-    if: github.head_ref == 'release/contabo-canonical-0245-20261229'
+    if: github.head_ref == 'release/contabo-canonical-0245-20261229' || github.head_ref == 'fix/contabo-canonical-runtime-parity-20261229'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

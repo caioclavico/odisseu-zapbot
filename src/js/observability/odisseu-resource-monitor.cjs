@@ -2,7 +2,7 @@
 
 const fs = require('node:fs/promises');
 const os = require('node:os');
-const { performance, monitorEventLoopDelay } = require('node:perf_hooks');
+const { performance, monitorEventLoopDelay, PerformanceObserver } = require('node:perf_hooks');
 
 const DEFAULT_INTERVAL_MS = 60_000;
 const MIN_INTERVAL_MS = 15_000;
@@ -118,6 +118,39 @@ function startResourceMonitor(options = {}) {
     histogram = null;
   }
   let stopped = false;
+  // GC durations only: fixed bounded histogram, never GC object/kind metadata.
+  const gcBounds = [0.25,0.5,1,2,4,8,16,32,64,128,256,512,1024,2048];
+  const emptyGc = () => ({ count:0, total:0, max:0, buckets:new Array(gcBounds.length+1).fill(0) });
+  let gc = emptyGc(), gcObserver = null, gcWindowStart = clock.now();
+  try {
+    const createObserver = options.createGcObserver || (callback => new PerformanceObserver(callback));
+    gcObserver = createObserver(list => {
+      if (stopped) return;
+      for (const e of list.getEntries()) {
+        if (e.entryType !== 'gc' || finite(e.duration) === null || e.startTime < gcWindowStart || gc.count >= Number.MAX_SAFE_INTEGER) continue;
+        const d=e.duration, sum=gc.total+d;
+        if (!Number.isFinite(sum)) continue;
+        let b=gcBounds.findIndex(n=>d<=n); if(b<0)b=gcBounds.length;
+        gc.buckets[b]++;gc.count++;gc.total=sum;gc.max=Math.max(gc.max,d);
+      }
+    });
+    gcObserver.observe({entryTypes:['gc']});
+  } catch { try { gcObserver?.disconnect(); } catch {} gcObserver=null; }
+  function gcSample(at) {
+    if (!gcObserver) return {available:false};
+    const window=gc;gc=emptyGc();gcWindowStart=at;
+    const quantile = p => {
+      if(!window.count)return null;
+      let cum=0;const rank=Math.ceil(window.count*p);
+      for(let i=0;i<window.buckets.length;i++){
+        cum+=window.buckets[i];
+        if(cum>=rank)return rounded(Math.min(window.max,gcBounds[i]??window.max));
+      }
+      return null;
+    };
+    return {available:true,count:window.count,total_ms:rounded(window.total),mean_ms:window.count?rounded(window.total/window.count):null,
+      max_ms:window.count?rounded(window.max):null,p50_ms:quantile(.5),p95_ms:quantile(.95),p99_ms:quantile(.99)};
+  }
   let timer = null;
   let last = null;
   let previousNode = null;
@@ -156,7 +189,7 @@ function startResourceMonitor(options = {}) {
       const p95 = count ? histogram.percentile(95) / 1e6 : null;
       const sample = {
         available: true, resolution_ms: LOOP_RESOLUTION_MS, samples: count,
-        mean_ms: ms(histogram.mean), p95_ms: rounded(p95),
+        mean_ms: ms(histogram.mean), p50_ms: count ? ms(histogram.percentile(50)) : null, p95_ms: rounded(p95),
         p99_ms: count ? ms(histogram.percentile(99)) : null, max_ms: ms(histogram.max),
         // The raw timer delay includes its sampling interval. This is an
         // approximation of scheduling lag above that baseline, not CPU time.
@@ -312,6 +345,7 @@ function startResourceMonitor(options = {}) {
     const started = clock.now();
     const node = nodeSample(started);
     const loop = loopSample();
+    const gcMetrics = gcSample(started);
     const windowCommands = commands;
     commands = { count: 0, total: 0, max: 0 };
     let chromium;
@@ -321,7 +355,7 @@ function startResourceMonitor(options = {}) {
     last = freeze({
       timestamp: now(), interval_ms: intervalMs, window_ms: node.window_ms,
       collection_ms: rounded(clock.now() - started),
-      node: node.metrics, event_loop: loop,
+      node: node.metrics, event_loop: loop, gc: gcMetrics,
       command_latency: { count: windowCommands.count,
         mean_ms: windowCommands.count ? rounded(windowCommands.total / windowCommands.count) : null,
         max_ms: windowCommands.count ? rounded(windowCommands.max) : null },
@@ -346,6 +380,8 @@ function startResourceMonitor(options = {}) {
       if (timer !== null) timers.clearTimeout(timer);
       timer = null;
       try { histogram?.disable(); } catch { /* Already unavailable. */ }
+      try { gcObserver?.disconnect(); } catch {}
+      gcObserver=null;gc=emptyGc();
       previousPids.clear();
       commands = { count: 0, total: 0, max: 0 };
     },
