@@ -27,7 +27,7 @@ def assignment(raw,name):
 def find_legacy_terminal(expected):
     return lineage(expected)[0]
 
-def prepare(source,target,review,baseline,fixture):
+def prepare(source,target,review,baseline,fixture,*,protected_observation=False):
     require(os.geteuid()==0,'enroll-root')
     source=pathlib.Path(source).resolve(strict=True);target=pathlib.Path(target);directory(target.parent,0,0o700)
     require(not target.exists(),'enroll-already-attempted')
@@ -102,7 +102,8 @@ def prepare(source,target,review,baseline,fixture):
        'seccompSha256':review['seccompSha256'],'seccompOptionsSha256':sha(canonical(node['HostConfig']['SecurityOpt'])),
        'template':template,'probeSha256':review['probeSha256'],'witnessPublicSha256':review['witnessPublicSha256']}
     host=Host(target,{},cfg);x=host.context();require(host.live_light(x)['ready'] is True and host.live_light(x)['writerOpen'] is True,'enroll-ready')
-    obs=host.scan(x,capture_schema=True);cfg['initial']['schemaSha256']=obs.pop('schemaSha256')
+    obs=host.enrollment_observation_window(x) if protected_observation else host.scan(x,capture_schema=True)
+    cfg['initial']['schemaSha256']=obs.pop('schemaSha256')
     require(matches(HEX64,cfg['initial']['schemaSha256']),'enroll-native-schema')
     # Re-observe full identity and exact schema; no capture override at runtime.
     actual=host.heartbeat();require(actual['identity']==cfg['initial'] and actual['ready'] is True and
@@ -207,11 +208,11 @@ def main():
     import argparse
     p=argparse.ArgumentParser(description=__doc__)
     m=p.add_mutually_exclusive_group(required=True);m.add_argument('--prepare-only',action='store_true');m.add_argument('--precheck-only',action='store_true');m.add_argument('--capture-baseline-only',action='store_true')
-    p.add_argument('--source',required=True);p.add_argument('--target')
+    p.add_argument('--source',required=True);p.add_argument('--target');p.add_argument('--protected-observation',action='store_true')
     p.add_argument('--reviewed-enrollment',required=True);p.add_argument('--baseline',required=True);p.add_argument('--fixture',required=True)
-    a=p.parse_args();require(os.geteuid()==0 and (a.precheck_only or (a.prepare_only or a.capture_baseline_only) and a.target),'enroll-mode')
+    a=p.parse_args();require(os.geteuid()==0 and (a.precheck_only or (a.prepare_only or a.capture_baseline_only) and a.target) and (not a.protected_observation or a.prepare_only),'enroll-mode')
     review=decode(read_exact(pathlib.Path(a.reviewed_enrollment).resolve(),0,0o400,65536),65536)
-    result=precheck(a.source,review,a.baseline,a.fixture) if a.precheck_only else capture_live_baseline(review,a.baseline,a.target) if a.capture_baseline_only else prepare(a.source,a.target,review,a.baseline,a.fixture)
+    result=precheck(a.source,review,a.baseline,a.fixture) if a.precheck_only else capture_live_baseline(review,a.baseline,a.target) if a.capture_baseline_only else prepare(a.source,a.target,review,a.baseline,a.fixture,protected_observation=a.protected_observation)
     print(canonical(result).decode(),flush=True)
 if __name__=='__main__':
     try:main()

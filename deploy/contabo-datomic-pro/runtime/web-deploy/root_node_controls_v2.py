@@ -174,7 +174,7 @@ def exact_token_metadata(p, resolved, parent, s):
 HTTP_HELPER=r"""import os,sys,json,pathlib,re,urllib.request,stat
 """+TOKEN_METADATA_HELPER+r"""
 mode=sys.argv[1]
-assert mode in ('status','enter','freeze')
+assert mode in ('status','enter','freeze','resume')
 p=pathlib.Path('/opt/odisseu-contabo-production/secrets/bridge_maintenance_token')
 assert p.parent.resolve(strict=True)==p.parent and p.resolve(strict=True)==p
 parent=os.open(p.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
@@ -231,7 +231,7 @@ class LinuxOps:
         x=json.loads(self.run(DOCKER+['container','inspect',cid]))[0]
         require(x['Id']==cid,'host-inspect-drift');return x
     def writer_http(self,pid,mode):
-        require(type(pid) is int and pid>0 and mode in ('status','enter','freeze'),'host-http-mode')
+        require(type(pid) is int and pid>0 and mode in ('status','enter','freeze','resume'),'host-http-mode')
         x=self.inspect(self.writer_id)
         require(x['State']['Running'] and x['State']['Pid']==pid and exact_writer_token_bind(x),'host-http-pid')
         response=json.loads(self.run(['/usr/bin/nsenter','--target',str(pid),'--net','/usr/bin/python3',
@@ -239,7 +239,7 @@ class LinuxOps:
         current=self.inspect(self.writer_id)
         require(current['State']['Running'] and current['State']['Pid']==pid and exact_writer_token_bind(current),'host-http-pid-changed')
         if mode=='status':counts(response)
-        else:require(response['phase'] in ('draining','quiescent') if mode=='enter' else response['phase']=='frozen','host-http-mutation-refused')
+        else:require(response['phase'] in ('draining','quiescent') if mode=='enter' else response['phase']==('frozen' if mode=='freeze' else 'open'),'host-http-mutation-refused')
         return response
     def service(self):
         fields=dict(x.split('=',1) for x in self.run(['/usr/bin/systemctl','show',UNIT,'-p','ActiveState',
