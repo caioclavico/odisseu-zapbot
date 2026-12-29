@@ -1,6 +1,5 @@
 (ns zapbot.moderacao
-  "Comando !ban - remove um participante do grupo (requer que o bot e quem
-  chamou o comando sejam administradores, ou que o número esteja em ADMIN_NUMBERS)."
+  "Comando !ban: autoriza o solicitante e delega a permissão de remoção ao WhatsApp."
   (:require [promesa.core :as p]
             [zapbot.config :as config]))
 
@@ -31,21 +30,14 @@
     (p/resolved "⚠️ Esse comando só funciona em grupos.")
     (-> (p/let [verificacao (.inspectGroupAdmin grupo-admin message
                                #js {:configured (into-array config/admin-numbers)
-                                    :requireGroup true :checkBot true})
-                autor (.-actor verificacao)
-                bot (.-bot verificacao)]
+                                    :requireGroup true :forRemoval true})
+                autor (.-actor verificacao)]
           (cond
             (= "unavailable" autor)
             "⚠️ Não consegui confirmar se você é admin neste grupo. Ninguém foi removido. Tente de novo em instantes."
 
             (not= "admin" autor)
             "🚫 Você precisa ser administrador do grupo para usar esse comando."
-
-            (= "unavailable" bot)
-            "⚠️ Não consegui confirmar se sou admin neste grupo. Ninguém foi removido."
-
-            (not= "admin" bot)
-            "🚫 Preciso ser administrador do grupo para poder remover alguém."
 
             :else
             (p/let [alvo (resolver-alvo message)]
@@ -66,7 +58,7 @@
                           (if confirmado
                             "⚓ *FIM DA JORNADA*\n\nO integrante foi removido do grupo por decisão da administração.\n\nOdisseu segue viagem. As regras valem para todos. 🌊"
                             "⚠️ Solicitação aceita pelo WhatsApp, mas não consegui confirmar a remoção. Confira os participantes antes de repetir."))
-                        "❌ O WhatsApp não confirmou a remoção."))))))))
+                        "❌ O WhatsApp não confirmou a remoção. Verifique se sou administrador do grupo."))))))))
         (p/catch (fn [err]
                    (js/console.error "Erro ao banir:" err)
                    "❌ Não consegui remover a pessoa. Verifique se sou administrador do grupo.")))))

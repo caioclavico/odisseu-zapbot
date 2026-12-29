@@ -3,7 +3,7 @@
             [promesa.core :as p]
             [zapbot.moderacao :as mod]))
 
-(deftest ban-verifica-admin-bot-e-alvo-no-chat
+(deftest ban-verifica-admin-solicitante-e-alvo-no-chat
   (async done
     (let [gid "12345@g.us"
           admin "51001@c.us"
@@ -46,12 +46,15 @@
                   r (mod/banir message)
                   _ (is (re-find #"administrador do grupo" r))
                   _ (reset! participants #js [(member admin true) (member self false) (member lid false)])
+                  _ (reset! status 403)
                   r (mod/banir message)
-                  _ (is (re-find #"Preciso" r))
+                  _ (is (re-find #"WhatsApp não confirmou" r))
+                  _ (is (not (re-find #"FIM DA JORNADA" r)))
                   _ (reset! participants #js [(member admin true) (member self true) (member self-lid false) (member lid false)])
+                  _ (reset! status 200)
                   r (mod/banir message)
-                  _ (is (re-find #"Não consegui confirmar se sou admin" r))
-                  _ (is (= [[lid]] @calls))
+                  _ (is (re-find #"FIM DA JORNADA" r))
+                  _ (is (= [[lid] [lid] [lid]] @calls))
                   _ (reset! participants #js [(member admin true) (member self true) (member lid false)])
                   _ (reset! mentions #js [#js {:id target} #js {:id lid}])
                   r (mod/banir message)
@@ -64,23 +67,23 @@
                   _ (reset! quote #js {:from "99999@g.us" :author target})
                   r (mod/banir message)
                   _ (is (re-find #"Marque" r))
-                  _ (is (= [[lid]] @calls))
+                  _ (is (= [[lid] [lid] [lid]] @calls))
                   _ (reset! quote #js {:from gid :author target})
                   _ (reset! status 403)
                   r (mod/banir message)]
             (is (re-find #"não confirmou" r))
-            (is (= [[lid] [lid]] @calls))
+            (is (= [[lid] [lid] [lid] [lid]] @calls))
             (p/let [_ (reset! status 200)
                     _ (reset! refreshed #js [(member admin true) (member self true) (member lid false)])
                     _ (reset! remove-confirmed? false)
                     r (mod/banir message)]
               (is (re-find #"não consegui confirmar" r))
               (is (not (re-find #"FIM DA JORNADA" r)))
-              (is (= [[lid] [lid] [lid]] @calls))))
+              (is (= [[lid] [lid] [lid] [lid] [lid]] @calls))))
           (p/catch (fn [e] (is false (str e))))
           (p/finally done)))))
 
-(deftest ban-por-resposta-com-identidade-parcial-do-bot
+(deftest ban-por-resposta-sem-identidade-do-bot
   (async done
     (let [gid "12345@g.us"
           admin "51001@c.us"
@@ -101,7 +104,7 @@
                        :client #js {:info #js {:wid #js {:_serialized self}}
                                     :getContactLidAndPhone (fn [ids]
                                       (p/resolved (condp = (aget ids 0)
-                                                    self #js [#js {:pn self :lid self-lid}]
+                                                    self (throw (js/Error. "Não deve consultar o próprio bot"))
                                                     target #js [#js {:pn target :lid target-lid}]
                                                     #js [])))
                                     :pupPage #js {:evaluate (fn [_ group]
