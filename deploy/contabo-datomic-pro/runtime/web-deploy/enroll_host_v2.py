@@ -157,4 +157,6 @@ def main():
     print(canonical(prepare(a.source,a.target,review,a.baseline,a.fixture)).decode(),flush=True)
 if __name__=='__main__':
     try:main()
-    except Exception as exc:print('V2_HOST_ENROLLMENT_REFUSED_PRESERVED',type(exc).__name__,flush=True);raise SystemExit(2)
+    except Exception as exc:
+        reason=str(exc) if re.fullmatch('[a-z0-9-]{1,96}',str(exc)) else type(exc).__name__
+        print('V2_HOST_ENROLLMENT_REFUSED_PRESERVED',reason,flush=True);raise SystemExit(2)

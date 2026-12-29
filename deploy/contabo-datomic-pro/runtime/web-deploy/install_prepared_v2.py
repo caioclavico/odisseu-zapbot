@@ -99,4 +99,6 @@ if __name__=='__main__':
     p.add_argument('--prepared',required=True);p.add_argument('--approved-receipt-sha256',required=True);p.add_argument('--github-token-file',required=True)
     a=p.parse_args()
     try:print(canonical(install(a.prepared,a.approved_receipt_sha256,a.github_token_file)).decode(),flush=True)
-    except Exception as exc:print('V2_EXECUTOR_INSTALL_REFUSED_PRESERVED',type(exc).__name__,flush=True);raise SystemExit(2)
+    except Exception as exc:
+        reason=str(exc) if re.fullmatch('[a-z0-9-]{1,96}',str(exc)) else type(exc).__name__
+        print('V2_EXECUTOR_INSTALL_REFUSED_PRESERVED',reason,flush=True);raise SystemExit(2)

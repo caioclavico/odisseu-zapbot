@@ -44,32 +44,69 @@ create production authority. The native checkpoint and GitHub provenance
 modules are deliberately mandatory in the inventory; the branch cannot be
 staged for deployment before both reviewed dependencies are present.
 
-The actual one-time host enrollment still needs a reviewed, root-owned
-`admitted_host_v2.py` providing `Evidence` and `Generation` from real
-installed host data (no stub). In particular: exact installed physical
-topology/controller/retirement/claim and source GCP observation; independent
-native source and restored-clone scanner, pinned native IDs and current
-bases; independent GitHub REST token, workflow SHA and builder Git tree
-pin; known legacy terminal receipt and initial source revision; prior
-terminal and consume reconciliation; actual stage/holder/PG/telemetry
-observations. These must be homologated in an isolated equivalent host or
-under separately approved protected production installation. They cannot
-be derived solely from a Site ticket or static repository code. The root
-profile requires the SHA of this specific verified adapter, fixture and
-exact capabilities; no default host adapter or permissive fallback exists.
+The concrete `admitted_host_v2.py` is now part of the separately reviewed
+host bundle. It independently locates the exact current root claim,
+enrollment, physical topology, stage seal/controller/release-proof bytes,
+source GCP termination and exact READY/signed witness. Its native scanner
+executes only the three independently hash-pinned read-only Clojure source
+files in the existing credential-limited native-reader namespace. Full
+history commitments are reused only when a fresh verified signed witness or
+native read proves the same database identities and exact immutable bases.
+The idle heartbeat uses lightweight READY/frame checks, not repeated full
+history scans. Native restore uses the real isolated Datomic clone verified
+in #387. A missing/wrong source, topology, code, credential ACL, scanner
+headroom, native schema or current basis refuses.
 
-The fixed service entrypoint accepts only `root`/ `transport`, expects
-public /etc configuration pinning the complete code manifest and exact
-private profile SHA, and verifies all code before loading. The root
-private profile binds the local fixture, reviewed slots and evidence module,
-prior legacy receipt, Site public identity, workflow hash/tree, and Node-only
-capability. Systemd service definitions are staged only. After independent
-host proof and explicit owner approval, install root-owned files/credentials
-and copy these fixed units; disable old executor timers only after exact
-terminal reconciliation, and start **only** new executor/transport timers,
-not the WhatsApp bot. Verify signed Site heartbeat, proof receipt and
-publication end-to-end before enabling V2. Existing GCP fencing remains
-mandatory until its separately approved retirement proof is installed.
+## One-time host enrollment and activation
+
+No actual host connection, credentials or production mutations were used to
+author these files. After the reviewed code/tree and Site migration are
+ready, the following commands are provided for an explicit owner-approved
+one-time setup; **do not run until the exact local inputs are reviewed**.
+
+1. Prepare the independently reproduced public build of the current
+   0.24.4 revision and reviewed Node slots/fixture. Review exact source
+   code/host template hashes, current root enrollment/claim/topology and
+   V1 terminal receipt SHA, GitHub workflow SHA and builder Git tree.
+   Obtain an independent read-only GitHub credential (repo Contents/Actions/
+   Metadata read), directly on Contabo, never via chat/Site.
+2. Run the root-local `enroll_host_v2.py --prepare-only --source <reviewed
+   bundle> --target <new inert root-stage directory> --reviewed-enrollment
+   <root-owned reviewed canonical JSON> --baseline <independently reproduced
+   public tree> --fixture <reviewed fixture>`. The script verifies exact
+   legacy terminal, active topology, native IDs/bases/schema/history and
+   GCP source; refuses a non-reproducible prior compiled bundle. It creates
+   the inactive root profile, code manifest, templates, native evidence,
+   separate generated root-only baseline signer and public GitHub baseline
+   variables. It neither installs nor starts services or changes the bot.
+3. Enroll the exact public profile/keys and initial baseline variables at
+   Site/GitHub and the separately approved Site-only Variables:write relay.
+   After reviewing the captured enrollment receipt, invoke
+   `install_prepared_v2.py --activate-executor-only --prepared <stage>
+   --approved-receipt-sha256 <exact SHA> --github-token-file <root-local
+   secret>`. Only old executor timers are disabled after exact terminal
+   reconciliation. Only new root/transport timers are started, with the
+   production controller explicitly unchanged. Any partial install retains
+   activation intent and refuses repeating. V2 owner publish authority still
+   requires signed exact Site ticket and root local proof.
+
+The setup is one protected enrollment, not a terminal command per release.
+After each successful durable V2 consumption, the root independently checks
+actual public slot hashes against the retained candidate artifact/build,
+mints a separate-key signed monotonic baseline rotation with exact terminal
+and consumed receipt, and relays only public signed envelope to Site.
+Site must confirm current GitHub variable read-back before the next
+preparation. No per-release Mac, SSH or secret transfer is intended.
+GitHub write credential is separate from the root read-only provenance key.
+The concrete Node profile still refuses announcement, JVM/schema change and
+live rollback until its corresponding reviewed adapter has been homologated.
+
+The host-specific capture must succeed in reality before enabling V2. In
+particular, the full native scan has a conservative reader memory threshold
+(1.5 GiB); if current exact reader resources do not suffice, refuse and
+separately review capacity/proof changes rather than risking the watchdog.
+Existing GCP source fencing remains mandatory until authenticated permanent
+retirement is approved and installed.
 
 ## Tests
 

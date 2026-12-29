@@ -132,6 +132,7 @@ class Host:
         require(cp==d['checkpoint'] and d['status']=='NATIVE_SOURCE_CHECKPOINT_VERIFIED_NO_RELEASE' and d['releaseAuthority'] is False,'admitted-cache-native')
         require(cp['databases']=={k:native_id_sha(v) for k,v in self.native_ids(x).items()},'admitted-cache-native-identity')
         if cp['basis']!=bases:return None
+        require(all(bases[k]>=x['retirement']['bases'][k+'-db-basis'] for k in ('pokemon','platform')),'admitted-cache-basis-regression')
         require(sha(canonical({k:r['schema'] for k,r in d['observations'].items()}))==self.cfg['initial']['schemaSha256'],'admitted-schema-drift')
         # Native immutable basis + exact DB identity independently freshly
         # observed. Only reuse the full history commitment for this exact basis.
@@ -251,7 +252,9 @@ class Host:
         f=self.transaction()/'staged'/'candidate-topology.json'
         if not f.exists():return None
         new=decode(read_exact(f,0,0o400,1024*1024),1024*1024)
-        old=x['top'];expected=copy.deepcopy(old);expected['roles']['node']=new['roles']['node']
+        old=x['top']
+        if new==old:return None
+        expected=copy.deepcopy(old);expected['roles']['node']=new['roles']['node']
         require(expected==new and old['roles']['node']['id']!=new['roles']['node']['id'],'admitted-staged-delta')
         return new
     def verify_frozen(self,x,allow_staged=False):
@@ -315,7 +318,8 @@ class Host:
         if release.exists():
             marker=decode(read_exact(release,0,0o444,4096))=={'claimSha256':id['claimSha256'],'topologySha256':id['topologySha256'],'releaseAuthority':True}
             require(marker,'admitted-release-marker-drift')
-        obs=self.scan(x)
+        obs=self.scan(x);self.source(x)
+        if active:frame=x['proof'].frame(x['pins'],top,x['retirement']['bases']);require(matches(HEX64,frame),'admitted-post-scan-witness')
         fresh=False
         try:
             cfg=decode(read_exact(pathlib.Path('/opt/odisseu-site-telemetry-v1/enrollment.json'),0,0o600,32768))
