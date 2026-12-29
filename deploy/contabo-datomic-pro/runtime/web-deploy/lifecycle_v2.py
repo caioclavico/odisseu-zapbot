@@ -74,7 +74,8 @@ def checkpoint(value):
 def covers(later, earlier):
     checkpoint(later); checkpoint(earlier)
     return (later['databases'] == earlier['databases'] and
-            all(later['basis'][k] >= earlier['basis'][k] for k in DBS))
+            all(later['basis'][k] >= earlier['basis'][k] for k in DBS) and
+            (later['basis']!=earlier['basis'] or later['snapshotSha256']==earlier['snapshotSha256']))
 
 
 def native_live(value,proof,*,exact=False):

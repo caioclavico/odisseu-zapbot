@@ -41,6 +41,7 @@ class LiveAuthorityTest(unittest.TestCase):
         s=live();old=copy.deepcopy(s['checkpoint'])
         s['nativeLive']['basis']={'pokemon':11,'platform':20}
         self.assertTrue(live_covers(s,old));self.assertEqual(s['checkpoint'],old)
+        self.assertFalse(covers({**old,'snapshotSha256':H('0')},old))
         with self.assertRaises(Refused):native_live(s['nativeLive'],old,exact=True)
         for broken in ({**s['nativeLive'],'basis':{'pokemon':9,'platform':20}},
                        {**s['nativeLive'],'databases':{'pokemon':H('0'),'platform':H('2')}},
