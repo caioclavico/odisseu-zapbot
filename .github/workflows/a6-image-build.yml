@@ -50,7 +50,7 @@ jobs:
           fi
   images:
     needs: scope
-    if: needs.scope.outputs.run == 'true' 
+    if: needs.scope.outputs.run == 'true'
     name: Construir imagem amd64 ${{ matrix.service }} sem deploy
     runs-on: ubuntu-latest
     timeout-minutes: 60
