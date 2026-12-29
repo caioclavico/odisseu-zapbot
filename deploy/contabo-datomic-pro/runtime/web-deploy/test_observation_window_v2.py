@@ -1,6 +1,6 @@
 import copy,pathlib,tempfile,unittest,os
-from observation_window_v2 import observe_window
-from plan_contract import Refused
+from observation_window_v2 import observe_window,verify_window_receipt,reconcile_resume_readonly
+from plan_contract import Refused,sha
 
 class WindowTest(unittest.TestCase):
  def setUp(self):
@@ -37,6 +37,10 @@ class WindowTest(unittest.TestCase):
   r=self.run_window();self.assertEqual(r['checkpoint']['basis'],self.bases)
   self.assertEqual(self.calls,['enter','freeze','resume']);self.assertEqual(self.phase,'open')
   self.assertTrue((self.root/'resume-complete.json').exists())
+  terminal=self.root/'window-complete.json'
+  self.assertTrue(verify_window_receipt(self.root,sha(terminal.read_bytes()),r['receiptSha256'],os.getuid()))
+  broken=self.root/'frozen.json';broken.chmod(0o600);broken.write_bytes(b'bad');broken.chmod(0o400)
+  with self.assertRaises(Refused):verify_window_receipt(self.root,sha(terminal.read_bytes()),r['receiptSha256'],os.getuid())
   with self.assertRaises(Refused):self.run_window()
   self.assertEqual(self.calls,['enter','freeze','resume'])
  def test_after_scan_basis_drift_never_resume(self):
@@ -66,6 +70,9 @@ class WindowTest(unittest.TestCase):
   self.assertEqual(self.calls,['enter','freeze','resume'])
   self.assertTrue((self.root/'resume-intent.json').exists())
   self.assertFalse((self.root/'resume-complete.json').exists())
+  self.assertEqual(reconcile_resume_readonly(self.root,expected_intent=sha((self.root/'intent.json').read_bytes()),
+    authority=self.authority,status=self.status,owner_uid=os.getuid())['status'],'SAME_AUTHORITY_RESUME_ALREADY_OPEN_RECONCILED_NO_RELEASE')
+  self.assertFalse((self.root/'window-complete.json').exists())
   with self.assertRaises(Refused):self.run_window()
   self.assertEqual(self.calls,['enter','freeze','resume'])
  def test_authority_drift_during_scan_blocks_resume(self):

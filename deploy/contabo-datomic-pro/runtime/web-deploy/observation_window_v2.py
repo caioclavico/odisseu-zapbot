@@ -6,9 +6,9 @@ An ambiguous transition is preserved, never automatically replayed.
 """
 from pathlib import Path
 import time,os
-from plan_contract import require,canonical,sha,matches,HEX64
+from plan_contract import require,canonical,decode,sha,matches,HEX64
 from candidate_builder import exclusive,sync
-from preparation_bridge import directory
+from preparation_bridge import directory,read_exact
 from root_node_controls_v2 import counts
 
 def _same(a,b):
@@ -118,4 +118,36 @@ def observe_window(folder,*,authority,status,mutate,witness,scan,scan_terminal,c
             raise
     if error is not None:raise error
     require(observation is not None and (root/'resume-complete.json').is_file(),'observation-window-not-complete')
+    rows=('intent.json','enter-intent.json','quiescent.json','freeze-intent.json','frozen.json','observation.json','resume-intent.json','resume-complete.json')
+    put('window-complete.json',{'status':'PROTECTED_OBSERVATION_COMPLETE_SAME_AUTHORITY_NO_RELEASE',
+        'receipts':{n:sha(read_exact(root/n,owner_uid,0o400,32768)) for n in rows},
+        'nativeReceiptSha256':observation['receiptSha256'],'releaseAuthority':False})
     return observation
+
+def verify_window_receipt(root,expected,native_receipt,owner_uid=0):
+    root=Path(root);directory(root,owner_uid,0o700)
+    raw=read_exact(root/'window-complete.json',owner_uid,0o400,32768);r=decode(raw,32768)
+    require(sha(raw)==expected and r['status']=='PROTECTED_OBSERVATION_COMPLETE_SAME_AUTHORITY_NO_RELEASE' and
+        r['nativeReceiptSha256']==native_receipt and r['releaseAuthority'] is False and
+        not (root/'failure.json').exists() and not (root/'resume-refusal.json').exists(),'observation-window-receipt')
+    names=('intent.json','enter-intent.json','quiescent.json','freeze-intent.json','frozen.json','observation.json','resume-intent.json','resume-complete.json')
+    require(set(r['receipts'])==set(names),'observation-window-receipt-inventory')
+    for n in names:require(sha(read_exact(root/n,owner_uid,0o400,32768))==r['receipts'][n],'observation-window-receipt-pin')
+    return True
+
+def reconcile_resume_readonly(root,*,expected_intent,authority,status,owner_uid=0):
+    """If the single resume request lost its response, NEVER send another.
+    A fresh independent guard may record only that the same writer is already
+    open. This does not qualify the refused enrollment as successful.
+    """
+    root=Path(root);directory(root,owner_uid,0o700)
+    require(not (root/'window-complete.json').exists() and not (root/'resume-complete.json').exists() and
+        not (root/'resume-reconciled.json').exists(),'observation-window-reconcile-terminal')
+    raw=read_exact(root/'intent.json',owner_uid,0o400,32768);r=decode(raw,32768)
+    require(sha(raw)==expected_intent,'observation-window-reconcile-intent')
+    require((root/'resume-intent.json').is_file() and (root/'resume-refusal.json').is_file(),'observation-window-reconcile-no-attempt')
+    a=authority();require(a['stable']==r['authority'] and a['ready'] is True and a['witnessFresh'] is True and
+        a['nodeRunning'] is True,'observation-window-reconcile-authority')
+    counts(status(),'open')
+    out={'status':'SAME_AUTHORITY_RESUME_ALREADY_OPEN_RECONCILED_NO_RELEASE','intentSha256':expected_intent,'releaseAuthority':False}
+    exclusive(root/'resume-reconciled.json',canonical(out));sync(root);return out

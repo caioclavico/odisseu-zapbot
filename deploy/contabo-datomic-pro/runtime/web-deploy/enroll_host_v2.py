@@ -136,6 +136,11 @@ def prepare(source,target,review,baseline,fixture,*,protected_observation=False)
     receipt={'status':'CONCRETE_HOST_ENROLLMENT_CAPTURED_INERT_NO_RELEASE','profileSha256':profile_sha,'hostProfileSha256':host_sha,
        'nativeReceiptSha256':obs['receiptSha256'],'legacyReceiptSha256':review['legacyReceiptSha256'],'baselineSha256':sha(envelope),
        'serviceInstalled':False,'releaseAuthority':False}
+    if protected_observation:
+        from observation_window_v2 import verify_window_receipt
+        w=target/'observation-window';digest=sha(read_exact(w/'window-complete.json',0,0o400,32768))
+        require(verify_window_receipt(w,digest,receipt['nativeReceiptSha256']),'enroll-protected-window-receipt')
+        receipt['observationWindowSha256']=digest
     exclusive(target/'enrollment-receipt.json',canonical(receipt));sync(target);return receipt
 
 def precheck(source,review,baseline,fixture):

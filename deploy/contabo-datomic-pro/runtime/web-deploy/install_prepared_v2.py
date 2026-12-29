@@ -61,6 +61,12 @@ def install(prepared,digest,github_token_path):
     receipt_raw=read_exact(prepared/'enrollment-receipt.json',0,0o400,32768);r=decode(receipt_raw)
     require(sha(receipt_raw)==digest and r['status']=='CONCRETE_HOST_ENROLLMENT_CAPTURED_INERT_NO_RELEASE' and
         r['serviceInstalled'] is False and r['releaseAuthority'] is False,'v2-install-receipt')
+    if 'observationWindowSha256' in r:
+        from observation_window_v2 import verify_window_receipt
+        require(verify_window_receipt(prepared/'observation-window',r['observationWindowSha256'],r['nativeReceiptSha256']),
+            'v2-install-observation-window')
+    else:
+        require(not os.path.lexists(prepared/'observation-window'),'v2-install-unbound-observation-window')
     require(not any(os.path.lexists(p) for p in (DEST_CODE,DEST_BASE,DEST_CONFIG)) and
         not (prepared/'activation.intent').exists(),'v2-install-already-attempted')
     profile_raw=read_exact(prepared/'profile.json',0,0o400,32768);profile=decode(profile_raw)
