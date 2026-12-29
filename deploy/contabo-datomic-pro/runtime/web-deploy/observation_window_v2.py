@@ -84,7 +84,9 @@ def observe_window(folder,*,authority,status,mutate,witness,scan,scan_terminal,c
         print('PROTECTED_NATIVE_WINDOW_FROZEN_SAME_AUTHORITY',flush=True)
         observation=scan()
         require(observation['checkpoint']['basis']==frozen['bases'],'observation-window-native-basis-drift')
-        put('observation.json',{'checkpoint':observation['checkpoint'],'nativeReceiptSha256':observation['receiptSha256'],'releaseAuthority':False})
+        detail={'checkpoint':observation['checkpoint'],'nativeReceiptSha256':observation['receiptSha256'],'releaseAuthority':False}
+        if 'snapshot' in observation:detail['snapshotSha256']=sha(canonical(observation['snapshot']))
+        put('observation.json',detail)
     except Exception as exc:
         error=exc
         # No automatic recovery if enter/freeze uncertain, actual bases
@@ -124,7 +126,7 @@ def observe_window(folder,*,authority,status,mutate,witness,scan,scan_terminal,c
         'nativeReceiptSha256':observation['receiptSha256'],'releaseAuthority':False})
     return observation
 
-def verify_window_receipt(root,expected,native_receipt,owner_uid=0):
+def verify_window_receipt(root,expected,native_receipt,owner_uid=0,*,checkpoint=None,snapshot=None):
     root=Path(root);directory(root,owner_uid,0o700)
     raw=read_exact(root/'window-complete.json',owner_uid,0o400,32768);r=decode(raw,32768)
     require(sha(raw)==expected and r['status']=='PROTECTED_OBSERVATION_COMPLETE_SAME_AUTHORITY_NO_RELEASE' and
@@ -133,6 +135,9 @@ def verify_window_receipt(root,expected,native_receipt,owner_uid=0):
     names=('intent.json','enter-intent.json','quiescent.json','freeze-intent.json','frozen.json','observation.json','resume-intent.json','resume-complete.json')
     require(set(r['receipts'])==set(names),'observation-window-receipt-inventory')
     for n in names:require(sha(read_exact(root/n,owner_uid,0o400,32768))==r['receipts'][n],'observation-window-receipt-pin')
+    detail=decode(read_exact(root/'observation.json',owner_uid,0o400,32768))
+    if checkpoint is not None:require(detail['checkpoint']==checkpoint,'observation-window-checkpoint-pin')
+    if snapshot is not None:require(detail['snapshotSha256']==sha(canonical(snapshot)),'observation-window-snapshot-pin')
     return True
 
 def reconcile_resume_readonly(root,*,expected_intent,authority,status,owner_uid=0):

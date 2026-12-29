@@ -24,6 +24,12 @@ class HostEvidenceTest(unittest.TestCase):
     cached=h.cached_checkpoint(x,cp['basis'],H('5'))
     self.assertEqual(cached['checkpoint'],cp);self.assertNotEqual(cached['receiptSha256'],digest)
     self.assertIsNone(h.cached_checkpoint(x,{'pokemon':11,'platform':10},H('5')))
+    before=set(h.scans.iterdir())
+    historical=h.cached_checkpoint(x,{'pokemon':11,'platform':10},H('5'),exact=False)
+    self.assertEqual(historical['checkpoint'],cp);self.assertEqual(historical['receiptSha256'],digest)
+    self.assertEqual(set(h.scans.iterdir()),before)
+    self.assertNotEqual(historical['checkpoint']['basis'],{'pokemon':11,'platform':10})
+    with self.assertRaises(Refused):h.cached_checkpoint(x,{'pokemon':9,'platform':10},H('5'),exact=False)
     h.native_ids=lambda _:{**ids,'pokemon':'odisseu-pokemon-foreign'}
     with self.assertRaises(Refused):h.cached_checkpoint(x,cp['basis'],H('5'))
  def test_stage_after_promotion_does_not_filter_old_holder(self):
@@ -68,4 +74,24 @@ class HostEvidenceTest(unittest.TestCase):
     with self.assertRaisesRegex(Refused,'admitted-native-scan'):h.scan({'top':{'roles':{'native-reader':item}}})
    job=next(h.scans.iterdir());r=(job/'scan-result.json').read_bytes()
    self.assertIn(b'unsupported-native-value',r);self.assertNotIn(secret,r);self.assertFalse((h.base/'native-cache.json').exists())
+ def test_open_observe_uses_signed_live_basis_and_retained_proof_without_scan(self):
+  from test_lifecycle_v2 import live
+  from root_node_controls_v2 import ROLES
+  h=Host.__new__(Host);prior=live();cp=prior['checkpoint'];top={'roles':{k:{'id':H(str(i+1)),'image_id':'sha256:'+H('a')} for i,k in enumerate(ROLES)}}
+  x={'identity':prior['identity'],'top':top,'stage':pathlib.Path('/fixture'),'pins':{},'retirement':{'bases':{}},
+     'proof':types.SimpleNamespace(http=lambda *a:{'status':'ok','whatsapp':'READY','chromium':True},frame=lambda *a:H('5'))}
+  h.context=lambda:x;h.service=lambda:{'ActiveState':'active','ExecStart':'fixture','Result':'success','MainPID':'42'}
+  h.hostpins=lambda x:None;h.source=lambda x:True
+  h.t=types.SimpleNamespace(verify_local_preflight=lambda *a:{'status':'TOPOLOGY_VERIFIED_NO_AUTHORITY'})
+  h.docker=types.SimpleNamespace(inspect=lambda *a:{'State':{'Running':True,'Pid':42}})
+  bases={'pokemon':cp['basis']['pokemon']+1,'platform':cp['basis']['platform']+1}
+  h.signed_bases=lambda x:(bases,H('9'))
+  def cached(x,bases,evidence,*,exact=True):
+   self.assertFalse(exact);return {'checkpoint':cp,'receiptSha256':H('4')}
+  h.cached_checkpoint=cached
+  h.scan=lambda *a,**kw:self.fail('full scan forbidden in open live check')
+  v={'phase':'open','activeReads':0,'activeWrites':0,'admittedWrites':7,'completedWrites':7,'failedWrites':0}
+  with patch('admitted_host_v2.exact_exec_start',return_value=x['stage']/'controller.py'),patch('admitted_host_v2.LinuxOps',return_value=types.SimpleNamespace(writer_http=lambda *a:v)):
+   s=h.observe()
+  self.assertEqual(s['checkpoint'],cp);self.assertEqual(s['nativeLive']['basis'],bases);self.assertTrue(s['writerOpen'])
 if __name__=='__main__':unittest.main()

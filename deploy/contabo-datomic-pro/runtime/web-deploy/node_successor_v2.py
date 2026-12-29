@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from plan_contract import canonical,decode,require,fields,matches,sha,HEX40,HEX64,VERSION
 from candidate_builder import LocalDocker,exclusive,sync,same_runtime_config,DOCKER
-from lifecycle_v2 import covers,_identity
+from lifecycle_v2 import live_covers,covers,_identity
 from preparation_bridge import directory
 from proof_operations import resource_guard
 
@@ -140,13 +140,14 @@ class NodeDocker(LocalDocker):
 
 def same_live(a,b):
     return (a['identity']==b['identity'] and a['node']==b['node'] and b['ready'] is True and
-        b['sourceRetired'] is True and b['writerOpen'] is True and covers(b['checkpoint'],a['checkpoint']))
+        b['sourceRetired'] is True and b['writerOpen'] is True and live_covers(b,a['checkpoint']) and
+        all(b['nativeLive']['basis'][k]>=a['nativeLive']['basis'][k] for k in a['nativeLive']['basis']))
 def exact_holder(observe,policy):
     state=observe()
-    require(fields(state,{'identity','node','checkpoint','ready','sourceRetired','writerOpen'}) and
+    require(fields(state,{'identity','node','checkpoint','nativeLive','ready','sourceRetired','writerOpen'}) and
             matches(HEX64,state['node']) and state['ready'] is True and
             state['sourceRetired'] is True and state['writerOpen'] is True,'node-holder')
-    _identity(state['identity'],True)
+    _identity(state['identity'],True);require(live_covers(state,state['checkpoint']),'node-live-native')
     return state
 
 def build(directory_path,ticket,artifact,policy,observe,verify_provenance,*,docker=None,owner_uid=0,budget=resource_guard):

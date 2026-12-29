@@ -31,7 +31,7 @@ class CandidatePipelineTest(LifecycleTest):
         base={'protocol':PROTOCOL,'ticket':tid*48,'action':action,'sourceSha':self.next['revision'],
               'version':self.next['version'],'issuedAt':NOW-1,'expiresAt':NOW+60}
         if action=='prepare':base.update(artifactSha256=sha(self.artifact),artifactSize=len(self.artifact))
-        else:base.update(prepareTicket=current['ticket'],prepareReceiptSha256=current['receiptSha256'])
+        else:base.update(prepareTicket=current['ticket'],prepareReceiptSha256=current['receiptSha256'],observationWindowAuthorized=True)
         return envelope(PROTOCOL,base)
     def prep_and_prove(self,p='a',q='b'):
         r=self.pipeline.prepare(self.q('prepare',p),self.artifact,lambda:NOW)
@@ -78,6 +78,18 @@ class CandidatePipelineTest(LifecycleTest):
         self.assertEqual(self.calls_prove,0)
         self.assertEqual(self.j._checked(ACTIVE),before)
         self.assertFalse((self.j.path/('candidate-ticket-'+'b'*48+'.json')).exists())
+
+    def test_proof_window_requires_explicit_signed_consent_before_claim(self):
+        r=self.pipeline.prepare(self.q('prepare','a'),self.artifact,lambda:NOW)
+        before=self.j._checked(ACTIVE)
+        q={'protocol':PROTOCOL,'ticket':'b'*48,'action':'prove','sourceSha':self.next['revision'],
+          'version':self.next['version'],'issuedAt':NOW-1,'expiresAt':NOW+60,
+          'prepareTicket':r['ticket'],'prepareReceiptSha256':r['receiptSha256']}
+        for request in (q,{**q,'observationWindowAuthorized':False},{**q,'observationWindowAuthorized':'true'}):
+            with self.assertRaises(Refused):self.pipeline.prove(envelope(PROTOCOL,request),lambda:NOW)
+            self.assertEqual(self.calls_prove,0);self.assertEqual(self.j._checked(ACTIVE),before)
+            self.assertFalse((self.j.path/('candidate-ticket-'+'b'*48+'.json')).exists())
+
 
     def test_claim_timestamp_is_durable_in_ticket_and_receipt(self):
         r=self.pipeline.prepare(self.q('prepare','a'),self.artifact,lambda:NOW)

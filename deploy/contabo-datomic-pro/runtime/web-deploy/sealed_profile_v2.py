@@ -64,22 +64,22 @@ class SealedProfile:
                 require(journal.locked and state['phase']==name and state['state']=='in-progress' and
                         state['planSha256']==sha(canonical(p)),'profile-phase-intent')
                 ticket=state['ticket'];v=call(name,{'ticket':ticket,'plan':p,'frozen':frozen})
-                require(fields(v,{'receiptSha256','checkpoint','identity','guard'}) and
+                require(fields(v,{'receiptSha256','checkpoint','identity','guard','nativeLive'}) and
                         matches(HEX64,v['receiptSha256']),'profile-phase-receipt')
                 # A root-owned durable receipt and its artifact must already
                 # exist. A stdout success string alone is not an evidence pin.
                 raw=self.local.read(self.root/'receipts'/(ticket+'-'+name+'-v2.json'),32768)
                 receipt=decode(raw,32768)
                 require(sha(raw)==v['receiptSha256'] and
-                        fields(receipt,{'ticket','planSha256','phase','status','proofSha256','checkpoint','identity','guard'}) and
+                        fields(receipt,{'ticket','planSha256','phase','status','proofSha256','checkpoint','identity','guard','nativeLive'}) and
                         (receipt['ticket'],receipt['planSha256'],receipt['phase'],receipt['status'])==
                         (ticket,state['planSha256'],name,'verified') and
-                        all(receipt[x]==v[x] for x in ('checkpoint','identity','guard')) and
+                        all(receipt[x]==v[x] for x in ('checkpoint','identity','guard','nativeLive')) and
                         matches(HEX64,receipt['proofSha256']),'profile-receipt-pin')
                 artifact=self.local.read(self.root/'proofs'/(ticket+'-'+name+'-v2.json'),1024*1024)
                 require(sha(artifact)==receipt['proofSha256'],'profile-phase-artifact')
                 return PhaseResult(**{'receipt_sha':v['receiptSha256'],'checkpoint':v['checkpoint'],
-                                      'identity':v['identity'],'guard':v['guard']})
+                                      'identity':v['identity'],'guard':v['guard'],'native_live':v['nativeLive']})
             return run
         def truth(name,value):return call(name,value)=={'verified':True}
         def proofs(p):

@@ -12,7 +12,7 @@ import urllib.request
 from candidate_pipeline_v2 import ACTIVE
 from github_node_pack_v2 import ENROLLMENT,verify_enrollment
 from github_node_provenance_v2 import BASE,REPO,REPO_ID,NoRedirect,repository
-from lifecycle_v2 import CANDIDATE_FIELDS,covers
+from lifecycle_v2 import CANDIDATE_FIELDS,covers,live_covers
 from node_successor_v2 import decode_artifact,exact_holder,same_live
 from phase_journal import PHASES,Journal
 from plan_contract import canonical,decode,fields,require,matches,sha,HEX40,HEX64,TICKET,VERSION,pinned_ed25519_verifier
@@ -125,7 +125,7 @@ def mint_rotation(journal,*,prepare_ticket,plan,terminal,consume_sha,previous_en
             'baseline-rotation-artifact-hashes')
         before=exact_holder(observe,policy)
         require({k:before['identity'][k] for k in CANDIDATE_FIELDS}==plan['candidate'] and
-            covers(before['checkpoint'],plan['checkpoint']),'baseline-rotation-live')
+            live_covers(before,plan['checkpoint']),'baseline-rotation-live')
         require({k:sha(read_slot(before['node'],k,policy)) for k in policy.slots}==new_hash and
             same_live(before,exact_holder(observe,policy)),'baseline-rotation-live-slot')
         nxt={**old,'previousSourceSha':plan['sourceSha'],'previousVersion':plan['version'],

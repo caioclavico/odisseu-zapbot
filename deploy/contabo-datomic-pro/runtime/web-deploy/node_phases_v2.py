@@ -11,7 +11,7 @@ from candidate_builder import exclusive,sync
 from plan_contract import canonical,fields,require,matches,HEX64,IMAGE,sha,decode
 from preparation_bridge import directory,read_exact
 from phase_journal import PHASES
-from lifecycle_v2 import PhaseResult,CANDIDATE_FIELDS,_identity,checkpoint,covers
+from lifecycle_v2 import PhaseResult,CANDIDATE_FIELDS,_identity,checkpoint,covers,native_live
 from local_release_phases import verify_archive
 from proof_operations import snapshot_dump,seal_dump,resource_guard
 
@@ -49,12 +49,12 @@ class NodePhases:
 
     def state(self,p,target=False,phase=None,baseline=None,new_admission=False):
         self.check_plan(p);s=self.c.observe()
-        require(fields(s,{'identity','checkpoint','sourceRetired','writerPhase','ready','childAbsent',
+        require(fields(s,{'identity','checkpoint','nativeLive','sourceRetired','writerPhase','ready','childAbsent',
                          'activeReads','activeWrites','admittedWrites','completedWrites','failedWrites',
                          'releaseMarker','telemetryFresh','witnessFresh','receiptSha256'}) and
                 s['sourceRetired'] is True and matches(HEX64,s['receiptSha256']),
                 'node-phase-observation')
-        _identity(s['identity'],True);checkpoint(s['checkpoint'])
+        _identity(s['identity'],True);checkpoint(s['checkpoint']);native_live(s['nativeLive'],s['checkpoint'],exact=s['writerPhase']=='frozen')
         if target:
             require(all(s['identity'][k]==p['candidate'][k] for k in CANDIDATE_FIELDS) and
                     all(s['identity'][k]!=p['current'][k] for k in
@@ -65,7 +65,7 @@ class NodePhases:
                 require(admission['phase']=='candidate_readmitted' and admission['planSha256']==sha(canonical(p)) and
                         admission['identity']==s['identity'],'node-phase-admission-drift')
         else:require(s['identity']==p['current'],'node-phase-incumbent')
-        require(covers(s['checkpoint'],baseline or p['checkpoint']),'node-phase-native-basis')
+        require(covers(s['checkpoint'],baseline or p['checkpoint']) and (s['writerPhase']!='open' or s['nativeLive']['kind']=='signed-witness'),'node-phase-native-basis')
         if phase is not None:require(s['writerPhase']==phase,'node-phase-writer')
         if phase=='frozen':
             if baseline is not None:require(s['checkpoint']==baseline,'node-phase-frozen-drift')
@@ -77,12 +77,12 @@ class NodePhases:
 
     def persist(self,p,phase,s,extra=None):
         record={'phase':phase,'planSha256':sha(canonical(p)),'stateReceiptSha256':s['receiptSha256'],
-                'checkpoint':s['checkpoint'],'identity':s['identity'],'extra':extra}
+                'checkpoint':s['checkpoint'],'nativeLive':s['nativeLive'],'identity':s['identity'],'extra':extra}
         d=self.root/sha(canonical(p))
         if phase=='preflight':d.mkdir(mode=0o700);sync(self.root)
         directory(d,self.uid,0o700)
         receipt=exclusive(d/(phase+'.json'),canonical(record))
-        return PhaseResult(receipt,s['checkpoint'],s['identity'],True)
+        return PhaseResult(receipt,s['checkpoint'],s['identity'],True,native_live=s['nativeLive'])
 
     def preflight(self,p,frozen):
         s=self.state(p,phase='open');require(s['ready'] is True,'node-phase-ready')
