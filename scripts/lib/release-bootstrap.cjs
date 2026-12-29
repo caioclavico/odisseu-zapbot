@@ -132,7 +132,13 @@ function createReleaseBootstrap({
       let completed = 0, attempted = 0;
       for (const entry of envelope.intents) {
         if (!active.has(entry.chatId)) continue;
-        const permitted = id => id === entry.chatId && active.has(id);
+        // A long or resumed batch may cross the 168h activity boundary or
+        // the bot may leave a group. Re-read authenticated membership and
+        // positive activity immediately before each individual dispatch.
+        const fresh = await activeGroupIds();
+        if (!Array.isArray(fresh)) break;
+        if (!fresh.includes(entry.chatId)) continue;
+        const permitted = id => id === entry.chatId && active.has(id) && fresh.includes(id);
         const target = new ReleaseAnnouncerRuntime({enabled, pilotChatId:entry.chatId,
           isChatAuthorized:permitted, recipientPermits, publicationControl, logger});
         const result = await publish(entry, target, entry.chatId, permitted);
