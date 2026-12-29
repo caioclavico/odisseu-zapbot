@@ -52,7 +52,8 @@ def check_ci():
     # disposable runner, even if this file was mistakenly invoked as root.
     require(os.geteuid() == 0 and os.uname().sysname == "Linux"
             and os.uname().nodename.split(".")[0] != ex.VM["hostname"]
-            and os.environ.get("GITHUB_REPOSITORY") == "caioclavico/zapbot"
+            and os.environ.get("GITHUB_REPOSITORY") == "caioclavico/odisseu-zapbot"
+            and os.environ.get("GITHUB_REPOSITORY_ID") == "1317446134"
             and os.environ.get("GITHUB_EVENT_NAME") in ("pull_request", "push")
             and (os.environ.get("GITHUB_EVENT_NAME") != "push"
                  or os.environ.get("GITHUB_REF") == "refs/heads/master")
