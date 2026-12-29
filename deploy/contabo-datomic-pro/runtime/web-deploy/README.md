@@ -8,3 +8,16 @@ A comunicação do Site com a VPS já foi comprovada em modo canário, sem publi
 - Anunciar é uma autorização distinta e só poderá ser ativada com runtime comprovado para a regra de grupos ativos nas últimas 168h e digest exato do texto. O usuário opta; o padrão é sem anúncio. O anúncio não é parte de uma fase que possa ocorrer antes de READY.
 
 Teste local: `python3 -B -m unittest discover -s deploy/contabo-datomic-pro/runtime/web-deploy -p 'test_*.py'`. Os testes de contrato usam callback sintético; o adaptador Ed25519 com pin SPKI também é testado pelo CI isolado com chave descartável. A implantação protegida e a prova real do coordenador ainda devem ser homologadas.
+
+### Adaptador local selado (não instalado)
+
+`sealed_executor.py` conecta a coordenação fixa a implementações de fase
+inscritas localmente: manifesto canônico com SHA-256, raiz e diretórios
+privados, arquivos regulares root-only sem links, script exato executado por
+Python isolado sem shell ou parâmetros de comando vindos da rede. Cada fase
+deve produzir um recibo e artefato root-only vinculados ao ticket, plano e
+fase, com SHA-256 verificado. Recibo inexistente, incorreto ou de outro
+plano preserva a recusa. Nenhum script real de produção está inscrito.
+O instalador precisa validar backups atuais, ensaio de rollback e verificação
+de estado vivo antes de assinar readiness; a fila web é separada do canário.
+
