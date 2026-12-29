@@ -108,7 +108,7 @@ def clone_dockerfile(pg_tag,pro_tag,snapshot,cipher_sha,code_hashes):
 FROM {pg_tag}
 COPY --from=native /opt/datomic /opt/datomic
 COPY --from=native /opt/java/openjdk /opt/java/openjdk
-ENV JAVA_HOME=/opt/java/openjdk PATH=/opt/java/openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ENV JAVA_HOME=/opt/java/openjdk PATH=/opt/java/openjdk/bin:/usr/lib/postgresql/17/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 USER root
 RUN --network=none --mount=type=tmpfs,target=/proof --mount=type=tmpfs,target=/tmp --mount=type=secret,id=backup-key,required=true,mode=0400 --mount=type=bind,source=backup.enc,target=/backup.enc,readonly --mount=type=bind,source=code,target=/proof-code,readonly \\
   set -eu; umask 077; mkdir -p /proof/data /proof/socket /proof/native; chmod 711 /proof; chown postgres:postgres /proof/data /proof/socket; chmod 700 /proof/data /proof/socket; chown 10001:10001 /proof/native; chmod 700 /proof/native; \\

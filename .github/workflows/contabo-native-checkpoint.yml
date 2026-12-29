@@ -44,7 +44,7 @@ jobs:
           FROM $pg
           COPY --from=native /opt/datomic /opt/datomic
           COPY --from=native /opt/java/openjdk /opt/java/openjdk
-          ENV JAVA_HOME=/opt/java/openjdk PATH=/opt/java/openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          ENV JAVA_HOME=/opt/java/openjdk PATH=/opt/java/openjdk/bin:/usr/lib/postgresql/17/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
           USER root
           DOCKERFILE
           docker build --pull=false --network=none -t native-checkpoint-seed:synthetic "$stage/context"

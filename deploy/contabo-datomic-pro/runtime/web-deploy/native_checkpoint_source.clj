@@ -22,9 +22,14 @@
       (doseq [[_ name] native-db-names] (swap! conns conj (d/connect (source-uri name))))
       (let [before (mapv d/db @conns)
             proofs (mapv (fn [[role _] db] (native-proof role db)) native-db-names before)
-            after (mapv d/db @conns)
-            basis (fn [bs] (mapv #(vector (.id %) (d/basis-t %)) bs))]
-        (k/need (= (basis before) (basis after)))
+            basis (fn [bs] (mapv #(vector (.id %) (d/basis-t %)) bs))
+            prior (basis before)]
+        ;; Release initial connections before independent fresh connections;
+        ;; never ask the same read-only connection for a newer basis.
+        (doseq [conn @conns] (d/release conn))
+        (reset! conns [])
+        (doseq [[_ name] native-db-names] (swap! conns conj (d/connect (source-uri name))))
+        (k/need (= prior (basis (mapv d/db @conns))))
         (k/need (not= (:id (first proofs)) (:id (second proofs))))
         proofs)
       (finally (doseq [conn @conns] (d/release conn))))))
