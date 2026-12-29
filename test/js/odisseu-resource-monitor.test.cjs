@@ -125,7 +125,7 @@ test('Node metrics, CPU delta, loop units and constant-memory command windows ar
   assert.deepEqual(initial.node, { pid: 7, rss_bytes: 16_384, heap_used_bytes: 8192,
     heap_total_bytes: 12_288, external_bytes: 4096, array_buffers_bytes: 2048, cpu_percent: null });
   assert.deepEqual(initial.event_loop, { available: true, resolution_ms: 100, samples: 8,
-    mean_ms: 123, p95_ms: 140, p99_ms: 160, max_ms: 180, lag_p95_ms: 40 });
+    mean_ms: 123, p50_ms: 160, p95_ms: 140, p99_ms: 160, max_ms: 180, lag_p95_ms: 40 });
   assert.deepEqual(initial.command_latency, { count: 0, mean_ms: null, max_ms: null });
   assert.equal(initial.chromium.reason, 'unsupported_platform');
   assert.deepEqual(f.calls, []);
@@ -338,7 +338,7 @@ test('an empty delay histogram reports null rather than sentinel values or inven
   f.histogram.max = 0;
   const sample = await f.sample();
   assert.deepEqual(sample.event_loop, { available: true, resolution_ms: 100, samples: 0,
-    mean_ms: null, p95_ms: null, p99_ms: null, max_ms: null, lag_p95_ms: null });
+    mean_ms: null, p50_ms: null, p95_ms: null, p99_ms: null, max_ms: null, lag_p95_ms: null });
 });
 
 test('slow async proc reads never overlap scans and stopping suppresses partial publication', { timeout: 5000 }, async () => {

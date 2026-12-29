@@ -68,7 +68,8 @@ function projectInfra(raw) {
     lastUpdated: instant(raw.timestamp) ?? (Number.isFinite(raw.timestamp) ? new Date(raw.timestamp).toISOString() : null),
     node: pick(raw.node, ['cpu_percent', 'rss_bytes', 'heap_used_bytes', 'heap_total_bytes', 'external_bytes']),
     chromium: pick(raw.chromium, ['cpu_percent', 'rss_bytes', 'process_count']),
-    eventLoop: pick(raw.event_loop, ['mean_ms', 'max_ms', 'p50_ms', 'p95_ms', 'p99_ms', 'lag_p95_ms']),
+    eventLoop: pick(raw.event_loop, ['samples', 'mean_ms', 'max_ms', 'p50_ms', 'p95_ms', 'p99_ms', 'lag_p95_ms']),
+    gc: raw.gc?.available === true ? pick(raw.gc, ['count','total_ms','mean_ms','max_ms','p50_ms','p95_ms','p99_ms']) : null,
     commandLatency: pick(raw.command_latency, ['count', 'mean_ms', 'max_ms'])
   };
 }
@@ -98,7 +99,7 @@ function createDashboard({
   const takeAdmin = limiter({rate: adminRate, burst: adminRate * 2, now});
   const takeInvalid = limiter({rate: 4, burst: 12, now});
   const assets = new Map();
-  let cached = null, failed = false, refreshTimer = null, stopped = false, inFlight = null;
+  let cached = null, failed = false, refreshTimer = null, stopped = false, inFlight = null, lastBridgeCheck = null;
 
   async function loadAssets() {
     for (const [route, [file, type]] of ASSETS) {
@@ -120,7 +121,7 @@ function createDashboard({
       if (!projected.lastUpdated) { failed = true; return; }
       cached = projected;
       failed = false;
-    }).catch(() => { failed = true; }).finally(() => { inFlight = null; });
+    }).catch(() => { failed = true; }).finally(() => { if (!stopped) lastBridgeCheck = new Date(now()).toISOString(); inFlight = null; });
     return inFlight;
   }
 
@@ -201,12 +202,18 @@ function createDashboard({
           } : null;
         const history = Array.isArray(telemetry?.history)
           ? telemetry.history.filter(row => Date.parse(row?.at) >= now() - PERIOD_MS[period]) : null;
+        const pokemon = snapshot();
+        const health = readHealth();
+        // Passive signal from the already scheduled, cached JVM snapshot.
+        // A failed/old sample means degraded, not proof that the JVM is down.
+        const bridgeStatus = lastBridgeCheck === null ? 'starting' :
+           (!pokemon.lastUpdated || pokemon.stale ? 'degraded' : 'ok');
         return reply(res, 200, {
           lastUpdated: instant(telemetry?.lastUpdated), stale: !telemetry?.lastUpdated || telemetry.stale === true,
           period, usage:telemetry?.usage ?? null, reach:telemetry?.reach ?? null,
           traffic:telemetry?.traffic ?? null, latency:telemetry?.latency ?? null, history,
           coverage:telemetry?.coverage ?? null, infra:projectInfra(readInfra()),
-          pokemon:snapshot(), health:readHealth(), retrospective, version
+          pokemon, health:{...(health && typeof health === "object" ? health : {}),bridge:{status:bridgeStatus,lastCheckedAt:lastBridgeCheck}}, retrospective, version
         }, {'Vary':'Authorization'});
       }
       return reply(res, 404, {error:'not_found'});

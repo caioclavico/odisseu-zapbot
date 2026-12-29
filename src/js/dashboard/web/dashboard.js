@@ -6,6 +6,7 @@
   const root = el('groups');
   const admin = document.body.dataset.view === 'admin';
   const login = el('admin-login');
+  const logout = el('admin-logout');
   const refresh = el('refresh');
   const period = el('period');
   const message = el('status');
@@ -179,13 +180,20 @@
     const groups = u.groups ?? {};
     const reach = data.reach ?? {};
     const users = u.users ?? {};
+    const recordNote = (r) => {
+      const since = time(r?.since), at = time(r?.at);
+      if (!since || !at) return 'Recorde observado quando a nova coleta começar.';
+      return `Maior valor observado desde ${dateFormat.format(since)} · registrado em ${dateFormat.format(at)}.${r.sampleCoverageComplete === false ? ' Cobertura parcial.' : ''}`;
+    };
     metricSet('Usuários e grupos', [
       ['Usuários ativos · 24h', users.active24h],
+      ['Recorde de usuários ativos · 24h', users.recordActive24h?.value, count, recordNote(users.recordActive24h)],
       ['Usuários ativos · 7d', users.active7d],
       ['Usuários ativos · 30d', users.active30d],
       ['Usuários observados', users.totalObserved],
       ['Grupos conectados', groups.connected],
       ['Grupos ativos · 24h', groups.active24h],
+      ['Recorde de grupos ativos · 24h', groups.recordActive24h?.value, count, recordNote(groups.recordActive24h)],
       ['Grupos ativos · 7d', groups.active7d],
       ['Grupos ativos · 30d', groups.active30d],
       ['Alcance único estimado', reach.uniqueEstimated],
@@ -220,12 +228,14 @@
       ['Histórico', stages.history],
       ['Execução do comando', first(stages.dispatch, stages.execution, stages.command)],
       ['Ponte JVM', stages.bridge],
-      ['Datomic', stages.datomic],
+      ['Datomic (não separado da ponte)', stages.datomic],
       ['API externa', first(stages.external, stages.externalApi)],
       ['Renderização', stages.render],
       ['Envio ao WhatsApp', first(stages.send, stages.whatsapp)],
-      ['Event loop (amostra de recursos)', i.eventLoop],
-      ['Pausas de GC', first(stages.gc, i.gc)],
+    ]);
+    latencyRows('Runtime Node · última amostra de recursos', [
+      ['Event loop', i.eventLoop],
+      ['Pausas de GC (Node.js)', i.gc],
     ]);
     const commandTypes = Object.entries(l.byType ?? {}).filter(([name]) =>
       /^[a-z][a-z_]{0,29}$/.test(name)).slice(0, 25);
@@ -244,7 +254,7 @@
       ['Serviço', data.health, health],
       ['WhatsApp', first(nested(data, 'health', 'whatsapp'), nested(data, 'health', 'wa')), health],
       ['Chromium', nested(data, 'health', 'chromium'), health],
-      ['Ponte JVM', first(nested(data, 'health', 'bridge'), nested(data, 'health', 'jvm')), health],
+      ['Ponte JVM (última coleta)', first(nested(data, 'health', 'bridge'), nested(data, 'health', 'jvm')), health, 'Sinal da leitura agregada periódica, sem novas consultas por visualização.'],
       ['Versão', first(nested(data, 'version', 'sha'), data.version), version],
       ['CPU Node.js', i.node?.cpu_percent, percent],
       ['Memória residente Node.js', i.node?.rss_bytes, bytes],
@@ -295,7 +305,14 @@
     if (admin) adminView(data ?? {}); else pokemon(snapshot);
   }
   function signedOut(text) {
+    running?.abort();
+    running = undefined;
     authorization = null;
+    const field = el('admin-token');
+    if (field) field.value = '';
+    if (logout) logout.hidden = true;
+    main.setAttribute('aria-busy','false');
+    refresh.disabled = false;
     lastSnapshot = undefined;
     lastPeriod = undefined;
     root.replaceChildren();
@@ -337,6 +354,7 @@
         login.hidden = true;
         main.hidden = false;
         refresh.hidden = false;
+        if (logout) logout.hidden = false;
       }
       render(data);
     } catch {
@@ -355,6 +373,11 @@
   refresh.addEventListener('click', load);
   period?.addEventListener('change', load);
   if (admin) {
+    logout?.addEventListener('click', () => {
+      signedOut();
+      updated.textContent = 'Sessão do painel encerrada.';
+      el('admin-token')?.focus();
+    });
     login.addEventListener('submit', (event) => {
       event.preventDefault();
       const field = el('admin-token');

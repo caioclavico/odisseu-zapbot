@@ -168,6 +168,8 @@ function createTelemetry(options = {}) {
   let unresolvedCommands = 0, activeUsersPartial = false, activeGroupsPartial = false;
   let lastUserOmission = null, lastGroupOmission = null, sampleSequence = 0;
   let startedAt = now(), reach = EMPTY_REACH, saving = null;
+  let activeRecordSince = now();
+  const activeRecords = {users:null, groups:null};
   let whatsappRunning = options.whatsappRunning === undefined ? null : !!options.whatsappRunning;
 
   function digest(domain, id) {
@@ -470,6 +472,20 @@ function createTelemetry(options = {}) {
     }
     return {active24h, active7d, active30d};
   }
+  // Observed rolling-24h high-water marks. Old files contain only last-seen
+  // identities, not historical distinct-active time series: never fabricate
+  // a historic peak. Preserve only the aggregate and timestamp across restarts.
+  function updateActiveRecord(kind, value, t, complete) {
+    if (!secret || !Number.isSafeInteger(value) || value < 0) return null;
+    const old = activeRecords[kind];
+    if (!old || value > old.value || (value === old.value && complete && !old.complete)) {
+      activeRecords[kind] = {value, at:t, complete:!!complete};
+      dirty = true;
+    }
+    const current = activeRecords[kind];
+    return {value:current.value, at:asIso(current.at), since:asIso(activeRecordSince),
+      sampleCoverageComplete:current.complete};
+  }
   function refresh() {
     if (!ready) return null;
     const t = now();
@@ -501,6 +517,11 @@ function createTelemetry(options = {}) {
       const complete = !!secret && startedAt <= t-width && lastGap < t-width && durable !== false;
       return [key,{complete,lowerBound:userCounts[key],label:complete?'exact':'lower_bound'}];
     }));
+    const groupCounts = active(groups,t,(key,seenAt)=>groupTransitions.get(key)?.present !== false &&
+      (visibleReach.stale || !confirmedGroups || confirmedGroups.has(key) || seenAt > membershipCheckedAt));
+    const groupComplete = !!secret && startedAt <= t-DAY && (lastGroupOmission || 0) < t-DAY && durable !== false;
+    const userRecord = updateActiveRecord('users',userCounts.active24h,t,windows.active24h.complete);
+    const groupRecord = updateActiveRecord('groups',groupCounts.active24h,t,groupComplete);
     cache = {lastUpdated:asIso(t), stale:false,
       coverage:{startedAt:asIso(startedAt), durable, activeUsersPartial:activeUsersPartial || pendingUsers.size > 0 || Object.values(windows).some(w => !w.complete), activeGroupsPartial,
         activeUserWindows:windows,pendingIdentityResolutions:pendingUsers.size,
@@ -508,9 +529,8 @@ function createTelemetry(options = {}) {
         unresolvedCommands, retentionDays, whatsappRunning, identifiersAvailable:!!secret,
         historicalUsersEstimated:true, detailedStageSamplePercent:detailed ? detailSample : 0,
         latencyQuantiles:'fixed_bucket_upper_bound', minuteWindows:'UTC bucketed'},
-      usage:{users:{...userCounts,totalObserved:secret ? estimateHll(registers) : null},
-        groups:{...active(groups,t,(key,seenAt)=>groupTransitions.get(key)?.present !== false &&
-          (visibleReach.stale || !confirmedGroups || confirmedGroups.has(key) || seenAt > membershipCheckedAt)),connected:visibleReach.stale || !visibleReach.groupCoverageComplete ? null : visibleReach.groupsObserved}},
+      usage:{users:{...userCounts,totalObserved:secret ? estimateHll(registers) : null, recordActive24h:userRecord},
+        groups:{...groupCounts,connected:visibleReach.stale || !visibleReach.groupCoverageComplete ? null : visibleReach.groupsObserved, recordActive24h:groupRecord}},
       reach:visibleReach,
       traffic:{...traffic,pending,commandRps1m:rps(60,0),commandRps5m:rps(300,0),
         internalHttpRps1m:rps(60,1),internalHttpRps5m:rps(300,1)},
@@ -544,6 +564,17 @@ function createTelemetry(options = {}) {
       if (secret) {
         loadIdentity(raw.users, users, t);
         loadIdentity(raw.groups, groups, t);
+        if (Number.isSafeInteger(raw.activeRecordSince) && raw.activeRecordSince >= startedAt && raw.activeRecordSince <= t) {
+          activeRecordSince = raw.activeRecordSince;
+          for (const kind of ['users','groups']) {
+            const value = raw.activeRecords?.[kind];
+            if (value && Number.isSafeInteger(value.value) && value.value >= 0 && value.value <= ID_MAX &&
+                Number.isSafeInteger(value.at) && value.at >= activeRecordSince && value.at <= t &&
+                typeof value.complete === 'boolean') {
+              activeRecords[kind] = {value:value.value,at:value.at,complete:value.complete};
+            }
+          }
+        }
         for (const pair of Array.isArray(raw.groupTransitions) ? raw.groupTransitions.slice(0,identityLimit) : []) {
           if (!Array.isArray(pair)) continue;
           const [key,value] = pair;
@@ -613,7 +644,7 @@ function createTelemetry(options = {}) {
     dirty = false;
     const payload = JSON.stringify({version:1,secretTag,startedAt,users:[...users],groups:[...groups],
       registers:Buffer.from(registers).toString('base64'),unresolvedCommands:unresolvedCommands+pendingUsers.size,lastUserOmission:Math.max(lastUserOmission || 0,...pendingUsers.values()) || null,lastGroupOmission,
-      hours:[...hours],seconds:[...seconds],minutes:[...minutes],reach,groupTransitions:[...groupTransitions]});
+      hours:[...hours],seconds:[...seconds],minutes:[...minutes],reach,groupTransitions:[...groupTransitions],activeRecordSince,activeRecords});
     const pendingPath = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
     saving = (async () => {
       try {
