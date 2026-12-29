@@ -43,8 +43,21 @@ async function currentGroup(message, id) {
   return null;
 }
 
+// A fresh raw row may include the official PN projection of that exact LID.
+// Never collapse namespaces by digits or count raw + projected ID as two rows.
+function participantIds(p) {
+  const raw = serial(p?.id), pn = serial(p?.normalizedPn);
+  const ids = new Set(identity(raw) ? [raw] : []);
+  if (raw?.endsWith('@lid') && identity(pn) && pn.endsWith('@c.us')) ids.add(pn);
+  return ids;
+}
+
+function matchingMembers(participants, ids) {
+  return participants.filter(p => [...participantIds(p)].some(id => ids.has(id)));
+}
+
 function roleFor(participants, ids) {
-  const matches = participants.filter(p => ids.has(serial(p?.id)));
+  const matches = matchingMembers(participants, ids);
   if (!matches.length) return null;
   const roles = new Set(matches.map(p => {
     if (p.isAdmin === true || p.isSuperAdmin === true) return isAdmin;
@@ -202,7 +215,11 @@ async function refreshedGroup(client, id, independent = false, readSelfRole = tr
     if (refresh === false) return null;
     const fresh = await window.WWebJS.getChat(requested, {getAsModel: false});
     if (fresh?.id?._serialized !== requested) return null;
-    const entries = fresh.groupMetadata?.participants?.serialize();
+    // The pinned whatsapp-web.js getChatModel serializes groupMetadata,
+    // NOT its participant collection. Some group metadata models expose no
+    // collection.serialize() method. Keep the raw Wid and the official toPn
+    // projection from this same row, rather than replacing its identity.
+    const entries = fresh.groupMetadata?.serialize()?.participants;
     if (!Array.isArray(entries)) return null;
     // WhatsApp's native GroupChat add operation itself checks iAmAdmin().
     // Read that boolean on this exact refreshed model, never another group;
@@ -213,12 +230,16 @@ async function refreshedGroup(client, id, independent = false, readSelfRole = tr
       if (typeof native === 'boolean') selfAdmin = native;
     } catch (_) {}
     // Return only identity and role for this one group, not contact records.
-    return {id: requested, selfAdmin, participants: entries.map(p => ({
-      id: typeof p.id === 'string' ? p.id : {
-        _serialized: p.id?._serialized, user: p.id?.user, server: p.id?.server,
-      },
-      isAdmin: p.isAdmin, isSuperAdmin: p.isSuperAdmin,
-    }))};
+    const asWid = wid => typeof wid === 'string' ? wid : wid == null ? null : {
+      _serialized: wid._serialized, user: wid.user, server: wid.server,
+    };
+    let toPn;
+    try { toPn = window.require('WAWebLidMigrationUtils').toPn; } catch (_) {}
+    return {id: requested, selfAdmin, participants: entries.map(p => {
+      let normalizedPn = null;
+      try { if (typeof toPn === 'function') normalizedPn = asWid(toPn(p.id)); } catch (_) {}
+      return {id: asWid(p.id), normalizedPn, isAdmin: p.isAdmin, isSuperAdmin: p.isSuperAdmin};
+    })};
   }, id, readSelfRole), 4000).then(chat => serial(chat?.id) === id &&
       Array.isArray(chat.participants) && chat.participants.length > 0 ? chat : null);
   if (!independent) pending.set(key, request);
@@ -311,11 +332,11 @@ async function resolveGroupMember(message, verification, requested) {
       || !removalActorMatches(message, verification, gid)
       || !Array.isArray(verification.participants)) return null;
   const participants = verification.participants;
-  let matches = participants.filter(p => serial(p?.id) === target);
+  let matches = matchingMembers(participants, new Set([target]));
   let aliases;
   if (!matches.length) {
     aliases = await verifiedAliases(message.client, target);
-    if (aliases) matches = participants.filter(p => aliases.has(serial(p?.id)));
+    if (aliases) matches = matchingMembers(participants, aliases);
   }
   // A partial cached snapshot can be missing the quoted participant. Refresh
   // the exact group only once, revalidate the requester, and never query self.
@@ -324,9 +345,21 @@ async function resolveGroupMember(message, verification, requested) {
     const fresh = await refreshedGroup(message.client, gid, true, false);
     if (!fresh || (!verification.configuredActor &&
         await checkActorRole(fresh, message.client, evidence) !== isAdmin)) return null;
-    matches = fresh.participants.filter(p => serial(p?.id) === target);
-    if (!matches.length && aliases)
-      matches = fresh.participants.filter(p => aliases.has(serial(p?.id)));
+    matches = matchingMembers(fresh.participants, new Set([target]));
+    if (aliases && matches.length) {
+      // A row projection must not override an earlier official pair that
+      // identifies a different raw participant.
+      if (matches.some(row => !aliases.has(serial(row.id)))) return null;
+      matches = matchingMembers(fresh.participants, aliases);
+    }
+    if (!matches.length) {
+      // Group refresh may populate the official contact mapping; don't
+      // reuse an earlier missing pair. If both results exist they must agree.
+      const freshAliases = await verifiedAliases(message.client, target);
+      if (aliases && freshAliases && [...aliases].some(id => !freshAliases.has(id))) return null;
+      aliases = freshAliases ?? aliases;
+      if (aliases) matches = matchingMembers(fresh.participants, aliases);
+    }
   }
   return matches.length === 1 ? serial(matches[0].id) : null;
 }
@@ -341,7 +374,7 @@ async function confirmGroupRemoval(message, verification, requested, member) {
   if (!aliases || !aliases.has(member)) return false;
   const fresh = await refreshedGroup(message.client, gid, true, verification.removalAuthority !== 'whatsapp-native');
   return !!fresh && fresh.participants.every(p => identity(serial(p?.id)))
-      && !fresh.participants.some(p => aliases.has(serial(p?.id)));
+      && !matchingMembers(fresh.participants, aliases).length;
 }
 
 module.exports = {inspectGroupAdmin, groupId, serial, resolveGroupMember, confirmGroupRemoval, resolveQuotedGroupSender};
