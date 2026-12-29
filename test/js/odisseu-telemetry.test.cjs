@@ -418,3 +418,31 @@ test('confirmed mapping cache expires and raw identity is not retained indefinit
   assert.equal(await resolver.resolve(lid),uid(2));
   assert.equal(calls,2);
 });
+
+
+test('release announcement only intersects confirmed 168h valid-command activity with live membership', async t => {
+  let now = 1_800_000_000_000;
+  const x = await using(t,{now:()=>now});
+  command(x,uid(1),gid(1));
+  now += 1; command(x,uid(2),gid(2)); command(x,uid(3),gid(3));
+  now += 7*DAY-1;
+  x.observeIncoming(); // raw traffic never authorizes a group
+  assert.deepEqual(x.confirmedActiveAnnouncementGroups([gid(3),gid(1),gid(1),gid(4),uid(1)]),[gid(1),gid(3)]);
+  now += 1; assert.deepEqual(x.confirmedActiveAnnouncementGroups([gid(1),gid(2),gid(3)]),[gid(2),gid(3)]);
+  assert.equal(x.noteGroupMembership(gid(2),false,now/1000),true);
+  assert.deepEqual(x.confirmedActiveAnnouncementGroups([gid(2),gid(3)]),[gid(3)]);
+  now += 1_000; assert.equal(x.noteGroupMembership(gid(2),true,now/1000),true);
+  assert.deepEqual(x.confirmedActiveAnnouncementGroups([gid(2)]),[]);
+  command(x,uid(2),gid(2)); assert.deepEqual(x.confirmedActiveAnnouncementGroups([gid(2)]),[gid(2)]);
+  assert.equal(x.confirmedActiveAnnouncementGroups(null),null);
+  const noKey = await using(t,{secret:''});assert.equal(noKey.confirmedActiveAnnouncementGroups([gid(2)]),null);
+});
+
+test('release announcement evidence survives restart without storing group IDs', async t => {
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'odisseu-announcement-test-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const file=path.join(dir,'metrics.json');let now=1_800_000_000_000;
+  const first=await using(t,{file,now:()=>now});command(first,uid(1),gid(1));assert.equal(await first.flush(),true);await first.stop();
+  const raw=await fs.readFile(file,'utf8');assert.ok(!raw.includes(gid(1)));
+  now+=2*DAY;const restarted=await using(t,{file,now:()=>now});assert.deepEqual(restarted.confirmedActiveAnnouncementGroups([gid(1),gid(2)]),[gid(1)]);
+  now+=6*DAY;assert.deepEqual(restarted.confirmedActiveAnnouncementGroups([gid(1)]),[]);
+});

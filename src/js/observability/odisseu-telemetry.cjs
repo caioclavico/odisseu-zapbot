@@ -232,6 +232,20 @@ function createTelemetry(options = {}) {
       if (groupTransitions.get(key)?.present !== false) addIdentity(groups, key, t, 'group');
     }
   }
+  // Recipient resolution is local only: intersect positive live membership
+  // with existing, pseudonymized valid-command activity over exactly 168h.
+  // Unknown/disabled telemetry cannot authorise any announcement.
+  function confirmedActiveAnnouncementGroups(membership) {
+    if (!ready || stopped || !secret || !Array.isArray(membership) || membership.length > 10000) return null;
+    const t = now();
+    return [...new Set(membership)].filter(id => {
+      if (typeof id !== 'string' || !/^\d{5,24}(?:-\d{5,24})?@g\.us$/.test(id)) return false;
+      const key = groupHash(id);
+      const seen = groups.get(key);
+      return Number.isSafeInteger(seen) && seen >= t - 7 * DAY && seen <= t &&
+        groupTransitions.get(key)?.present !== false;
+    }).sort();
+  }
   function latencyStage(stage, ms) {
     if (!ready || stopped || !STAGES.has(stage) || !Number.isFinite(ms) || ms < 0) return;
     const ctx = ctxStore.getStore();
@@ -641,7 +655,7 @@ function createTelemetry(options = {}) {
     if (saving) await saving;
     await flush();
   }
-  return {ready:readyPromise, snapshot, refresh, flush, stop, recordValid,
+  return {ready:readyPromise, snapshot, refresh, flush, stop, recordValid, confirmedActiveAnnouncementGroups,
     setIdentityResolver(value) { if (!stopped && value && !resolver) resolver=value; },
     observeIncoming:() => increment('messagesReceived'), observeHttp:() => increment('internalHttp'),
     trackCommand, acceptCommand, recordCommandError, trackReply, beginBridge, latencyStage, measureStage, setReach, setReachAsync, noteGroupMembership, setWhatsAppRunning, identifiersAvailable:!!secret};

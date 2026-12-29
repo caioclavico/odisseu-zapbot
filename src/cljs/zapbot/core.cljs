@@ -766,8 +766,9 @@
                      :allowGroupBatch (= "true" (aget (.-env js/process) "RELEASE_ANNOUNCEMENT_GROUP_BATCH"))
                      :activeGroupIds (fn []
                                        (if-let [page (.-pupPage client)]
-                                         (.evaluate page (.-activeAnnouncementGroupsInPage
-                                                          (js/require "../scripts/lib/release-group-membership.cjs")))
+                                         (-> (.evaluate page (.-activeAnnouncementGroupsInPage
+                                                              (js/require "../scripts/lib/release-group-membership.cjs")))
+                                             (p/then telemetria/grupos-ativos-anuncio))
                                          (p/resolved nil)))
                      ;; Allowlist própria — NÃO usa chat-autorizado?/ALLOW_ALL_GROUPS.
                      :isChatAuthorized (fn [chat-id]

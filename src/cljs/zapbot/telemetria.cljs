@@ -42,6 +42,10 @@
 (defn snapshot []
   (when-let [^js telemetry (ativo)] (.snapshot telemetry)))
 
+(defn grupos-ativos-anuncio [membros]
+  (when-let [^js telemetry (ativo)]
+    (.confirmedActiveAnnouncementGroups telemetry membros)))
+
 (defn record-http! []
   (when-let [^js telemetry (ativo)] (.observeHttp telemetry)))
 
