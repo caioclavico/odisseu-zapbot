@@ -8,6 +8,13 @@ on:
       - '.github/workflows/contabo-jvm-schema-successor-v2.yml'
   push:
     branches: [master]
+    paths:
+      - 'src/clj/**'
+      - 'migrations/**'
+      - 'deps.edn'
+      - 'Dockerfile.jvm'
+      - 'docker/jvm-storage-entrypoint.sh'
+      - '.github/workflows/contabo-jvm-schema-successor-v2.yml'
 permissions:
   contents: read
 jobs:
@@ -48,7 +55,7 @@ jobs:
           if clojure -M "$fixture" "$tmp/previous" "$tmp/candidate"; then exit 1; fi
   artifact:
     needs: synthetic
-    if: github.repository == 'caioclavico/odisseu-zapbot' && github.repository_id == '1317446134' && github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: github.repository == 'caioclavico/odisseu-zapbot' && github.repository_id == '1317446134' && github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.CONTABO_JVM_V2_ARTIFACT_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

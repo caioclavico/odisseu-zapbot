@@ -10,7 +10,10 @@ enabled by this change.
 
 ## Admission contract
 
-Master push only; exact repo ID 1317446134/name caioclavico/odisseu-zapbot,
+Master push only on JVM/schema build-input changes; artifact job remains
+explicitly disabled unless independently enrolled owner sets
+CONTABO_JVM_V2_ARTIFACT_ENABLED=true. Absence of artifact is a hard refusal
+at root. Ordinary Node releases do not trigger the workflow. Exact repo ID 1317446134/name caioclavico/odisseu-zapbot,
 first successful run, pinned .github/workflows/contabo-jvm-schema-successor-v2.yml
 and exact Git builder tree. The root must independently enroll these pins and
 a root-owned authenticated **read-only** GitHub metadata credential. The
