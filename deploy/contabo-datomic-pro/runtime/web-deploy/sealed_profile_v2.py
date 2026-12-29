@@ -87,7 +87,7 @@ class SealedProfile:
                 require(candidate_pipeline is not None and candidate_pipeline.verified_plan(p),'profile-pipeline')
             return RootProofs(proof_root,self.owner_uid).verify(p)
         return FixedAdapters({name:phase(name) for name in PHASES},
-            lambda p,f:truth('fresh_release_guard',{'plan':p,'frozen':f}),
+            lambda p,f:call('fresh_release_guard',{'plan':p,'frozen':f}),
             lambda:call('observe',{}),proofs,
             lambda s,v,i:truth('verify_master',{'sourceSha':s,'version':v,'images':i}),
             lambda p:truth('verify_prior',{'plan':p}),

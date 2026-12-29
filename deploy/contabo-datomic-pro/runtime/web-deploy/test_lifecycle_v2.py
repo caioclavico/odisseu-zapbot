@@ -61,8 +61,8 @@ class LifecycleTest(unittest.TestCase):
         self.j=Journal(pathlib.Path(temp.name).resolve(),os.getuid())
         self.live=live();self.profile=LocalProfile(H('7'),frozenset(CAPABILITIES))
         self.calls=[];self.fail=None;self.guard=True;self.regress=None;self.events=[]
-        self.target=None;self.records=[]
-        self.adapters=FixedAdapters({phase:self.phase(phase) for phase in PHASES},lambda p,b:self.guard,
+        self.target=None;self.records=[];self.drift=None;self.frozen_increase=None;self.guard_drift=False
+        self.adapters=FixedAdapters({phase:self.phase(phase) for phase in PHASES},self.fresh_guard,
             lambda:copy.deepcopy(self.live),lambda p:True,lambda *a:True,lambda p:True,self.reconcile)
         self.engine=Lifecycle(self.j,self.profile,self.adapters,VERIFY,self.events.append)
 
@@ -83,10 +83,34 @@ class LifecycleTest(unittest.TestCase):
             if step in ('preflight','backup_verified','writer_drained'):return PhaseResult(H('1'))
             cp=copy.deepcopy(frozen)
             if step==self.regress:cp['basis']['pokemon']-=1
-            i={**p['candidate'],'enrollmentSha256':H('4'),'topologySha256':H('5'),'claimSha256':H('6')}
+            i=self.admission(p)
+            if step==self.drift:i['claimSha256']=H('0')
+            if step==self.frozen_increase:cp['basis']['pokemon']+=1
             if step=='completed':self.live.update(identity=i,checkpoint=cp)
             return PhaseResult(H('2'),cp,i,True)
         return run
+
+    def admission(self,p):
+        return {**p['candidate'],**{k:sha(canonical([k,p['sourceSha'],p['current'][k]])) for k in ('enrollmentSha256','topologySha256','claimSha256')}}
+    def fresh_guard(self,p,b):
+        identity=self.admission(p)
+        if self.guard_drift:identity['claimSha256']=H('0')
+        return {'verified':self.guard,'identity':identity,'checkpoint':copy.deepcopy(b)}
+
+    def test_full_admission_drift_before_release_refused(self):
+        p=plan(self.live,candidate(live('v0.24.5','9','9')));self.drift='frozen_verified'
+        with self.assertRaises(Refused):self.run_plan(p)
+        self.assertNotIn((p['version'],'release_attempted'),self.calls)
+
+    def test_frozen_basis_increase_before_release_refused(self):
+        p=plan(self.live,candidate(live('v0.24.5','9','9')));self.frozen_increase='frozen_verified'
+        with self.assertRaises(Refused):self.run_plan(p)
+        self.assertNotIn((p['version'],'release_attempted'),self.calls)
+
+    def test_fresh_guard_full_admission_drift_refused(self):
+        p=plan(self.live,candidate(live('v0.24.5','9','9')));self.guard_drift=True
+        with self.assertRaises(Refused):self.run_plan(p)
+        self.assertNotIn((p['version'],'release_attempted'),self.calls)
 
     def run_plan(self,p,tid='8'):
         return self.engine.execute(canonical(p),ticket(p,tid),lambda:NOW)

@@ -47,7 +47,7 @@ class NodePhases:
                 p['announcement']['mode']=='none','node-phase-scope')
         require(p['operation'] in ('publish','rollback'),'node-phase-operation')
 
-    def state(self,p,target=False,phase=None,baseline=None):
+    def state(self,p,target=False,phase=None,baseline=None,new_admission=False):
         self.check_plan(p);s=self.c.observe()
         require(fields(s,{'identity','checkpoint','sourceRetired','writerPhase','ready','childAbsent',
                          'activeReads','activeWrites','admittedWrites','completedWrites','failedWrites',
@@ -59,10 +59,16 @@ class NodePhases:
             require(all(s['identity'][k]==p['candidate'][k] for k in CANDIDATE_FIELDS) and
                     all(s['identity'][k]!=p['current'][k] for k in
                         ('enrollmentSha256','topologySha256','claimSha256')),'node-phase-candidate')
+            if not new_admission:
+                d=self.root/sha(canonical(p))
+                admission=decode(read_exact(d/'candidate_readmitted.json',self.uid,0o400,32768),32768)
+                require(admission['phase']=='candidate_readmitted' and admission['planSha256']==sha(canonical(p)) and
+                        admission['identity']==s['identity'],'node-phase-admission-drift')
         else:require(s['identity']==p['current'],'node-phase-incumbent')
         require(covers(s['checkpoint'],baseline or p['checkpoint']),'node-phase-native-basis')
         if phase is not None:require(s['writerPhase']==phase,'node-phase-writer')
         if phase=='frozen':
+            if baseline is not None:require(s['checkpoint']==baseline,'node-phase-frozen-drift')
             require(all(type(s[k]) is int and s[k]>=0 for k in ('activeReads','activeWrites','admittedWrites','completedWrites','failedWrites')) and
                     s['activeReads']==s['activeWrites']==s['failedWrites']==0 and
                     s['admittedWrites']==s['completedWrites'] and s['childAbsent'] is True,
@@ -112,7 +118,7 @@ class NodePhases:
     def candidate_readmitted(self,p,frozen):
         self.state(p,phase='frozen',baseline=frozen)
         receipt=self.c.readmit(p,frozen);require(matches(HEX64,receipt),'node-phase-readmit-receipt')
-        s=self.state(p,True,'frozen',frozen);require(s['releaseMarker'] is False,'node-phase-premature-release')
+        s=self.state(p,True,'frozen',frozen,new_admission=True);require(s['releaseMarker'] is False,'node-phase-premature-release')
         return self.persist(p,'candidate_readmitted',s,{'admissionSha256':receipt})
 
     def frozen_verified(self,p,frozen):
@@ -125,7 +131,7 @@ class NodePhases:
     def fresh_release_guard(self,p,frozen):
         s=self.state(p,True,'frozen',frozen)
         require(s['witnessFresh'] is True and s['releaseMarker'] is False,'node-phase-fresh-witness')
-        return True
+        return {'verified':True,'identity':s['identity'],'checkpoint':s['checkpoint']}
 
     def release_attempted(self,p,frozen):
         self.fresh_release_guard(p,frozen)
