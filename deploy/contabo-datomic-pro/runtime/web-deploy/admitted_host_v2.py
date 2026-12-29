@@ -421,6 +421,45 @@ class Host:
         require(marker=={'claimSha256':x['identity']['claimSha256'],'topologySha256':x['identity']['topologySha256'],'releaseAuthority':True},
                 'admitted-light-release-marker')
         return {'identity':x['identity'],'ready':ready,'writerOpen':status['phase']=='open','sourceRetired':True,'node':app['node']}
+    def enrollment_observation_window(self,x):
+        # Explicit bootstrap-only owner-approved maintenance window.
+        # The runtime controller and all holders remain running; no release
+        # token, enrollment, claim or topology is changed by this path.
+        from observation_window_v2 import observe_window
+        pinned=x['identity'];app=roles(x['top']);reader=x['top']['roles']['native-reader']['id']
+        def current_authority():
+            cur=self.context();require(cur['identity']==pinned,'window-enrollment-current')
+            l=self.live_light(cur);svc=self.service()
+            holder={}
+            for name,cid in (('writer',app['writer']),('node',app['node']),('native-reader',reader)):
+                inspect=self.docker.inspect('container',cid)
+                require(inspect['Id']==cid and inspect['Image']==cur['top']['roles'][name]['image_id'] and
+                    inspect['State']['Running'] and inspect['State']['Pid']>0,'window-exact-holder')
+                holder[name]={'idSha256':sha(cid.encode('ascii')),'pid':inspect['State']['Pid']}
+            raw=read_exact(ROOT/'node-release'/'release.json',0,0o444,4096)
+            b,d=self.signed_bases(cur)
+            return {'stable':{'identity':pinned,'controllerPid':int(svc['MainPID']),'holders':holder,
+                        'releaseMarkerSha256':sha(raw)},'witnessFresh':True,'nodeRunning':True,'ready':l['ready']}
+        before=current_authority()
+        writer_pid=before['stable']['holders']['writer']['pid'];ops=LinuxOps(self.hostpins(x),app['writer'])
+        def authority():
+            cur=current_authority();require(cur['stable']==before['stable'],'window-exact-authority');return cur
+        def witness():
+            b,d=self.signed_bases(x);return {'bases':b,'witnessSha256':d}
+        initial_jobs=set(self.scans.iterdir())
+        def terminal():
+            jobs=set(self.scans.iterdir())-initial_jobs
+            if not jobs:return True # no durable intent: scanner was not launched
+            if len(jobs)!=1:return False
+            job=next(iter(jobs))
+            if not job.is_dir() or not (job/'scan-intent.json').exists() or not (job/'scan-result.json').exists():return False
+            r=decode(read_exact(job/'scan-result.json',0,0o400,32768))
+            return (type(r['exitCode']) is int and r['timedOut'] is False and r['readerPidUnchanged'] is True and
+                 r['stage']!='fresh-basis' and r['releaseAuthority'] is False)
+        return observe_window(self.base/'observation-window',authority=authority,status=lambda:ops.writer_http(writer_pid,'status'),
+            mutate=lambda mode:ops.writer_http(writer_pid,mode),witness=witness,
+            scan=lambda:self.scan(x,capture_schema=True),scan_terminal=terminal)
+
     def heartbeat(self):
         x=self.context();s=self.live_light(x);bases,_=self.signed_bases(x)
         return {**s,'checkpointBasis':bases,'databases':{k:native_id_sha(v) for k,v in self.native_ids(x).items()}}
