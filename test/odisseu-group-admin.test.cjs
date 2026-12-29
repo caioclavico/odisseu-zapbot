@@ -349,3 +349,64 @@ t('uma confirmação nativa jamais supera uma linha do bot explicitamente negada
  m.client.pupPage={evaluate:async(_fn,group)=>group?{id:group,participants:[member(phone,true),member(self,true)],selfAdmin:false}:{pn:self,lid:null}};
  a.equal((await inspectGroupAdmin(m,{checkBot:true})).bot,'unavailable');
 });
+
+
+t('modo remoção nativa não exige cargo ou aliases do bot, mantém alvo exato', async () => {
+  const {resolveGroupMember,confirmGroupRemoval}=require('../scripts/lib/odisseu-group-admin.cjs');
+  for(const selfRows of [[],[member(self,false)],[member(self,true),member(selfLid,false)]]) {
+    const m=mock([member(phone,true),member(lid),...selfRows]);
+    const chat=await m.getChat();
+    chat.removeParticipants=()=>a.fail('only the command may remove');
+    m.client.getContactLidAndPhone=async ids=>{
+      a.notEqual(ids[0],self);a.notEqual(ids[0],selfLid);
+      return [{pn:'51009@c.us',lid}];
+    };
+    m.client.pupPage={evaluate:async (_reader,id,inspectSelf)=>{
+      a.equal(id,gid);a.equal(inspectSelf,false);
+      return {id,participants:[member(phone,true)]};
+    }};
+    const verified=await inspectGroupAdmin(m,{requireGroup:true,forRemoval:true});
+    a.equal(verified.actor,'admin');a.equal(verified.bot,'unavailable');
+    a.equal(verified.removalAuthority,'whatsapp-native');a.equal(verified.chat,chat);
+    a.equal(await resolveGroupMember(m,verified,'51009@c.us'),lid);
+    a.equal(await confirmGroupRemoval(m,verified,'51009@c.us',lid),true);
+    a.equal(await resolveGroupMember(m,{...verified,actor:'not-admin'},lid),null);
+  }
+});
+
+t('modo remoção exige solicitante autorizado e GroupChat real; não muda !bloquear', async () => {
+  const {resolveGroupMember}=require('../scripts/lib/odisseu-group-admin.cjs');
+  const m=mock([member(phone,true),member(lid)]);
+  const configured=[phone];
+  a.equal((await inspectGroupAdmin(m,{configured})).chat,null);
+  a.equal((await inspectGroupAdmin(m,{configured,forRemoval:true})).chat,null);
+  const chat=await m.getChat();chat.removeParticipants=()=>a.fail('no removal');
+  const verified=await inspectGroupAdmin(m,{configured,forRemoval:true,requireGroup:true});
+  a.equal(await resolveGroupMember(m,verified,lid),lid);
+  chat.participants=[member(phone,false),member(lid)];
+  const denied=await inspectGroupAdmin(m,{forRemoval:true,requireGroup:true});
+  a.equal(denied.actor,'not-admin');
+  a.equal(await resolveGroupMember(m,denied,lid),null);
+  a.equal(await resolveGroupMember({...m,from:'456@g.us'},verified,lid),null);
+  const dm=mock([member(phone,true)]);dm.from=phone;
+  a.equal((await inspectGroupAdmin(dm,{configured,forRemoval:true,requireGroup:true})).actor,'not-admin');
+});
+
+t('alvo ausente exige refresh do grupo e revalida o administrador solicitante', async () => {
+  const {resolveGroupMember}=require('../scripts/lib/odisseu-group-admin.cjs');
+  const m=mock([member(phone,true)]);
+  const chat=await m.getChat();chat.removeParticipants=()=>a.fail('no removal');
+  m.client.getContactLidAndPhone=async ids=>ids[0]==='51009@c.us'?[{pn:'51009@c.us',lid}]:[];
+  const v=await inspectGroupAdmin(m,{forRemoval:true,requireGroup:true});
+  let actorAdmin=true;
+  m.client.pupPage={evaluate:async(_fn,id,inspectSelf)=>{
+    a.equal(id,gid);a.equal(inspectSelf,false);
+    return {id,participants:[member(phone,actorAdmin),member(lid)]};
+  }};
+  a.equal(await resolveGroupMember(m,v,'51009@c.us'),lid);
+  actorAdmin=false;
+  a.equal(await resolveGroupMember(m,v,'51009@c.us'),null);
+  a.equal(await resolveGroupMember({...m,author:'999@c.us'},v,'51009@c.us'),null);
+  m.client.pupPage.evaluate=async()=>({id:'456@g.us',participants:[member(phone,true),member(lid)]});
+  a.equal(await resolveGroupMember(m,v,'51009@c.us'),null);
+});

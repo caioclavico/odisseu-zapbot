@@ -131,7 +131,7 @@ async function checkBotRole(chat, client, ownId) {
 
 // Uses the same refresh primitive that the installed WhatsApp client uses
 // for group operations. No contact scan and no stale allow-list fallback.
-async function refreshedGroup(client, id, independent = false) {
+async function refreshedGroup(client, id, independent = false, readSelfRole = true) {
   const page = client?.pupPage;
   if (typeof page?.evaluate !== 'function') return null;
   let pending = inFlight.get(client);
@@ -139,8 +139,9 @@ async function refreshedGroup(client, id, independent = false) {
     pending = new Map();
     inFlight.set(client, pending);
   }
-  if (!independent && pending.has(id)) return pending.get(id);
-  const request = bounded(() => page.evaluate(async (requested) => {
+  const key = readSelfRole ? id : id + ":actor-only";
+  if (!independent && pending.has(key)) return pending.get(key);
+  const request = bounded(() => page.evaluate(async (requested, inspectSelf) => {
     const model = await window.WWebJS.getChat(requested, {getAsModel: false});
     const actual = model?.id?._serialized;
     if (actual !== requested) return null;
@@ -155,7 +156,7 @@ async function refreshedGroup(client, id, independent = false) {
     // unavailable or non-boolean data cannot authorize anything.
     let selfAdmin = null;
     try {
-      const native = typeof fresh.iAmAdmin === 'function' ? fresh.iAmAdmin() : null;
+      const native = inspectSelf && typeof fresh.iAmAdmin === 'function' ? fresh.iAmAdmin() : null;
       if (typeof native === 'boolean') selfAdmin = native;
     } catch (_) {}
     // Return only identity and role for this one group, not contact records.
@@ -165,11 +166,11 @@ async function refreshedGroup(client, id, independent = false) {
       },
       isAdmin: p.isAdmin, isSuperAdmin: p.isSuperAdmin,
     }))};
-  }, id), 4000).then(chat => serial(chat?.id) === id &&
+  }, id, readSelfRole), 4000).then(chat => serial(chat?.id) === id &&
       Array.isArray(chat.participants) && chat.participants.length > 0 ? chat : null);
-  if (!independent) pending.set(id, request);
+  if (!independent) pending.set(key, request);
   try { return await request; }
-  finally { if (pending.get(id) === request) pending.delete(id); }
+  finally { if (pending.get(key) === request) pending.delete(key); }
 }
 
 async function inspectGroupAdmin(message, options = {}) {
@@ -181,9 +182,10 @@ async function inspectGroupAdmin(message, options = {}) {
   if (!groupId(id)) {
     return {actor: configured && !options.requireGroup ? isAdmin : notAdmin, bot: unavailable, chat: null};
   }
-  if (configured && !options.checkBot) return {actor: isAdmin, bot: unavailable, chat: null};
+  if (configured && !options.checkBot && !options.forRemoval) return {actor: isAdmin, bot: unavailable, chat: null};
   if (!identity(actorId)) return {actor: unavailable, bot: unavailable, chat: null};
 
+  const forRemoval = options.forRemoval === true && !options.checkBot;
   let chat = await currentGroup(message, id);
   let actor = configured ? isAdmin : chat ? await checkRole(chat, message.client, actorId) : unavailable;
   if (actor === inconsistent) return {actor: unavailable, bot: unavailable, chat: null};
@@ -194,13 +196,13 @@ async function inspectGroupAdmin(message, options = {}) {
   // por consulta alternativa. Apenas falta de confirmação permite refresh.
   if (bot === inconsistent) return {actor, bot: unavailable, chat: null};
   if (!chat || actor === unavailable || (options.checkBot && bot === unavailable)) {
-    const fresh = await refreshedGroup(message.client, id);
+    const fresh = await refreshedGroup(message.client, id, false, !forRemoval);
     if (!fresh) return {actor, bot: bot === notAdmin ? notAdmin : unavailable, chat: null};
     actor = configured ? isAdmin : await checkRole(fresh, message.client, actorId);
     if (actor === inconsistent) actor = unavailable;
     if (actor !== isAdmin) return {actor, bot: unavailable, chat};
     // Preserve a real GroupChat instance for moderation methods when requested.
-    if (!chat && options.checkBot) chat = await currentGroup(message, id);
+    if (!chat && (options.checkBot || forRemoval)) chat = await currentGroup(message, id);
     if (options.checkBot && !chat) return {actor, bot: unavailable, chat: null};
     bot = options.checkBot && bot !== notAdmin ? await checkBotRole(fresh, message.client, ownId) : bot;
     if (options.checkBot) {
@@ -210,9 +212,27 @@ async function inspectGroupAdmin(message, options = {}) {
       else if (fresh.selfAdmin === false) bot = bot === isAdmin ? unavailable : notAdmin;
       else if (bot === unavailable && fresh.selfAdmin === true) bot = isAdmin;
     }
+    if (forRemoval) return removalVerification(actor, chat, fresh.participants, actorId, configured);
     return {actor, bot, chat: chat ?? fresh, participants: fresh.participants};
   }
+  if (forRemoval) return removalVerification(actor, chat, chat?.participants, actorId, configured);
   return {actor, bot, chat, participants: chat?.participants};
+}
+
+// Only an authorized actor and an actual GroupChat can reach removeParticipants.
+// WhatsApp, not a cached/self PN/LID role, decides if that operation is allowed.
+function removalVerification(actor, chat, participants, actorId, configured) {
+  if (actor !== isAdmin || typeof chat?.removeParticipants !== 'function'
+      || !Array.isArray(participants) || !participants.length)
+    return {actor, bot: unavailable, chat: null};
+  return {actor, bot: unavailable, chat, participants, actorId, configuredActor: !!configured, removalAuthority: 'whatsapp-native'};
+}
+function removalAllowed(verification) {
+  return verification?.actor === isAdmin && (
+    verification.bot === isAdmin ||
+    (verification.removalAuthority === 'whatsapp-native' &&
+      typeof verification.chat?.removeParticipants === 'function')
+  );
 }
 
 // Resolve only a member from the exact group snapshot used for authorization.
@@ -220,15 +240,28 @@ async function inspectGroupAdmin(message, options = {}) {
 async function resolveGroupMember(message, verification, requested) {
   const target = serial(requested);
   const gid = serial(message?.fromMe ? message.to : message?.from);
-  if (!identity(target) || verification?.actor !== isAdmin || verification?.bot !== isAdmin
+  if (!identity(target) || !removalAllowed(verification)
       || !groupId(gid) || serial(verification.chat?.id) !== gid
       || !Array.isArray(verification.participants)) return null;
   const participants = verification.participants;
   let matches = participants.filter(p => serial(p?.id) === target);
+  let aliases;
   if (!matches.length) {
-    const aliases = await verifiedAliases(message.client, target);
-    if (!aliases) return null;
-    matches = participants.filter(p => aliases.has(serial(p?.id)));
+    aliases = await verifiedAliases(message.client, target);
+    if (aliases) matches = participants.filter(p => aliases.has(serial(p?.id)));
+  }
+  // A partial cached snapshot can be missing the quoted participant. Refresh
+  // the exact group only once, revalidate the requester, and never query self.
+  if (!matches.length && verification.removalAuthority === 'whatsapp-native') {
+    const actorId = serial(message?.author) ||
+      (message?.fromMe ? serial(message?.client?.info?.wid) : serial(message?.from));
+    if (!identity(actorId) || actorId !== verification.actorId) return null;
+    const fresh = await refreshedGroup(message.client, gid, true, false);
+    if (!fresh || (!verification.configuredActor &&
+        await checkRole(fresh, message.client, actorId) !== isAdmin)) return null;
+    matches = fresh.participants.filter(p => serial(p?.id) === target);
+    if (!matches.length && aliases)
+      matches = fresh.participants.filter(p => aliases.has(serial(p?.id)));
   }
   return matches.length === 1 ? serial(matches[0].id) : null;
 }
@@ -238,10 +271,10 @@ async function resolveGroupMember(message, verification, requested) {
 async function confirmGroupRemoval(message, verification, requested, member) {
   const gid = serial(message?.fromMe ? message.to : message?.from);
   if (!groupId(gid) || serial(verification?.chat?.id) !== gid
-      || verification.actor !== isAdmin || verification.bot !== isAdmin) return false;
+      || !removalAllowed(verification)) return false;
   const aliases = await verifiedAliases(message.client, serial(requested));
   if (!aliases || !aliases.has(member)) return false;
-  const fresh = await refreshedGroup(message.client, gid, true);
+  const fresh = await refreshedGroup(message.client, gid, true, verification.removalAuthority !== 'whatsapp-native');
   return !!fresh && fresh.participants.every(p => identity(serial(p?.id)))
       && !fresh.participants.some(p => aliases.has(serial(p?.id)));
 }

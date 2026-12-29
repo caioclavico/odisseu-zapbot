@@ -1,6 +1,10 @@
 # Versões do Odisseu
 
-## 0.24.3 — candidata, ainda não publicada
+## 0.24.4 — candidata, ainda não publicada
+
+- Moderação: `!ban` verifica quem solicitou o comando e deixa o WhatsApp decidir a permissão do Odisseu para remover o participante; a mensagem de sucesso continua exigindo confirmação da remoção no mesmo grupo.
+
+## 0.24.3 — publicada
 
 - Moderação: `!ban` confirma o cargo atual do próprio Odisseu no WhatsApp quando os identificadores da sessão e do grupo não bastam, sem aceitar permissões contraditórias ou dispensar a confirmação da remoção.
 
