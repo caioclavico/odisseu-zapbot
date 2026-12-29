@@ -124,8 +124,8 @@ t('o adaptador consulta o cargo no metadado atualizado, mesmo quando a primeira 
   const snapshot=()=>({
     id:{_serialized:gid},
     ...(refreshed ? {
-      groupMetadata:{participants:{serialize:()=>
-        [{id:{user:'51001',server:'c.us'},isAdmin:true,isSuperAdmin:false}]}}
+      groupMetadata:{serialize:()=>({participants:
+        [{id:{user:'51001',server:'c.us'},isAdmin:true,isSuperAdmin:false}]})}
     } : {}),
   });
   global.window={
@@ -320,7 +320,7 @@ t('ban usa o cargo nativo do próprio grupo quando os aliases não conseguem con
   global.window={require:name=>{
     if(name==='WAWebUserPrefsMeUser')return {getMaybeMePnUser:()=>({_serialized:self}),getMaybeMeLidUser:()=>null};
     a.equal(name,'WAWebGroupQueryJob');return {queryAndUpdateGroupMetadataById:async({id})=>{a.equal(id,gid);refreshCount++;}};
-  },WWebJS:{getChat:async (id,opts)=>{a.equal(id,gid);a.deepEqual(opts,{getAsModel:false});return {id:{_serialized:gid},groupMetadata:{participants:{serialize:()=>[member(phone,true),member(selfLid,true)]}},iAmAdmin(){a.ok(refreshCount>0);roleReads++;return true;}};}}};
+  },WWebJS:{getChat:async (id,opts)=>{a.equal(id,gid);a.deepEqual(opts,{getAsModel:false});return {id:{_serialized:gid},groupMetadata:{serialize:()=>({participants:[member(phone,true),member(selfLid,true)]})},iAmAdmin(){a.ok(refreshCount>0);roleReads++;return true;}};}}};
   try{m.client.pupPage={evaluate:async(fn,...args)=>fn(...args)};const r=await inspectGroupAdmin(m,{checkBot:true,requireGroup:true});a.equal(r.actor,'admin');a.equal(r.bot,'admin');a.equal(r.chat,group);a.equal(refreshCount,1);a.equal(roleReads,1);}finally{if(previous===undefined)delete global.window;else global.window=previous;}
 });
 
@@ -502,4 +502,60 @@ t('alvo citado usa author/participant somente do mesmo grupo e não aceita contr
   a.equal(await resolveQuotedGroupSender(m,{from:gid,author:target,id:{participant:'99999@c.us'}}),null);
   a.equal(await resolveQuotedGroupSender(m,{from:'34567@g.us',author:target}),null);
   a.equal(await resolveQuotedGroupSender(m,{from:gid}),null);
+});
+
+// The pinned 1.34.6 getChatModel uses groupMetadata.serialize().participants
+// and WAWebLidMigrationUtils.toPn. Exercise the page callback itself, not a
+// fabricated already-normalized result.
+t('ban quoted PN missing from cached group resolves exact refreshed LID via official row projection', async()=>{
+  const {resolveGroupMember,resolveQuotedGroupSender,confirmGroupRemoval}=require('../../src/js/adapters/whatsapp/odisseu-group-admin.cjs');
+  const target='51009@c.us', targetLid='70009@lid';
+  const m=mock([member(phone,true)],{resolve:async()=>[]});
+  const chat=await m.getChat();chat.removeParticipants=()=>a.fail('no actual removal');
+  const v=await inspectGroupAdmin(m,{requireGroup:true,forRemoval:true});
+  const quoted={from:gid,id:{remote:gid,participant:{_serialized:target}},author:target};
+  a.equal(await resolveQuotedGroupSender(m,quoted),target);
+  let rows=[member(phone,true),member(targetLid)],refreshes=0;
+  const prev=global.window;
+  global.window={
+    WWebJS:{getChat:async(id,opts)=>{
+      a.equal(id,gid);a.deepEqual(opts,{getAsModel:false});
+      // Native collection has .get(), but no .serialize() method!
+      return {id:{_serialized:gid},groupMetadata:{participants:{get:()=>null},serialize:()=>({participants:rows})}};
+    }},
+    require(name){
+      if(name==='WAWebGroupQueryJob')return {queryAndUpdateGroupMetadataById:async({id})=>{a.equal(id,gid);refreshes++;}};
+      if(name==='WAWebLidMigrationUtils')return {toPn:wid=>wid._serialized===targetLid?{_serialized:target}:wid};
+      throw Error('unexpected native module');
+    }
+  };
+  try{
+    m.client.pupPage={evaluate:async(fn,...args)=>fn(...args)};
+    a.equal(await resolveGroupMember(m,v,target),targetLid);
+    a.equal(refreshes,1);
+    rows=[member(phone,true),member(targetLid),member(target)];
+    a.equal(await resolveGroupMember(m,v,target),null,'ambiguous projected rows');
+    rows=[member(phone,false),member(targetLid)];
+    a.equal(await resolveGroupMember(m,v,target),null,'demoted actor must fail closed');
+    rows=[member(phone,true),member(targetLid)];
+    m.client.getContactLidAndPhone=async ids=>{a.deepEqual(ids,[target]);return [{pn:target,lid:targetLid}];};
+    a.equal(await confirmGroupRemoval(m,v,target,targetLid),false,'still present via raw LID');
+    rows=[member(phone,true)];
+    a.equal(await confirmGroupRemoval(m,v,target,targetLid),true,'absence confirmed with full pair');
+  }finally{if(prev===undefined)delete global.window;else global.window=prev;}
+});
+
+t('ban retries a missing official target pair only after refreshing exact group',async()=>{
+  const {resolveGroupMember}=require('../../src/js/adapters/whatsapp/odisseu-group-admin.cjs');
+  const target='51009@c.us', targetLid='70009@lid';let refreshed=false,calls=0;
+  const m=mock([member(phone,true)],{resolve:async ids=>{
+    a.deepEqual(ids,[target]);calls++;return refreshed?[{pn:target,lid:targetLid}]:[];
+  }});
+  const chat=await m.getChat();chat.removeParticipants=()=>a.fail('no real removal');
+  const v=await inspectGroupAdmin(m,{requireGroup:true,forRemoval:true});
+  m.client.pupPage={evaluate:async(_fn,id,inspectSelf)=>{
+    a.equal(id,gid);a.equal(inspectSelf,false);refreshed=true;return {id,participants:[member(phone,true),member(targetLid)]};
+  }};
+  a.equal(await resolveGroupMember(m,v,target),targetLid);
+  a.equal(calls,2);
 });

@@ -26,11 +26,27 @@ def envelope(protocol,q):
     return canonical({'payload':raw.decode(),'signature':sig})
 
 def live(version='v0.24.4',rev='a',node='a',writer='b',schema='c',basis=10):
-    return {'identity':{'revision':R(rev),'version':version,'images':{'node':I(node),'writer':I(writer)},
+    state={'identity':{'revision':R(rev),'version':version,'images':{'node':I(node),'writer':I(writer)},
         'enrollmentSha256':H('d'),'topologySha256':H('e'),'claimSha256':H('f'),'schemaSha256':H(schema)},
         'checkpoint':{'databases':{'pokemon':H('1'),'platform':H('2')},
                       'basis':{'pokemon':basis,'platform':basis+2},'snapshotSha256':H('3')},
         'ready':True,'writerOpen':True,'sourceRetired':True}
+    state['nativeLive']=live_native(state['checkpoint']);return state
+
+def live_native(cp):
+    return {'kind':'signed-witness','databases':cp['databases'],'basis':cp['basis'],'evidenceSha256':H('9')}
+
+class LiveAuthorityTest(unittest.TestCase):
+    def test_current_signed_witness_can_advance_without_relabeling_proof(self):
+        s=live();old=copy.deepcopy(s['checkpoint'])
+        s['nativeLive']['basis']={'pokemon':11,'platform':20}
+        self.assertTrue(live_covers(s,old));self.assertEqual(s['checkpoint'],old)
+        self.assertFalse(covers({**old,'snapshotSha256':H('0')},old))
+        with self.assertRaises(Refused):native_live(s['nativeLive'],old,exact=True)
+        for broken in ({**s['nativeLive'],'basis':{'pokemon':9,'platform':20}},
+                       {**s['nativeLive'],'databases':{'pokemon':H('0'),'platform':H('2')}},
+                       {**s['nativeLive'],'evidenceSha256':'invalid'}):
+            with self.assertRaises(Refused):native_live(broken,old)
 
 def candidate(s):
     return {k:copy.deepcopy(s['identity'][k]) for k in CANDIDATE_FIELDS}
@@ -79,15 +95,15 @@ class LifecycleTest(unittest.TestCase):
             cp=copy.deepcopy(self.live['checkpoint'])
             if step=='checkpoint_verified':
                 cp['basis']['pokemon']+=4;cp['basis']['platform']+=2
-                return PhaseResult(H('1'),cp,guard=True)
+                return PhaseResult(H('1'),cp,guard=True,native_live=live_native(cp))
             if step in ('preflight','backup_verified','writer_drained'):return PhaseResult(H('1'))
             cp=copy.deepcopy(frozen)
             if step==self.regress:cp['basis']['pokemon']-=1
             i=self.admission(p)
             if step==self.drift:i['claimSha256']=H('0')
             if step==self.frozen_increase:cp['basis']['pokemon']+=1
-            if step=='completed':self.live.update(identity=i,checkpoint=cp)
-            return PhaseResult(H('2'),cp,i,True)
+            if step=='completed':self.live.update(identity=i,checkpoint=cp,nativeLive=live_native(cp))
+            return PhaseResult(H('2'),cp,i,True,native_live=live_native(cp))
         return run
 
     def admission(self,p):
@@ -198,7 +214,7 @@ def proof_records(p):
          'provenanceVerified':True,'noRuntimeMutation':True},
       'restore':{'kind':'restore-v2','checkpoint':cp,'sourceKvsSha256':H('a'),
          'restoredKvsSha256':H('a'),'sealedBackupSha256':H('b'),'restoredCheckpoint':cp,
-         'cipherAuthenticated':True,'isolatedRestore':True,'noRuntimeMutation':True},
+         'cipherAuthenticated':True,'isolatedRestore':True,'sameAuthorityResumed':True,'protectedObservationWindowSha256':H('c'),'sourceNativeReceiptSha256':H('d')},
       'rollback':{'kind':'rollback-readiness-v2','fromCandidate':p['candidate'],
          'targetImages':p['current']['images'],'targetSchemaSha256':p['candidate']['schemaSha256'],
          'inverseConfigSha256':H('a'),'offlineTestSha256':H('b'),'offlineTestsPassed':True,

@@ -16,6 +16,7 @@ from node_successor_v2 import NodePolicy,NodeDocker
 from pack_node_successor_v2 import read_tree
 from stage_service_v2 import stage as stage_service,CODE,UNITS,SETUP
 from phase_journal import PHASES
+from canonical_lineage_v2 import lineage,plan_images
 LEGACY=pathlib.Path('/opt/odisseu-contabo-sealed-release-v1')
 ADMITTED=LEGACY/'admitted'
 
@@ -24,21 +25,9 @@ def assignment(raw,name):
     require(len(a)==1,'enroll-template-assignment');return ast.literal_eval(a[0].value)
 
 def find_legacy_terminal(expected):
-    require(matches(HEX64,expected) and not (ADMITTED/'journal'/'active.json').exists(),'enroll-legacy-unresolved')
-    rows=[]
-    for f in (ADMITTED/'journal').glob('*-complete.json'):
-        raw=read_exact(f,0,0o600,65536)
-        if sha(raw)==expected:rows.append(decode(raw,65536))
-    require(len(rows)==1,'enroll-legacy-terminal');r=rows[0]
-    require(r['state']=='complete' and r['phase']=='completed' and [x['phase'] for x in r['receipts']]==list(PHASES),'enroll-legacy-complete')
-    # Every legacy claim is terminal; no orphan could race new service.
-    for f in (ADMITTED/'journal').iterdir():
-        if re.fullmatch('[a-f0-9]{48}\\.json',f.name):
-            claim=decode(read_exact(f,0,0o600,65536),65536);term=decode(read_exact(f.with_name(f.stem+'-complete.json'),0,0o600,65536),65536)
-            require(claim['ticket']==term['ticket'] and claim['planSha256']==term['planSha256'] and term['state']=='complete' and term['phase']=='completed','enroll-legacy-orphan')
-    return r
+    return lineage(expected)[0]
 
-def prepare(source,target,review,baseline,fixture):
+def prepare(source,target,review,baseline,fixture,*,protected_observation=False):
     require(os.geteuid()==0,'enroll-root')
     source=pathlib.Path(source).resolve(strict=True);target=pathlib.Path(target);directory(target.parent,0,0o700)
     require(not target.exists(),'enroll-already-attempted')
@@ -49,9 +38,9 @@ def prepare(source,target,review,baseline,fixture):
             matches(HEX40,review['initialRevision']) and matches(HEX40,review['builderTreeSha']) and
             set(review['reviewedHostCode'])==set(HOST_CODE) and set(review['nativeCode'])==set(SCANNER) and
             set(review['reviewedCode'])==set(CODE+UNITS+SETUP),'enroll-reviewed-input')
-    terminal=find_legacy_terminal(review['legacyReceiptSha256'])
+    terminal,prior_root,local_receipt=lineage(review['legacyReceiptSha256'])
     require((terminal['sourceSha'],terminal['version'])==(review['initialRevision'],review['initialVersion']),'enroll-legacy-version')
-    plan_raw=read_exact(ADMITTED/'plan.json',0,0o400,65536)
+    plan_raw=read_exact(prior_root/'plan.json',0,0o400,65536)
     require(sha(plan_raw)==terminal['planSha256'],'enroll-legacy-plan');plan=decode(plan_raw,65536)
     for n,pin in review['reviewedHostCode'].items():code_bytes(CTRL/n,pin)
     sys_path=str(CTRL)
@@ -60,7 +49,9 @@ def prepare(source,target,review,baseline,fixture):
     en=h._read(CUT/'enrollment.json',review['currentEnrollmentSha256']);claim=c.read_root_claim();pins=c.witness_pins(claim)
     require(claim['sha256']==en['claimSha256']==review['currentClaimSha256'] and en['topologySha256']==review['currentTopologySha256']==pins['topology-sha256'],'enroll-current-pins')
     top=h._read(ROOT/'topology.json',en['topologySha256'])
-    require(top['roles']['node']['image_id']==plan['candidateNodeImage'] and top['roles']['writer']['image_id']==plan['currentWriterImage'],'enroll-legacy-image')
+    require((top['roles']['node']['image_id'],top['roles']['writer']['image_id'])==plan_images(prior_root,plan),'enroll-legacy-image')
+    if local_receipt is not None:
+        live=local_receipt['current'];require(live['enrollmentSha256']==review['currentEnrollmentSha256'] and live['claimSha256']==claim['sha256'] and live['topologySha256']==en['topologySha256'],'enroll-canonical-live-pin')
     found=[]
     for d in CUT.iterdir():
         if STAGE.fullmatch(d.name) and (d/'readmission.json').is_file():
@@ -72,7 +63,7 @@ def prepare(source,target,review,baseline,fixture):
     controller=code_bytes(old/'controller.py',r['controllerSha256'])
     proof=code_bytes(old/'prove-release.py',r['releaseProofSha256'])
     require(assignment(controller,'HASHES')==review['reviewedHostCode'],'enroll-controller-code-pins')
-    start_path=ADMITTED/'phase-code'/('start-'+old.name.removesuffix('-v1')+'-frozen.py')
+    start_path=prior_root/'phase-code'/('start-'+old.name.removesuffix('-v1')+'-frozen.py')
     start=code_bytes(start_path,review['startTemplateSha256'])
     code_bytes(old/'probe-node-hydration.cjs',review['probeSha256'],128000)
     code_bytes(pathlib.Path('/opt/odisseu-contabo-runtime-build-354/src/docker/chromium-seccomp.json'),review['seccompSha256'])
@@ -111,7 +102,8 @@ def prepare(source,target,review,baseline,fixture):
        'seccompSha256':review['seccompSha256'],'seccompOptionsSha256':sha(canonical(node['HostConfig']['SecurityOpt'])),
        'template':template,'probeSha256':review['probeSha256'],'witnessPublicSha256':review['witnessPublicSha256']}
     host=Host(target,{},cfg);x=host.context();require(host.live_light(x)['ready'] is True and host.live_light(x)['writerOpen'] is True,'enroll-ready')
-    obs=host.scan(x,capture_schema=True);cfg['initial']['schemaSha256']=obs.pop('schemaSha256')
+    obs=host.enrollment_observation_window(x) if protected_observation else host.scan(x,capture_schema=True)
+    cfg['initial']['schemaSha256']=obs.pop('schemaSha256')
     require(matches(HEX64,cfg['initial']['schemaSha256']),'enroll-native-schema')
     # Re-observe full identity and exact schema; no capture override at runtime.
     actual=host.heartbeat();require(actual['identity']==cfg['initial'] and actual['ready'] is True and
@@ -144,6 +136,11 @@ def prepare(source,target,review,baseline,fixture):
     receipt={'status':'CONCRETE_HOST_ENROLLMENT_CAPTURED_INERT_NO_RELEASE','profileSha256':profile_sha,'hostProfileSha256':host_sha,
        'nativeReceiptSha256':obs['receiptSha256'],'legacyReceiptSha256':review['legacyReceiptSha256'],'baselineSha256':sha(envelope),
        'serviceInstalled':False,'releaseAuthority':False}
+    if protected_observation:
+        from observation_window_v2 import verify_window_receipt
+        w=target/'observation-window';digest=sha(read_exact(w/'window-complete.json',0,0o400,32768))
+        require(verify_window_receipt(w,digest,receipt['nativeReceiptSha256']),'enroll-protected-window-receipt')
+        receipt['observationWindowSha256']=digest
     exclusive(target/'enrollment-receipt.json',canonical(receipt));sync(target);return receipt
 
 def precheck(source,review,baseline,fixture):
@@ -216,11 +213,11 @@ def main():
     import argparse
     p=argparse.ArgumentParser(description=__doc__)
     m=p.add_mutually_exclusive_group(required=True);m.add_argument('--prepare-only',action='store_true');m.add_argument('--precheck-only',action='store_true');m.add_argument('--capture-baseline-only',action='store_true')
-    p.add_argument('--source',required=True);p.add_argument('--target')
+    p.add_argument('--source',required=True);p.add_argument('--target');p.add_argument('--protected-observation',action='store_true')
     p.add_argument('--reviewed-enrollment',required=True);p.add_argument('--baseline',required=True);p.add_argument('--fixture',required=True)
-    a=p.parse_args();require(os.geteuid()==0 and (a.precheck_only or (a.prepare_only or a.capture_baseline_only) and a.target),'enroll-mode')
+    a=p.parse_args();require(os.geteuid()==0 and (a.precheck_only or (a.prepare_only or a.capture_baseline_only) and a.target) and (not a.protected_observation or a.prepare_only),'enroll-mode')
     review=decode(read_exact(pathlib.Path(a.reviewed_enrollment).resolve(),0,0o400,65536),65536)
-    result=precheck(a.source,review,a.baseline,a.fixture) if a.precheck_only else capture_live_baseline(review,a.baseline,a.target) if a.capture_baseline_only else prepare(a.source,a.target,review,a.baseline,a.fixture)
+    result=precheck(a.source,review,a.baseline,a.fixture) if a.precheck_only else capture_live_baseline(review,a.baseline,a.target) if a.capture_baseline_only else prepare(a.source,a.target,review,a.baseline,a.fixture,protected_observation=a.protected_observation)
     print(canonical(result).decode(),flush=True)
 if __name__=='__main__':
     try:main()

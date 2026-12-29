@@ -9,7 +9,7 @@ import hashlib
 import json
 import re
 from plan_contract import require, fields, matches, HEX64, TICKET, sha, canonical
-from lifecycle_v2 import covers
+from lifecycle_v2 import live_covers
 from phase_journal import PHASES
 
 GROUP = re.compile(r'[0-9]{5,24}(?:-[0-9]{5,24})?@g\.us')
@@ -41,10 +41,10 @@ def private_scope(plan,plan_sha,terminal,state,approved,activity,membership,opt_
             [x['phase'] for x in terminal['receipts']]==list(PHASES) and
             all(matches(HEX64,x['sha256']) for x in terminal['receipts']),
             'announcement-terminal')
-    require(fields(state,{'identity','checkpoint','ready','sourceRetired','writerOpen'}) and
+    require(fields(state,{'identity','checkpoint','nativeLive','ready','sourceRetired','writerOpen'}) and
             state['ready'] is True and state['writerOpen'] is True and state['sourceRetired'] is True and
             all(state['identity'].get(k)==plan['candidate'][k] for k in plan['candidate']) and
-            covers(state['checkpoint'],plan['checkpoint']),'announcement-live')
+            live_covers(state,plan['checkpoint']),'announcement-live')
     require(fields(approved,{'version','text','approvalMessageId'}) and
             approved['version']==plan['version'].removeprefix('v') and
             type(approved['approvalMessageId']) is str and

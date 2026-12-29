@@ -35,6 +35,40 @@ def phase_marker(path,uid,mode,expected):
     raw=read_exact(path,uid,mode,4096)
     return json.loads(raw)['phase']==expected if path.suffix=='.json' else re.search(rb':phase\s+:'+expected.encode()+rb'(?:\s|,|\})',raw) is not None
 
+# Capture the original stdout before loading any Datomic code. SQL/client
+# diagnostics and Clojure println then go only to stderr; the source entry
+# emits exact protocol lines explicitly via the original PrintStream.
+NATIVE_PROTOCOL_PREFIX=b"""(def scanner-protocol-out System/out)
+(System/setOut System/err)
+(alter-var-root #'*out* (constantly (java.io.PrintWriter. System/err true)))
+"""
+NATIVE_FAILURE_STAGES=frozenset(('arguments','credential-metadata','connect','database-identity','schema','current','history','release-connections','fresh-connect','fresh-basis','output'))
+NATIVE_FAILURE_CLASSES=frozenset(('memory','sql','missing-file','access-denied','io','unsupported-native-value','native-refusal','other'))
+def native_attempt_result(returncode,stdout,stderr,reader_same,*,timeout=False):
+    # Never return stderr, stdout, a Java exception message, DB ID, nonce
+    # or data. Only fixed enumerated classification and bounded counts.
+    require(type(stdout) is bytes and type(stderr) is bytes and type(reader_same) is bool,'native-attempt-types')
+    # The process might log before the protocol stream is isolated. A
+    # unique strictly formed failed marker in noisy stdout can classify a
+    # refusal, but never grants success or relaxes exact native proof parsing.
+    markers=[re.fullmatch(rb'NATIVE_SOURCE_CHECKPOINT_REFUSED_NO_RELEASE ([a-z-]+) ([a-z-]+)',line)
+             for line in stdout.splitlines() if line.startswith(b'NATIVE_SOURCE_CHECKPOINT_REFUSED_NO_RELEASE')]
+    m=markers[0] if returncode==2 and len(markers)==1 else None
+    stage,category='unclassified','unclassified'
+    if m:
+        a,b=m[1].decode('ascii'),m[2].decode('ascii')
+        if a in NATIVE_FAILURE_STAGES and b in NATIVE_FAILURE_CLASSES:stage,category=a,b
+    low=stderr.lower()
+    features={k:v in low for k,v in (
+        ('compile',b'syntax error'),('class-not-found',b'classnotfoundexception'),
+        ('missing-java',b'could not find or load main class'),('memory',b'outofmemoryerror'),
+        ('access',b'permission denied'),('missing-file',b'no such file or directory'),
+        ('docker-exec',b'oci runtime exec failed'))}
+    accepted=not timeout and returncode==0 and 0<len(stdout)<=8192 and reader_same
+    return {'status':'NATIVE_SCANNER_PROCESS_RETURNED_NO_RELEASE' if accepted else 'NATIVE_SCANNER_PROCESS_REFUSED_PRESERVED',
+        'exitCode':returncode,'timedOut':timeout,'stdoutBytes':len(stdout),'stderrBytes':len(stderr),
+        'readerPidUnchanged':reader_same,'stage':stage,'classification':category,'stderrCategories':features,'releaseAuthority':False}
+
 class Host:
     def __init__(self,base,profile,cfg):
         self.base=pathlib.Path(base);self.profile=profile;self.cfg=cfg;self.docker=LocalDocker()
@@ -121,7 +155,7 @@ class Host:
         require(False,'admitted-exporter-unpinned')
     def native_ids(self,x):
         c=x['claim']['claim'];return {'pokemon':c['pokemon_db_id'],'platform':c['platform_db_id']}
-    def cached_checkpoint(self,x,bases,evidence_sha):
+    def cached_checkpoint(self,x,bases,evidence_sha,*,exact=True):
         pointer=self.base/'native-cache.json'
         if not pointer.exists():return None
         raw=read_exact(pointer,0,0o400,4096);p=decode(raw)
@@ -131,16 +165,22 @@ class Host:
         d=decode(detail_raw,32768);cp=observation_checkpoint(d['observations'])
         require(cp==d['checkpoint'] and d['status']=='NATIVE_SOURCE_CHECKPOINT_VERIFIED_NO_RELEASE' and d['releaseAuthority'] is False,'admitted-cache-native')
         require(cp['databases']=={k:native_id_sha(v) for k,v in self.native_ids(x).items()},'admitted-cache-native-identity')
-        if cp['basis']!=bases:return None
+        if exact and cp['basis']!=bases:return None
+        require(all(bases[k]>=cp['basis'][k] for k in cp['basis']),'admitted-live-basis-regression')
         require(all(bases[k]>=x['retirement']['bases'][k+'-db-basis'] for k in ('pokemon','platform')),'admitted-cache-basis-regression')
         require(sha(canonical({k:r['schema'] for k,r in d['observations'].items()}))==self.cfg['initial']['schemaSha256'],'admitted-schema-drift')
         # Native immutable basis + exact DB identity independently freshly
         # observed. Only reuse the full history commitment for this exact basis.
         require(matches(HEX64,evidence_sha),'admitted-fresh-basis-proof')
+        if not exact:
+            # Explicit historical commitment, NOT a digest of newer live
+            # bases. The caller separately returns the signed witness.
+            return {'checkpoint':cp,'nativeIds':self.native_ids(x),'receiptSha256':p['receiptSha256']}
         rec={'status':'NATIVE_CACHED_EXACT_BASIS_VERIFIED_NO_RELEASE','sourceReceiptSha256':p['receiptSha256'],
              'freshBasisEvidenceSha256':evidence_sha,'checkpoint':cp,'releaseAuthority':False}
-        digest=exclusive(self.scans/('reuse-'+secrets.token_hex(32)+'.json'),canonical(rec));sync(self.scans)
-        return {'checkpoint':cp,'nativeIds':self.native_ids(x),'receiptSha256':digest}
+        file=self.scans/('reuse-'+secrets.token_hex(32)+'.json')
+        digest=exclusive(file,canonical(rec));sync(self.scans)
+        return {'checkpoint':cp,'nativeIds':self.native_ids(x),'receiptSha256':digest,'receiptFile':file}
     def signed_bases(self,x):
         from cryptography.hazmat.primitives.serialization import load_der_public_key
         from witness_emission import payload_bytes
@@ -197,14 +237,28 @@ class Host:
             nonce=secrets.token_hex(32)
             # clojure.main stdin has the same local source semantics as three
             # pinned -i files; explicitly return to user namespace afterwards.
-            program=self.native_code[SCANNER[0]]+b"\n(in-ns 'user)\n"+self.native_code[SCANNER[1]]+b'\n'+self.native_code[SCANNER[2]]
+            program=NATIVE_PROTOCOL_PREFIX+self.native_code[SCANNER[0]]+b"\n(in-ns 'user)\n"+self.native_code[SCANNER[1]]+b'\n'+self.native_code[SCANNER[2]]
             args=DOCKER+['exec','-i','--user','10001:10001','--workdir','/opt/datomic',cid,'/opt/java/openjdk/bin/java',
              '-Xms128m','-Xmx768m','--enable-native-access=ALL-UNNAMED','-cp',cp.decode('ascii'),'clojure.main','-',nonce]
-            result=subprocess.run(args,input=program,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=180)
-            require(result.returncode==0 and 0<len(result.stdout)<=8192 and self.docker.inspect('container',cid)['State']['Pid']==current['State']['Pid'],'admitted-native-scan')
-            job=self.scans/nonce;job.mkdir(mode=0o700)
+            job=self.scans/nonce;job.mkdir(mode=0o700);sync(self.scans)
+            intent={'status':'NATIVE_SOURCE_SCAN_INTENT_NO_RELEASE','readerIdSha256':sha(cid.encode('ascii')),
+                'imageId':item['image_id'],'classpathSha256':sha(cp),'scannerSha256':sha(program),'releaseAuthority':False}
+            exclusive(job/'scan-intent.json',canonical(intent));sync(job)
+            print('NATIVE_SCAN_ATTEMPT_STARTED_NO_RELEASE',sha(canonical(intent)),flush=True)
+            try:
+                result=subprocess.run(args,input=program,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=180)
+                reader_same=self.docker.inspect('container',cid)['State']['Pid']==current['State']['Pid']
+                detail=native_attempt_result(result.returncode,result.stdout,result.stderr,reader_same)
+            except subprocess.TimeoutExpired as err:
+                detail=native_attempt_result(None,err.stdout or b'',err.stderr or b'',False,timeout=True)
+            except (OSError,subprocess.SubprocessError):
+                detail=native_attempt_result(None,b'',b'',False)
+            exclusive(job/'scan-result.json',canonical(detail));sync(job)
+            print('NATIVE_SCAN_PROCESS_RESULT',canonical(detail).decode('ascii'),flush=True)
+            require(detail['status']=='NATIVE_SCANNER_PROCESS_RETURNED_NO_RELEASE','admitted-native-scan')
             mins={k:x['retirement']['bases'][k+'-db-basis'] for k in ('pokemon','platform')}
             observation=persist_source_observation(job,result.stdout,nonce,self.native_ids(x),minimum_basis=mins,owner_uid=0)
+            observation['receiptFile']=job/('native-source-'+nonce+'.json')
             detail=decode(read_exact(job/('native-source-'+nonce+'.json'),0,0o400,32768),32768)
             schema_digest=sha(canonical({k:r['schema'] for k,r in detail['observations'].items()}))
             if capture_schema:observation['schemaSha256']=schema_digest
@@ -318,7 +372,17 @@ class Host:
         if release.exists():
             marker=decode(read_exact(release,0,0o444,4096))=={'claimSha256':id['claimSha256'],'topologySha256':id['topologySha256'],'releaseAuthority':True}
             require(marker,'admitted-release-marker-drift')
-        obs=self.scan(x);self.source(x)
+        if active and v['phase']=='open':
+            bases,evidence=self.signed_bases(x);obs=self.cached_checkpoint(x,bases,evidence,exact=False)
+            require(obs is not None,'admitted-live-no-verified-checkpoint')
+            nl={'kind':'signed-witness','databases':obs['checkpoint']['databases'],'basis':bases,'evidenceSha256':evidence}
+        else:
+            obs=self.scan(x)
+            if active:
+                bases,evidence=self.signed_bases(x);require(bases==obs['checkpoint']['basis'],'admitted-frozen-signed-basis')
+                nl={'kind':'signed-witness','databases':obs['checkpoint']['databases'],'basis':bases,'evidenceSha256':evidence}
+            else:nl={'kind':'native-observation','databases':obs['checkpoint']['databases'],'basis':obs['checkpoint']['basis'],'evidenceSha256':obs['receiptSha256']}
+        self.source(x)
         if active:frame=x['proof'].frame(x['pins'],top,x['retirement']['bases']);require(matches(HEX64,frame),'admitted-post-scan-witness')
         fresh=False
         try:
@@ -326,13 +390,13 @@ class Host:
             fresh=(cfg['enrollmentSha256']==id['enrollmentSha256'] and cfg['schemaSha256']==self.cfg['telemetrySchemaSha256'] and
                 self.call(['/usr/bin/systemctl','show','odisseu-site-telemetry-export.timer','-p','ActiveState','--value']).strip()==b'active')
         except (FileNotFoundError,KeyError):pass
-        return {'identity':id,'checkpoint':obs['checkpoint'],'sourceRetired':True,'writerPhase':v['phase'],'ready':ready,'childAbsent':child,
+        return {'identity':id,'checkpoint':obs['checkpoint'],'nativeLive':nl,'sourceRetired':True,'writerPhase':v['phase'],'ready':ready,'childAbsent':child,
             **{k:v[k] for k in ('activeReads','activeWrites','admittedWrites','completedWrites','failedWrites')},
             'releaseMarker':marker,'telemetryFresh':fresh,'witnessFresh':frame is not None,'receiptSha256':obs['receiptSha256']}
     def observe(self):
         s=self.observe_phase();x=self.context()
         require(s['identity']==x['identity'],'admitted-live-drift')
-        return {'identity':s['identity'],'checkpoint':s['checkpoint'],'ready':s['ready'],'sourceRetired':s['sourceRetired'],
+        return {'identity':s['identity'],'checkpoint':s['checkpoint'],'nativeLive':s['nativeLive'],'ready':s['ready'],'sourceRetired':s['sourceRetired'],
             'writerOpen':s['writerPhase']=='open','node':x['top']['roles']['node']['id']}
     def github(self):
         # Read locally enrolled least-privilege credential only during real
@@ -349,9 +413,14 @@ class Host:
         # Concrete Site Node profile does not accept rollback.
         return p['operation']=='publish' and p['current']['schemaSha256']==p['candidate']['schemaSha256']
     def legacy_terminal(self,digest,state):
-        path=pathlib.Path('/opt/odisseu-contabo-sealed-release-v1/admitted/journal')/(self.cfg['legacyTicket']+'-complete.json')
-        raw=read_exact(path,0,0o600,65536);r=decode(raw,65536)
-        return (sha(raw)==digest==self.profile['priorLegacyReceiptSha256'] and r['state']=='complete' and r['phase']=='completed' and
+        from canonical_lineage_v2 import lineage
+        r,_,local_receipt=lineage(digest)
+        if local_receipt is not None:
+            live=local_receipt['current'];i=state['identity']
+            require(live['enrollmentSha256']==i['enrollmentSha256'] and live['claimSha256']==i['claimSha256'] and
+                live['topologySha256']==i['topologySha256'] and live['nodeImage']==i['images']['node'] and
+                live['writerImage']==i['images']['writer'],'admitted-canonical-live')
+        return (digest==self.profile['priorLegacyReceiptSha256'] and r['state']=='complete' and r['phase']=='completed' and
             r['ticket']==self.cfg['legacyTicket'] and r['sourceSha']==state['identity']['revision'] and r['version']==state['identity']['version'] and
             state['identity']==self.cfg['initial'] and state['ready'] is True and state['writerOpen'] is True and state['sourceRetired'] is True)
 
@@ -369,6 +438,74 @@ class Host:
         require(marker=={'claimSha256':x['identity']['claimSha256'],'topologySha256':x['identity']['topologySha256'],'releaseAuthority':True},
                 'admitted-light-release-marker')
         return {'identity':x['identity'],'ready':ready,'writerOpen':status['phase']=='open','sourceRetired':True,'node':app['node']}
+    def protected_observation_window(self,x,folder,scan_action):
+        # Explicit owner-approved maintenance window via bootstrap flag or signed proof ticket.
+        # The runtime controller and all holders remain running; no release
+        # token, enrollment, claim or topology is changed by this path.
+        from observation_window_v2 import observe_window
+        pinned=x['identity'];app=roles(x['top']);reader=x['top']['roles']['native-reader']['id']
+        def current_authority():
+            cur=self.context();require(cur['identity']==pinned,'window-enrollment-current')
+            l=self.live_light(cur);svc=self.service()
+            holder={}
+            for name,cid in (('writer',app['writer']),('node',app['node']),('native-reader',reader)):
+                inspect=self.docker.inspect('container',cid)
+                require(inspect['Id']==cid and inspect['Image']==cur['top']['roles'][name]['image_id'] and
+                    inspect['State']['Running'] and inspect['State']['Pid']>0,'window-exact-holder')
+                holder[name]={'idSha256':sha(cid.encode('ascii')),'pid':inspect['State']['Pid']}
+            raw=read_exact(ROOT/'node-release'/'release.json',0,0o444,4096)
+            b,d=self.signed_bases(cur)
+            return {'stable':{'identity':pinned,'controllerPid':int(svc['MainPID']),'holders':holder,
+                        'releaseMarkerSha256':sha(raw)},'witnessFresh':True,'nodeRunning':True,'ready':l['ready']}
+        before=current_authority()
+        writer_pid=before['stable']['holders']['writer']['pid'];ops=LinuxOps(self.hostpins(x),app['writer'])
+        def authority():
+            cur=current_authority();require(cur['stable']==before['stable'],'window-exact-authority');return cur
+        def witness():
+            b,d=self.signed_bases(x);return {'bases':b,'witnessSha256':d}
+        initial_jobs=set(self.scans.iterdir())
+        def terminal():
+            rows=set(self.scans.iterdir())-initial_jobs
+            jobs={f for f in rows if f.is_dir()}
+            if any(not f.is_dir() and not re.fullmatch('reuse-[a-f0-9]{64}\\.json',f.name) for f in rows):return False
+            if not jobs:return True # no durable intent: scanner was not launched
+            if len(jobs)!=1:return False
+            job=next(iter(jobs))
+            if not job.is_dir() or not (job/'scan-intent.json').exists() or not (job/'scan-result.json').exists():return False
+            r=decode(read_exact(job/'scan-result.json',0,0o400,32768))
+            return (type(r['exitCode']) is int and r['timedOut'] is False and r['readerPidUnchanged'] is True and
+                 r['stage']!='fresh-basis' and r['releaseAuthority'] is False)
+        return observe_window(folder,authority=authority,status=lambda:ops.writer_http(writer_pid,'status'),
+            mutate=lambda mode:ops.writer_http(writer_pid,mode),witness=witness,
+            scan=scan_action,scan_terminal=terminal)
+
+    def enrollment_observation_window(self,x):
+        return self.protected_observation_window(x,self.base/'observation-window',lambda:self.scan(x,capture_schema=True))
+
+    def proof_snapshot_window(self,folder,state):
+        # Called only after the signed proof ticket has durably claimed its
+        # explicit observation-window authorization. Resume before restore.
+        x=self.context();require(x['identity']==state['identity'],'admitted-proof-window-current')
+        from proof_operations import snapshot_dump,resource_guard
+        from observation_window_v2 import verify_window_receipt
+        folder=pathlib.Path(folder);window=folder/'observation-window'
+        def capture():
+            obs=self.scan(x)
+            resource_guard(folder);pg,_=self.exact_pg(state);raw,snapshot=snapshot_dump(pg,folder)
+            later=self.scan(x)
+            require(later['checkpoint']==obs['checkpoint'],'observation-window-native-basis-drift')
+            return {**obs,'raw':raw,'snapshot':snapshot}
+        result=self.protected_observation_window(x,window,capture)
+        digest=sha(read_exact(window/'window-complete.json',0,0o400,32768))
+        require(verify_window_receipt(window,digest,result['receiptSha256'],checkpoint=result['checkpoint'],snapshot=result['snapshot']),'admitted-proof-window-receipt')
+        f=result.pop('receiptFile');require(f.is_absolute() and f.resolve(strict=True)==f and self.scans in f.parents,'admitted-proof-source-receipt-path')
+        raw=read_exact(f,0,0o400,32768);r=decode(raw,32768)
+        require(sha(raw)==result['receiptSha256'] and r['checkpoint']==result['checkpoint'] and
+            r['status'] in ('NATIVE_SOURCE_CHECKPOINT_VERIFIED_NO_RELEASE','NATIVE_CACHED_EXACT_BASIS_VERIFIED_NO_RELEASE') and
+            r['releaseAuthority'] is False,'admitted-proof-source-receipt')
+        exclusive(folder/'native-source-evidence.json',raw);sync(folder)
+        return {**result,'windowReceiptSha256':digest}
+
     def heartbeat(self):
         x=self.context();s=self.live_light(x);bases,_=self.signed_bases(x)
         return {**s,'checkpointBasis':bases,'databases':{k:native_id_sha(v) for k,v in self.native_ids(x).items()}}
@@ -379,8 +516,8 @@ class Host:
             terminal['planSha256']==sha(canonical(p)) and terminal['receipts'][-1]=={'phase':'completed','sha256':sha(raw)} and
             r['identity']==live['identity'] and all(r['identity'][k]==p['candidate'][k] for k in ('revision','version','images','schemaSha256')) and
             live['ready'] is True and live['writerOpen'] is True and live['sourceRetired'] is True and
-            (live.get('databases',live.get('checkpoint',{}).get('databases'))==r['checkpoint']['databases']) and
-            all(live.get('checkpointBasis',live.get('checkpoint',{}).get('basis',{}))[k]>=r['checkpoint']['basis'][k] for k in ('pokemon','platform')))
+            (live.get('databases',live.get('nativeLive',{}).get('databases'))==r['checkpoint']['databases']) and
+            all(live.get('checkpointBasis',live.get('nativeLive',{}).get('basis',{}))[k]>=r['checkpoint']['basis'][k] for k in ('pokemon','platform')))
     def reconcile(self,p,records):
         # Every prior terminal has immutable exact root phase receipts; no
         # unproved terminal may be silently ignored. Current live admission
@@ -456,4 +593,4 @@ def enroll(base,profile):
         re.fullmatch('[a-f0-9]{48}',cfg['legacyTicket']) and STAGE.fullmatch(cfg['initialStage']),'admitted-host-profile-shape')
     h=Host(base,profile,cfg)
     return Evidence(h.observe,h.observe_phase,h.native_observe,h.native_restore,h.exact_pg,h.provenance,h.master,
-              h.prior,h.reconcile,h.consumed,h.generation,h.legacy_terminal,h.heartbeat)
+              h.prior,h.reconcile,h.consumed,h.generation,h.legacy_terminal,h.heartbeat,h.proof_snapshot_window)

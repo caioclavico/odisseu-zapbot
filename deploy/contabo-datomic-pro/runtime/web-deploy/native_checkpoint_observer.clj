@@ -6,14 +6,21 @@
 (def schema-attrs [:db/ident :db/valueType :db/cardinality :db/index :db/unique :db/noHistory :db/isComponent :db/fulltext :db/tupleAttrs :db/tupleType :db/tupleTypes :db/doc])
 (defn schema-datoms [db]
   (mapcat (fn [attr] (when-let [eid (d/entid db attr)] (d/datoms db :aevt eid))) schema-attrs))
-(defn native-proof [role db]
-  (k/need (some #(= role (first %)) native-db-names))
-  (let [id (.id db) t (d/basis-t db)
-        schema (k/observe-rows "schema" (schema-datoms db))
-        current (k/observe-rows "current" (d/datoms db :eavt))
-        history (k/observe-rows "history" (d/datoms (d/history db) :eavt))]
-    (k/need (and (k/bounded-id? t) (pos? t)))
-    {:role role :id id :id-sha256 (k/db-id-sha id) :basis t :schema schema :current current :history history}))
+(defn native-proof
+  ([role db] (native-proof role db (fn [_] nil)))
+  ([role db stage!]
+   (k/need (some #(= role (first %)) native-db-names))
+   (stage! "database-identity")
+   (let [id (.id db) t (d/basis-t db)
+         _ (stage! "schema")
+         schema (k/observe-rows "schema" (schema-datoms db))
+         _ (stage! "current")
+         current (k/observe-rows "current" (d/datoms db :eavt))
+         _ (stage! "history")
+         history (k/observe-rows "history" (d/datoms (d/history db) :eavt))]
+     (stage! "database-identity")
+     (k/need (and (k/bounded-id? t) (pos? t)))
+     {:role role :id id :id-sha256 (k/db-id-sha id) :basis t :schema schema :current current :history history})))
 (defn native-line [p]
   (str/join " " (concat ["NATIVE_CHECKPOINT_DB" (:role p) (:id-sha256 p) (:basis p)]
                         (mapcat (fn [scope] [(get-in p [scope :count]) (get-in p [scope :sha256])]) [:schema :current :history]))))

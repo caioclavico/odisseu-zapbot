@@ -1,5 +1,9 @@
 # Versões do Odisseu
 
+## 0.24.6 — candidata, ainda não publicada
+
+- Moderação: corrige a resolução do participante citado no `!ban` com os metadados nativos de grupo e o pareamento oficial PN/LID; mantém autorização do administrador e confirmação da remoção.
+
 ## 0.24.5 — candidata, ainda não publicada
 
 - Moderação: reforça o reconhecimento de administradores PN/LID e exige confirmação da remoção pelo WhatsApp, inclusive em respostas a mensagens.

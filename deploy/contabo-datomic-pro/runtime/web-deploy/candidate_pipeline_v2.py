@@ -13,7 +13,7 @@ from typing import Callable
 
 from plan_contract import (canonical,decode,require,fields,matches,sha,HEX40,HEX64,
                            TICKET,VERSION,Refused)
-from lifecycle_v2 import (_identity, checkpoint, covers, LocalProfile, ROLES)
+from lifecycle_v2 import (_identity, checkpoint, covers, LocalProfile, ROLES, native_live,live_covers)
 from phase_journal import Journal, PHASES
 
 PROTOCOL='odisseu-contabo-candidate-pipeline-v2'
@@ -21,7 +21,7 @@ ACTIVE='candidate-pipeline-active.json'
 MAX_ARTIFACT=64*1024*1024
 COMMON={'protocol','ticket','action','sourceSha','version','issuedAt','expiresAt'}
 PREP=COMMON|{'artifactSha256','artifactSize'}
-PROVE=COMMON|{'prepareTicket','prepareReceiptSha256'}
+PROVE=COMMON|{'prepareTicket','prepareReceiptSha256','observationWindowAuthorized'}
 
 def signed_request(raw,now,verify,action):
     e=decode(raw,8192)
@@ -41,7 +41,7 @@ def signed_request(raw,now,verify,action):
         require(matches(HEX64,q['artifactSha256']) and type(q['artifactSize']) is int and
                 0<q['artifactSize']<=MAX_ARTIFACT,'pipeline-artifact')
     else:
-        require(matches(TICKET,q['prepareTicket']) and matches(HEX64,q['prepareReceiptSha256']),
+        require(matches(TICKET,q['prepareTicket']) and matches(HEX64,q['prepareReceiptSha256']) and q['observationWindowAuthorized'] is True,
                 'pipeline-prepare-receipt')
     return q
 
@@ -69,13 +69,13 @@ class CandidatePipeline:
 
     def _live(self):
         s=self.adapter.observe()
-        require(fields(s,{'identity','checkpoint','ready','sourceRetired','writerOpen'}) and
+        require(fields(s,{'identity','checkpoint','nativeLive','ready','sourceRetired','writerOpen'}) and
                 s['ready'] is True and s['writerOpen'] is True and s['sourceRetired'] is True,
                 'pipeline-live-fence')
-        _identity(s['identity'],True);checkpoint(s['checkpoint']);return s
+        _identity(s['identity'],True);require(live_covers(s,s['checkpoint']),'pipeline-current-native');return s
 
     def _same_runtime(self,a,b):
-        return a['identity']==b['identity'] and covers(b['checkpoint'],a['checkpoint'])
+        return a['identity']==b['identity'] and live_covers(b,a['checkpoint']) and all(b['nativeLive']['basis'][k]>=a['nativeLive']['basis'][k] for k in a['nativeLive']['basis'])
 
     def _no_release_in_flight(self,j):
         require(not os.path.lexists(j.path/'active.json'),'pipeline-release-busy')
@@ -157,19 +157,20 @@ class CandidatePipeline:
                     'pipeline-proof-binding')
             require(j._checked('candidate-prepared-'+s['prepareTicket']+'.json')==s,'pipeline-prep-drift')
             before=self._live()
-            require(before['identity']==s['current'] and covers(before['checkpoint'],s['checkpoint']),
+            require(before['identity']==s['current'] and live_covers(before,s['checkpoint']),
                     'pipeline-proof-live-drift')
             claimed_at=self._claim(j,q,clock)
-            state={**s,'proofClaimedAt':claimed_at,'proofTicket':q['ticket'],'prepareReceiptSha256':q['prepareReceiptSha256'],
+            state={**s,'proofClaimedAt':claimed_at,'proofTicket':q['ticket'],'prepareReceiptSha256':q['prepareReceiptSha256'],'observationWindowAuthorized':q['observationWindowAuthorized'],
                    'stage':'proof-intent'}
             j._write(ACTIVE,state)
             self.progress(q,claimed_at,'image','in-progress')
             try:
                 result=self.adapter.prove_images_and_restore(state.copy(),before,self.profile)
+                after=self._live()
                 require(fields(result,{'checkpoint','proofsSha256'}) and
                         matches(HEX64,result['proofsSha256']) and
                         covers(result['checkpoint'],s['checkpoint']) and
-                        self._same_runtime(before,self._live()),
+                        self._same_runtime(before,after) and live_covers(after,result['checkpoint']),
                         'pipeline-proof-drift')
                 state.update(result);state['stage']='proved'
                 j._write(ACTIVE,state)

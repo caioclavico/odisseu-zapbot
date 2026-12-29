@@ -43,12 +43,25 @@ class RootServiceTest(unittest.TestCase):
   self.put('prepare-artifact.zip',self.art);self.put('prepare-ticket.json',self.pipe('prepare','a',artifactSha256=sha(self.art),artifactSize=len(self.art)))
   self.assertEqual(self.c.cycle(),'V2_PREPARED_NO_RELEASE')
   r=self.out('prepare/receipt')
-  self.put('proofs-ticket.json',self.pipe('prove','b',prepareTicket=r['ticket'],prepareReceiptSha256=r['receiptSha256']))
+  self.put('proofs-ticket.json',self.pipe('prove','b',prepareTicket=r['ticket'],prepareReceiptSha256=r['receiptSha256'],observationWindowAuthorized=True))
   self.assertEqual(self.c.cycle(),'V2_PROVED_NO_RELEASE')
   r=self.out('proofs/receipt')
   self.put('proofs-receipt-ack.json',canonical({'ticket':r['ticket'],'receiptSha256':r['receiptSha256'],'at':self.now}))
   self.assertEqual(self.c.cycle(),'V2_READY_AWAITING_OWNER')
   return self.out('release/readiness')
+ def test_genesis_only_initial_generation_and_bound_route(self):
+  calls=[];g={'kind':'root-genesis-v2','profileSha256':self.rt.profile.sha256,'masterTreeSha':R('a'),'wrapper':{'terminalReceiptSha256':H('a')}}
+  self.c.genesis=lambda:(calls.append(1) or g)
+  self.assertEqual(self.c.cycle(),'V2_IDLE')
+  self.assertEqual(self.out('release/genesis'),g)
+  self.assertEqual(self.out('release/heartbeat')['priorReleaseReceiptSha256'],H('a'))
+  raw=(self.root/'outbox'/filename('release/genesis')).read_bytes()
+  self.assertEqual(forwardable('release/genesis',raw,self.now),raw)
+  with self.assertRaises(ValueError):forwardable('release/baseline',raw,self.now)
+  ready=self.prepare_and_prove();p=decode(ready['plan'].encode(),MAX)
+  self.put('release-ticket.json',release_ticket(p,'9',now=self.now+1));self.now+=1
+  self.assertEqual(self.c.cycle(),'V2_RELEASE_EXECUTED_AWAITING_TERMINAL_CONSUME')
+  n=len(calls);self.c.cycle();self.assertEqual(len(calls),n)
  def test_full_pipeline_publish_and_consumed_heartbeat(self):
   ready=self.prepare_and_prove();p=decode(ready['plan'].encode(),MAX)
   self.put('release-ticket.json',release_ticket(p,'9',now=self.now+1));self.now+=1

@@ -160,14 +160,32 @@ def repin_telemetry(root,archive,pins,old,new,verify_target,service_status,run_d
 # Fixed local Linux adapters; all subprocess output remains local and contains
 # only validated status fields. Token is read only inside the pinned namespace
 # helper from the already-enrolled root-only credential file.
+# Exact V1 root-private directory and read-only writer bind; a container
+# needs mode 0444 only on this admitted token, never on arbitrary credentials.
+TOKEN_PATH='/opt/odisseu-contabo-production/secrets/bridge_maintenance_token'
+TOKEN_BIND='/run/secrets/bridge_maintenance_token'
+TOKEN_METADATA_HELPER=r"""
+def exact_token_metadata(p, resolved, parent, s):
+ return (p=='/opt/odisseu-contabo-production/secrets/bridge_maintenance_token' and resolved==p
+  and stat.S_ISDIR(parent.st_mode) and parent.st_uid==0 and parent.st_gid==0 and stat.S_IMODE(parent.st_mode)==0o700 and parent.st_nlink==2
+  and stat.S_ISREG(s.st_mode) and s.st_uid==0 and s.st_gid==0 and s.st_nlink==1 and s.st_size==65
+  and stat.S_IMODE(s.st_mode) in (0o400,0o600,0o444))
+"""
 HTTP_HELPER=r"""import os,sys,json,pathlib,re,urllib.request,stat
+"""+TOKEN_METADATA_HELPER+r"""
 mode=sys.argv[1]
-assert mode in ('status','enter','freeze')
+assert mode in ('status','enter','freeze','resume')
 p=pathlib.Path('/opt/odisseu-contabo-production/secrets/bridge_maintenance_token')
-fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW)
-with os.fdopen(fd,'r') as f:
- s=os.fstat(f.fileno());assert stat.S_ISREG(s.st_mode) and s.st_uid==0 and s.st_nlink==1 and stat.S_IMODE(s.st_mode) in (0o400,0o600)
- token=f.read(80).strip()
+assert p.parent.resolve(strict=True)==p.parent and p.resolve(strict=True)==p
+parent=os.open(p.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+try:
+ directory=os.fstat(parent)
+ fd=os.open(p.name,os.O_RDONLY|os.O_NOFOLLOW,dir_fd=parent)
+ with os.fdopen(fd,'r') as f:
+  assert exact_token_metadata(str(p),str(p.resolve(strict=True)),directory,os.fstat(f.fileno()))
+  token=f.read(80).strip()
+finally:
+ os.close(parent)
 assert re.fullmatch('[a-f0-9]{64}',token)
 url='http://127.0.0.1:18090/ops/maintenance/'+mode+('?timeoutMs=30000' if mode=='enter' else '')
 request=urllib.request.Request(url,headers={'X-A6-Maintenance-Token':token},method='GET' if mode=='status' else 'POST',data=None if mode=='status' else b'')
@@ -191,6 +209,15 @@ def exact_exec_start(raw,pins):
         fields.get('argv[]')==expected and fields.get('ignore_errors')=='no','host-execstart-exact')
     return Path(path)
 
+def exact_writer_token_bind(container):
+    mounts=container.get('Mounts')
+    require(type(mounts) is list,'host-writer-token-mounts')
+    rows=[m for m in mounts if m.get('Destination')==TOKEN_BIND or m.get('Source')==TOKEN_PATH]
+    require(len(rows)==1 and rows[0].get('Type')=='bind' and rows[0].get('Destination')==TOKEN_BIND and
+        rows[0].get('Source')==TOKEN_PATH and rows[0].get('RW') is False and
+        rows[0].get('Propagation') in ('private','rprivate'),'host-writer-token-readonly-bind')
+    return True
+
 class LinuxOps:
     """No shell, arbitrary program, or externally supplied namespace PID."""
     def __init__(self,pins,writer_id):
@@ -204,14 +231,15 @@ class LinuxOps:
         x=json.loads(self.run(DOCKER+['container','inspect',cid]))[0]
         require(x['Id']==cid,'host-inspect-drift');return x
     def writer_http(self,pid,mode):
-        require(type(pid) is int and pid>0 and mode in ('status','enter','freeze'),'host-http-mode')
+        require(type(pid) is int and pid>0 and mode in ('status','enter','freeze','resume'),'host-http-mode')
         x=self.inspect(self.writer_id)
-        require(x['State']['Running'] and x['State']['Pid']==pid,'host-http-pid')
+        require(x['State']['Running'] and x['State']['Pid']==pid and exact_writer_token_bind(x),'host-http-pid')
         response=json.loads(self.run(['/usr/bin/nsenter','--target',str(pid),'--net','/usr/bin/python3',
                     '-I','-B','-c',HTTP_HELPER,mode],45))
-        require(self.inspect(self.writer_id)['State']['Pid']==pid,'host-http-pid-changed')
+        current=self.inspect(self.writer_id)
+        require(current['State']['Running'] and current['State']['Pid']==pid and exact_writer_token_bind(current),'host-http-pid-changed')
         if mode=='status':counts(response)
-        else:require(response['phase'] in ('draining','quiescent') if mode=='enter' else response['phase']=='frozen','host-http-mutation-refused')
+        else:require(response['phase'] in ('draining','quiescent') if mode=='enter' else response['phase']==('frozen' if mode=='freeze' else 'open'),'host-http-mutation-refused')
         return response
     def service(self):
         fields=dict(x.split('=',1) for x in self.run(['/usr/bin/systemctl','show',UNIT,'-p','ActiveState',
