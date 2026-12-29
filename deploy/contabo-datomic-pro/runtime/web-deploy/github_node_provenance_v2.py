@@ -14,6 +14,7 @@ REPO='caioclavico/odisseu-zapbot'
 REPO_ID=1317446134
 WORKFLOW='.github/workflows/contabo-node-successor-v2.yml'
 BASE='/repos/'+REPO
+BUILDER_PATH=('deploy','contabo-datomic-pro','runtime','web-deploy')
 
 def repository(value):
     return (type(value) is dict and type(value.get('id')) is int and
@@ -48,10 +49,11 @@ def github_api(token):
         return json.loads(data,object_pairs_hook=unique)
     return fetch
 
-def verify_candidate_provenance(ticket,artifact,state,policy,*,api,expected_workflow_sha):
+def verify_candidate_provenance(ticket,artifact,state,policy,*,api,expected_workflow_sha,expected_builder_tree):
     pack=decode_artifact(artifact,ticket,policy)
     source=ticket['sourceSha']
-    require(matches(HEX40,source) and matches(HEX64,expected_workflow_sha),'github-source-pin')
+    require(matches(HEX40,source) and matches(HEX64,expected_workflow_sha) and
+            matches(HEX40,expected_builder_tree),'github-source-pin')
     require((pack['previousSourceSha'],pack['previousVersion'])==
             (state['identity']['revision'],state['identity']['version']),'github-enrolled-baseline')
     repo=api(BASE)
@@ -59,6 +61,19 @@ def verify_candidate_provenance(ticket,artifact,state,policy,*,api,expected_work
     master=api(BASE+'/git/ref/heads/master')
     require(master.get('ref')=='refs/heads/master' and master.get('object',{}).get('type')=='commit'
             and master['object']['sha']==source,'github-master-source')
+    commit=api(BASE+'/git/commits/'+source)
+    require(commit.get('sha')==source,'github-commit-tree-binding')
+    tree_sha=commit.get('tree',{}).get('sha')
+    for component in BUILDER_PATH:
+        require(matches(HEX40,tree_sha),'github-tree-sha')
+        tree=api(BASE+'/git/trees/'+tree_sha)
+        require(tree.get('sha')==tree_sha and tree.get('truncated') is False and
+                type(tree.get('tree')) is list,'github-tree-complete')
+        entries=[entry for entry in tree['tree'] if entry.get('path')==component]
+        require(len(entries)==1 and entries[0].get('type')=='tree' and
+                entries[0].get('mode')=='040000','github-builder-tree')
+        tree_sha=entries[0].get('sha')
+    require(tree_sha==expected_builder_tree,'github-builder-tree-pin')
     file=api(BASE+'/contents/'+WORKFLOW+'?ref='+source)
     require(file.get('path')==WORKFLOW and file.get('type')=='file' and file.get('encoding')=='base64',
             'github-workflow-file')
@@ -103,7 +118,7 @@ def verify_candidate_provenance(ticket,artifact,state,policy,*,api,expected_work
             r.get('head_sha')==source,'github-artifact-run')
     require(api(BASE+'/git/ref/heads/master')==master,'github-master-drift')
     return sha(canonical({'repository':REPO,'repositoryId':REPO_ID,'workflowId':wf['id'],
-        'workflowSha256':expected_workflow_sha,'runId':run_id,'artifactId':artifact_id,
+        'workflowSha256':expected_workflow_sha,'builderTree':expected_builder_tree,'runId':run_id,'artifactId':artifact_id,
         'artifactSha256':sha(artifact),'artifactSize':len(artifact),'sourceSha':source,
         'previousSourceSha':pack['previousSourceSha'],'profileSha256':policy.profile_sha,
         'releaseAuthority':False}))

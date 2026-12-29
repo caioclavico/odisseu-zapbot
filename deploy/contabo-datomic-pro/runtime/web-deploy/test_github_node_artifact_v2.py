@@ -33,6 +33,10 @@ class GitHubNodeArtifact(unittest.TestCase):
             BASE+'/actions/workflows/77/runs?branch=master&event=push&head_sha='+R('d')+'&per_page=100':self.runs,
             BASE+'/actions/runs/55/artifacts?per_page=100':self.artifacts,
             BASE+'/actions/artifacts/99':self.detail}
+        self.responses[BASE+'/git/commits/'+R('d')]={'sha':R('d'),'tree':{'sha':R('0')}}
+        for i,part in enumerate(BUILDER_PATH):
+            self.responses[BASE+'/git/trees/'+R(str(i))]={'sha':R(str(i)),'truncated':False,
+                'tree':[{'path':part,'mode':'040000','type':'tree','sha':R(str(i+1))}]}
         self.enrollment={'protocol':ENROLLMENT,'repository':REPO,'repositoryId':REPO_ID,
             'previousSourceSha':R('a'),'previousVersion':'v0.24.4','profileSha256':self.policy.profile_sha,
             'fixtureSha256':self.policy.fixture_sha,'slots':dict(self.policy.slots),
@@ -45,7 +49,7 @@ class GitHubNodeArtifact(unittest.TestCase):
         return canonical({'payload':raw.decode(),'signature':base64.b64encode(self.key.sign(ENROLLMENT.encode()+b'\n'+raw)).decode()})
     def verify(self):
         return verify_candidate_provenance(self.ticket,self.raw,self.state,self.policy,
-            api=lambda path:copy.deepcopy(self.responses[path]),expected_workflow_sha=sha(self.workflow))
+            api=lambda path:copy.deepcopy(self.responses[path]),expected_workflow_sha=sha(self.workflow),expected_builder_tree=R('4'))
     def enrollment_check(self,d=None):
         return verify_enrollment(self.envelope(d or self.enrollment),base64.b64encode(self.public).decode(),sha(self.public))
     def test_exact_independent_provenance(self):
@@ -74,6 +78,9 @@ class GitHubNodeArtifact(unittest.TestCase):
         self.artifacts['total_count']=2
         with self.assertRaises(Refused):self.verify()
         self.artifacts['artifacts'].append(copy.deepcopy(self.a))
+        with self.assertRaises(Refused):self.verify()
+    def test_builder_tree_independently_pinned(self):
+        self.responses[BASE+'/git/trees/'+R('3')]['tree'][0]['sha']=R('9')
         with self.assertRaises(Refused):self.verify()
     def test_state_baseline_binding(self):
         self.state['identity']['revision']=R('0')

@@ -10,7 +10,7 @@ fails when that baseline does not exist or the previous build does not match.
 ## Baseline enrollment (not provisioned by this PR)
 
 Repository identity is `caioclavico/odisseu-zapbot`, ID `1317446134`.
-In owner-controlled GitHub repository variables configure these three public,
+In owner-controlled GitHub repository variables configure these four public,
 non-secret values after independently verifying the enrolled previous revision:
 
 - `CONTABO_NODE_V2_PUBLIC_BASELINE`: canonical ASCII JSON envelope with
@@ -19,6 +19,10 @@ non-secret values after independently verifying the enrolled previous revision:
   payload bytes, using the independent root-approved enrollment signer.
 - `CONTABO_NODE_V2_BASELINE_SIGNING_PUBLIC`: base64 DER Ed25519 public SPKI.
 - `CONTABO_NODE_V2_BASELINE_SIGNING_PIN`: SHA-256 of that exact DER.
+- `CONTABO_NODE_V2_BUILDER_TREE`: reviewed 40-hex Git tree ID of the exact
+  `deploy/contabo-datomic-pro/runtime/web-deploy` directory (including transitive
+  packer modules). The workflow refuses any divergence before invoking Python;
+  root independently resolves the candidate commit tree and enforces this pin.
 
 The signed payload has exactly these fields:
 
@@ -67,7 +71,7 @@ No arbitrary Dockerfiles, scripts, published container images or deployment
 commands are accepted as artifact entries.
 
 The root installer must independently enroll the trusted workflow content
-SHA-256, this verifier code, a local authenticated GitHub read-only credential
+SHA-256, the independently reviewed builder Git tree ID, this verifier code, a local authenticated GitHub read-only credential
 for repository Contents and Actions metadata, and the exact Node policy.
 `github_node_provenance_v2.github_api(token)` builds a bounded, fixed-host
 read-only REST API callback. The token must be loaded only from a root-owned
@@ -76,12 +80,13 @@ local secret by the installer; no Site access/token is reused. Then:
 ```python
 verify_candidate_provenance(ticket, artifact, authoritative_state, policy,
     api=github_api(locally_enrolled_readonly_token),
-    expected_workflow_sha=locally_enrolled_workflow_sha)
+    expected_workflow_sha=locally_enrolled_workflow_sha,
+    expected_builder_tree=locally_enrolled_builder_tree)
 ```
 
 The result is the canonical provenance-receipt SHA-256. The verifier requires
 exact repository and workflow path/ID, current master SHA and independently
-pinned workflow bytes, successful master push run (no PR, dispatch, retry or
+pinned workflow bytes and complete builder tree, successful master push run (no PR, dispatch, retry or
 ambiguous artifact), exact non-expired artifact ID and SHA-256 digest/size,
 plus a second read of the artifact's run binding and master ref. No Site
 assertion, signed ticket or arbitrary download URL substitutes for
