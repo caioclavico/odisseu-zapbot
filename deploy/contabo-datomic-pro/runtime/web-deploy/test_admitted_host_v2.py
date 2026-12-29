@@ -39,6 +39,13 @@ class HostEvidenceTest(unittest.TestCase):
   a=native_attempt_result(2,b'NATIVE_SOURCE_CHECKPOINT_REFUSED_NO_RELEASE fresh-basis native-refusal\n',secret+b' Syntax error',True)
   self.assertEqual((a['stage'],a['classification']),('fresh-basis','native-refusal'))
   self.assertTrue(a['stderrCategories']['compile']);self.assertNotIn(secret,canonical(a))
+  noisy=(secret+b'\n')*900+b'NATIVE_SOURCE_CHECKPOINT_REFUSED_NO_RELEASE fresh-basis native-refusal\n'
+  c=native_attempt_result(2,noisy,b'',True)
+  self.assertEqual(c['stage'],'fresh-basis');self.assertEqual(c['classification'],'native-refusal')
+  self.assertNotIn(secret,canonical(c));self.assertEqual(c['stdoutBytes'],len(noisy))
+  duplicate=noisy+b'NATIVE_SOURCE_CHECKPOINT_REFUSED_NO_RELEASE history unsupported-native-value\n'
+  self.assertEqual(native_attempt_result(2,duplicate,b'',True)['stage'],'unclassified')
+  self.assertEqual(native_attempt_result(0,noisy,b'',True)['status'],'NATIVE_SCANNER_PROCESS_REFUSED_PRESERVED')
   b=native_attempt_result(2,b'NATIVE_SOURCE_CHECKPOINT_REFUSED_NO_RELEASE rogue-label arbitrary-label\n',secret,True)
   self.assertEqual((b['stage'],b['classification']),('unclassified','unclassified'))
   self.assertEqual(native_attempt_result(0,b'valid',b'',True)['status'],'NATIVE_SCANNER_PROCESS_RETURNED_NO_RELEASE')

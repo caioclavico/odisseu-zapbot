@@ -35,15 +35,25 @@ def phase_marker(path,uid,mode,expected):
     raw=read_exact(path,uid,mode,4096)
     return json.loads(raw)['phase']==expected if path.suffix=='.json' else re.search(rb':phase\s+:'+expected.encode()+rb'(?:\s|,|\})',raw) is not None
 
+# Capture the original stdout before loading any Datomic code. SQL/client
+# diagnostics and Clojure println then go only to stderr; the source entry
+# emits exact protocol lines explicitly via the original PrintStream.
+NATIVE_PROTOCOL_PREFIX=b"""(def scanner-protocol-out System/out)
+(System/setOut System/err)
+(alter-var-root #'*out* (constantly (java.io.PrintWriter. System/err true)))
+"""
 NATIVE_FAILURE_STAGES=frozenset(('arguments','credential-metadata','connect','database-identity','schema','current','history','release-connections','fresh-connect','fresh-basis','output'))
 NATIVE_FAILURE_CLASSES=frozenset(('memory','sql','missing-file','access-denied','io','unsupported-native-value','native-refusal','other'))
 def native_attempt_result(returncode,stdout,stderr,reader_same,*,timeout=False):
     # Never return stderr, stdout, a Java exception message, DB ID, nonce
     # or data. Only fixed enumerated classification and bounded counts.
     require(type(stdout) is bytes and type(stderr) is bytes and type(reader_same) is bool,'native-attempt-types')
-    lines=stdout.splitlines();m=None
-    if len(lines)==1:
-        m=re.fullmatch(rb'NATIVE_SOURCE_CHECKPOINT_REFUSED_NO_RELEASE ([a-z-]+) ([a-z-]+)',lines[0])
+    # The process might log before the protocol stream is isolated. A
+    # unique strictly formed failed marker in noisy stdout can classify a
+    # refusal, but never grants success or relaxes exact native proof parsing.
+    markers=[re.fullmatch(rb'NATIVE_SOURCE_CHECKPOINT_REFUSED_NO_RELEASE ([a-z-]+) ([a-z-]+)',line)
+             for line in stdout.splitlines() if line.startswith(b'NATIVE_SOURCE_CHECKPOINT_REFUSED_NO_RELEASE')]
+    m=markers[0] if returncode==2 and len(markers)==1 else None
     stage,category='unclassified','unclassified'
     if m:
         a,b=m[1].decode('ascii'),m[2].decode('ascii')
@@ -221,7 +231,7 @@ class Host:
             nonce=secrets.token_hex(32)
             # clojure.main stdin has the same local source semantics as three
             # pinned -i files; explicitly return to user namespace afterwards.
-            program=self.native_code[SCANNER[0]]+b"\n(in-ns 'user)\n"+self.native_code[SCANNER[1]]+b'\n'+self.native_code[SCANNER[2]]
+            program=NATIVE_PROTOCOL_PREFIX+self.native_code[SCANNER[0]]+b"\n(in-ns 'user)\n"+self.native_code[SCANNER[1]]+b'\n'+self.native_code[SCANNER[2]]
             args=DOCKER+['exec','-i','--user','10001:10001','--workdir','/opt/datomic',cid,'/opt/java/openjdk/bin/java',
              '-Xms128m','-Xmx768m','--enable-native-access=ALL-UNNAMED','-cp',cp.decode('ascii'),'clojure.main','-',nonce]
             job=self.scans/nonce;job.mkdir(mode=0o700);sync(self.scans)
