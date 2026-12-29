@@ -36,7 +36,7 @@ class CanonicalLineageTest(unittest.TestCase):
       'changedBlobs':c.CORRECTION_BLOBS,'originalProjectionSha256':c.RUNTIME_PROJECTION,'correctedProjectionSha256':c.RUNTIME_PROJECTION,'projectionEntryCount':c.RUNTIME_ENTRIES,'builderTreeSha':c.BUILDER_TREE},
     'version':'v0.24.5','releaseAuthority':False}
   mh=self.put(self.new/'master-evidence.json',m)
-  p={'sourceSha':CORRECTED,'artifactSourceSha':c.ARTIFACT_SOURCE,'artifactTreeSha':c.TREE,'artifactSha256':c.ARTIFACT,'imageId':c.IMAGE,'version':'v0.24.5','announcement':'none','releaseAuthority':False,'masterReceiptSha256':mh,'current':old}
+  p={'sourceSha':CORRECTED,'masterTreeSha':CORRECTED_TREE,'artifactSourceSha':c.ARTIFACT_SOURCE,'artifactTreeSha':c.TREE,'artifactSha256':c.ARTIFACT,'imageId':c.IMAGE,'version':'v0.24.5','announcement':'none','releaseAuthority':False,'masterReceiptSha256':mh,'current':old}
   pin=self.put(self.new/'plan.json',p)
   terminal=self.make_terminal(self.new,CORRECTED,'v0.24.5','2'*48,pin,True)
   self.wrap={'status':'LOCAL_OWNER_AUTHORIZED_CANONICAL_RELEASE_COMPLETED','sourceSha':CORRECTED,'artifactSourceSha':c.ARTIFACT_SOURCE,'artifactSha256':c.ARTIFACT,'masterReceiptSha256':mh,'previousLegacyReceiptSha256':self.previous,'terminalReceiptSha256':terminal,'terminalAt':110,'current':self.live,'announcement':'none','v2Authority':False}
