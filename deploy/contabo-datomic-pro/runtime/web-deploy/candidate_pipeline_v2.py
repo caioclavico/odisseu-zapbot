@@ -78,11 +78,15 @@ class CandidatePipeline:
             if re.fullmatch(r'[a-f0-9]{48}\.json',p.name):
                 require((j.path/(p.stem+'-complete.json')).exists(),'pipeline-prior-release-unresolved')
 
-    def _claim(self,j,q):
+    def _claim(self,j,q,clock):
         name='candidate-ticket-'+q['ticket']+'.json'
         require(not os.path.lexists(j.path/name),'pipeline-ticket-consumed')
         self._no_release_in_flight(j)
-        j._write(name,q,exclusive=True)
+        claimed_at=clock()
+        require(type(claimed_at) is int and q['issuedAt']<=claimed_at<q['expiresAt'],
+                'pipeline-expired-before-claim')
+        j._write(name,{**q,'claimedAt':claimed_at},exclusive=True)
+        return claimed_at
 
     def prepare(self,raw,artifact,clock):
         with self.journal.lock() as j:
@@ -101,8 +105,8 @@ class CandidatePipeline:
                     tuple(map(int,before['identity']['version'][1:].split('.'))),'pipeline-version-order')
             require(self.adapter.verify_candidate_provenance(q,artifact,before,self.profile) is True,
                     'pipeline-provenance')
-            self._claim(j,q)
-            state={'prepareTicket':q['ticket'],'sourceSha':q['sourceSha'],'version':q['version'],
+            claimed_at=self._claim(j,q,clock)
+            state={'prepareClaimedAt':claimed_at,'prepareTicket':q['ticket'],'sourceSha':q['sourceSha'],'version':q['version'],
                    'profileSha256':self.profile.sha256,'artifactSha256':q['artifactSha256'],
                    'current':before['identity'],'checkpoint':before['checkpoint'],'stage':'prepare-intent',
                    'releaseAuthority':False}
@@ -143,8 +147,8 @@ class CandidatePipeline:
             before=self._live()
             require(before['identity']==s['current'] and covers(before['checkpoint'],s['checkpoint']),
                     'pipeline-proof-live-drift')
-            self._claim(j,q)
-            state={**s,'proofTicket':q['ticket'],'prepareReceiptSha256':q['prepareReceiptSha256'],
+            claimed_at=self._claim(j,q,clock)
+            state={**s,'proofClaimedAt':claimed_at,'proofTicket':q['ticket'],'prepareReceiptSha256':q['prepareReceiptSha256'],
                    'stage':'proof-intent'}
             j._write(ACTIVE,state)
             try:
