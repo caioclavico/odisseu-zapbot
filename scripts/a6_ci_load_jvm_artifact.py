@@ -12,7 +12,8 @@ from a6_production_deploy import DeployError
 
 def verify_ci_jvm(directory, sha, env=os.environ, run=subprocess.run):
     if (env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "github-hosted"
-            or env.get("GITHUB_REPOSITORY") != "caioclavico/zapbot" or env.get("DOCKER_HOST")
+            or env.get("GITHUB_REPOSITORY") != "caioclavico/odisseu-zapbot"
+            or env.get("GITHUB_REPOSITORY_ID") != "1317446134" or env.get("DOCKER_HOST")
             or env.get("DOCKER_CONTEXT")
             or env.get("GITHUB_EVENT_NAME") not in ("pull_request", "push")
             or (env.get("GITHUB_EVENT_NAME") == "push" and env.get("GITHUB_REF") != "refs/heads/master")):
