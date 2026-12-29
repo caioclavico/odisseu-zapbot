@@ -275,6 +275,9 @@ def _audit_image(value, image, restored, work_parent):
                    "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
                    "--user=0:0", "--memory=" + AUDIT_MEMORY, "--pids-limit=256",
                    "--tmpfs=/tmp:rw,nosuid,nodev,size=256m,mode=1777",
+                   # Maven Resolver 2 needs ephemeral named file locks even for cached artifacts.
+                   # Permit only the lock directory; dependency artifacts and root remain read-only.
+                   "--tmpfs=/root/.m2/repository/.locks:rw,noexec,nosuid,nodev,size=4m,mode=0700",
                    "--workdir=/tmp",
                    "--env=POKEMON_PROGRESSIVE_XP_V3=true",
                    "--mount=type=bind,src=" + str(work) + ",dst=/audit-storage",
