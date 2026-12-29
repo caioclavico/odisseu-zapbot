@@ -6,6 +6,10 @@
         '[java.nio.charset StandardCharsets])
 ;; Only fixed phase and error-class labels may leave the failed scanner.
 (def source-stage (atom "arguments"))
+;; Host launches the pinned prefix BEFORE any Datomic namespace is loaded.
+;; Never use println or the ordinary logger stream for source protocol rows.
+(defn protocol-line [s] (.println ^java.io.PrintStream user/scanner-protocol-out ^String s))
+(defn protocol-flush [] (.flush ^java.io.PrintStream user/scanner-protocol-out))
 (defn stage! [s] (reset! source-stage s))
 (defn safe-error-class [e]
   (cond
@@ -62,10 +66,10 @@
     (k/need (and (= 1 (count *command-line-args*)) (re-matches #"[0-9a-f]{64}" nonce)))
     (let [ps (observe-source)]
       (stage! "output")
-      (println (str "NATIVE_CHECKPOINT_NONCE " nonce))
-      (doseq [p ps] (println (native-line p)))
-      (println "EXACT_NATIVE_SOURCE_CHECKPOINT_NO_RELEASE")
-      (flush) (shutdown-agents) (System/exit 0)))
+      (protocol-line (str "NATIVE_CHECKPOINT_NONCE " nonce))
+      (doseq [p ps] (protocol-line (native-line p)))
+      (protocol-line "EXACT_NATIVE_SOURCE_CHECKPOINT_NO_RELEASE")
+      (protocol-flush) (shutdown-agents) (System/exit 0)))
   (catch Throwable e
-    (println (str "NATIVE_SOURCE_CHECKPOINT_REFUSED_NO_RELEASE " @source-stage " " (safe-error-class e)))
-    (flush) (shutdown-agents) (System/exit 2)))
+    (protocol-line (str "NATIVE_SOURCE_CHECKPOINT_REFUSED_NO_RELEASE " @source-stage " " (safe-error-class e)))
+    (protocol-flush) (shutdown-agents) (System/exit 2)))
