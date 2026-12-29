@@ -1,0 +1,33 @@
+"""Fixed route-bound Ed25519 machine envelopes; no authority in transport."""
+import base64,secrets,re,time
+from plan_contract import canonical,decode,require,matches,TICKET,HEX64
+PREFIX='/api/contabo/v2/'
+PROTOCOL='odisseu-contabo-release-machine-v1'
+POLL={'prepare/poll':'prepare-poll','proofs/poll':'proof-poll','release/poll':'release-poll','prepare/artifact':'prepare-artifact'}
+ROOT={'prepare/progress':'root-prep-progress','prepare/receipt':'root-prep-receipt-v2',
+      'proofs/progress':'root-proof-progress-v2','proofs/receipt':'root-proof-receipt-v2',
+      'release/progress':'root-release-progress','release/receipt':'root-receipt',
+      'release/readiness':'root-readiness-v2','release/heartbeat':'root-v2-heartbeat'}
+ALL={**POLL,**ROOT}
+MAX=65536
+ARTIFACT_MAX=16*1024*1024
+
+def envelope(route,data,key,now,nonce=None):
+    require(route in ALL and data.get('kind')==ALL[route] and type(now) is int,'v2-machine-route')
+    nonce=secrets.token_hex(24) if nonce is None else nonce
+    require(matches(TICKET,nonce),'v2-machine-nonce')
+    raw=canonical(data).decode('ascii')
+    sig=key.sign('\n'.join((PROTOCOL,'POST '+PREFIX+route,str(now),nonce,raw,'')).encode('ascii'))
+    require(type(sig) is bytes and len(sig)==64,'v2-machine-signature')
+    out=canonical({'protocol':PROTOCOL,'at':now,'nonce':nonce,'data':raw,'signature':base64.urlsafe_b64encode(sig).rstrip(b'=').decode('ascii')})
+    require(len(out)<=MAX,'v2-machine-size');return out
+
+def forwardable(route,raw,now):
+    e=decode(raw,MAX)
+    require(set(e)=={'protocol','at','nonce','data','signature'} and e['protocol']==PROTOCOL and
+      type(e['at']) is int and abs(now-e['at'])<=25 and matches(TICKET,e['nonce']) and
+      type(e['signature']) is str and re.fullmatch('[A-Za-z0-9_-]{86}',e['signature']) and
+      decode(e['data'].encode('ascii'),MAX).get('kind')==ROOT[route],'v2-forwardable')
+    return raw
+
+def filename(route):require(route in ALL,'v2-machine-route');return route.replace('/','-')+'.json'

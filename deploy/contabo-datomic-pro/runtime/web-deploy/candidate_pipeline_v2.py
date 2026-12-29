@@ -60,6 +60,12 @@ class CandidatePipeline:
     def __init__(self,journal:Journal,profile:LocalProfile,adapter:TrustedPipeline,verify_site):
         require(type(profile) is LocalProfile and type(adapter) is TrustedPipeline,'pipeline-adapter')
         self.journal,self.profile,self.adapter,self.verify=journal,profile,adapter,verify_site
+        self.on_progress=None
+
+    def progress(self,q,claimed_at,phase,state,digest=None):
+        if self.on_progress is not None:
+            try:self.on_progress(q,claimed_at,phase,state,digest)
+            except Exception:pass
 
     def _live(self):
         s=self.adapter.observe()
@@ -111,6 +117,9 @@ class CandidatePipeline:
                    'current':before['identity'],'checkpoint':before['checkpoint'],'stage':'prepare-intent',
                    'releaseAuthority':False}
             j._write(ACTIVE,state,exclusive=True)
+            self.progress(q,claimed_at,'claimed','complete',sha(canonical(q)))
+            self.progress(q,claimed_at,'artifact-verified','complete',q['artifactSha256'])
+            self.progress(q,claimed_at,'image-built','in-progress')
             try:
                 result=self.adapter.prepare_images(q,artifact,before,self.profile)
                 # A concrete local adapter independently verifies immutable image
@@ -130,10 +139,13 @@ class CandidatePipeline:
                 j._write(ACTIVE,state)
                 digest=sha(canonical(state))
                 j._write('candidate-prepared-'+q['ticket']+'.json',state,exclusive=True)
+                self.progress(q,claimed_at,'image-built','complete',result['buildReceiptSha256'])
+                self.progress(q,claimed_at,'receipt-pending','complete',digest)
                 return {'kind':'root-prep-receipt-v2','ticket':q['ticket'],'sourceSha':q['sourceSha'],
                         'receiptSha256':digest,'state':'completed','releaseAuthority':False}
             except BaseException:
-                state['stage']='failed-preserved';j._write(ACTIVE,state);raise
+                state['stage']='failed-preserved';j._write(ACTIVE,state)
+                self.progress(q,claimed_at,'image-built','failed-preserved',sha(canonical(state)));raise
 
     def prove(self,raw,clock):
         with self.journal.lock() as j:
@@ -151,6 +163,7 @@ class CandidatePipeline:
             state={**s,'proofClaimedAt':claimed_at,'proofTicket':q['ticket'],'prepareReceiptSha256':q['prepareReceiptSha256'],
                    'stage':'proof-intent'}
             j._write(ACTIVE,state)
+            self.progress(q,claimed_at,'image','in-progress')
             try:
                 result=self.adapter.prove_images_and_restore(state.copy(),before,self.profile)
                 require(fields(result,{'checkpoint','proofsSha256'}) and

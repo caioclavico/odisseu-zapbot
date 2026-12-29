@@ -20,7 +20,11 @@ def same_checkpoint(a,b):
 
 def prove(directory_path,built,policy,fixture,observe,verify_native_restore,exact_pg,*,owner_uid=0,
           verify_images_fn=verify_images,snapshot_fn=snapshot_dump,restore_fn=build_proof,
-          seal_fn=seal_dump,budget=resource_guard,docker=None):
+          seal_fn=seal_dump,budget=resource_guard,docker=None,on_stage=None):
+    def emit(phase,state,digest=None):
+        if on_stage is not None:
+            try:on_stage(phase,state,digest)
+            except Exception:pass
     root=Path(directory_path);directory(root,owner_uid,0o700)
     require(type(policy) is NodePolicy,'node-proof-policy')
     state=exact_holder(observe,policy);require(state['identity']==built['current'],'node-proof-baseline')
@@ -37,6 +41,7 @@ def prove(directory_path,built,policy,fixture,observe,verify_native_restore,exac
             tested['images']['candidate']['image']==built['candidate']['images']['node'],
             'node-proof-offline')
     img_digest=exclusive(proof_dir/'offline-image-v2.json',canonical(tested))
+    emit('image','complete',img_digest);emit('backup','in-progress')
     # A short native observation bracket surrounds the exported snapshot.
     # If the native commitment changes, preserve ambiguity and refuse; no
     # inferred identity/basis from timestamps or KVS row counts.
@@ -46,7 +51,8 @@ def prove(directory_path,built,policy,fixture,observe,verify_native_restore,exac
     after=exact_holder(observe,policy)
     require(same_live(before,after) and same_checkpoint(before['checkpoint'],after['checkpoint']),
             'node-proof-snapshot-native-drift')
-    exclusive(proof_dir/'snapshot-v2.json',canonical(snapshot))
+    backup_digest=exclusive(proof_dir/'snapshot-v2.json',canonical(snapshot))
+    emit('backup','complete',backup_digest);emit('restore','in-progress')
     budget(proof_dir)
     restored=restore_fn(proof_dir,'odisseu-proof-pg:base-'+image[7:23],image,snapshot,
                         b'EXACT_KVS_RESTORE_PARITY_PASS',secret=raw)
@@ -67,6 +73,7 @@ def prove(directory_path,built,policy,fixture,observe,verify_native_restore,exac
     require(encrypted['releaseAuthority'] is False and encrypted['status']=='KVS_BACKUP_ENCRYPTED_VERIFIED_LOCAL_ONLY' and
             encrypted['rowSha256']==snapshot['rowSha256'],'node-proof-encrypted')
     enc_digest=exclusive(proof_dir/'encrypted-v2.json',canonical(encrypted))
+    emit('restore','complete',native_digest);emit('rollback-image','in-progress')
     require(same_live(before,exact_holder(observe,policy)),'node-proof-after-restore-drift')
     current=built['current'];candidate=built['candidate'];cp=before['checkpoint']
     records={
@@ -82,6 +89,7 @@ def prove(directory_path,built,policy,fixture,observe,verify_native_restore,exac
         'targetSchemaSha256':current['schemaSha256'],'inverseConfigSha256':img_digest,'offlineTestSha256':img_digest,
         'offlineTestsPassed':True,'currentSchemaCompatible':True,'restoreDatabase':False,'liveRollbackExecuted':False}}
     pins={k:exclusive(proof_dir/(k+'-v2.json'),canonical(v)) for k,v in records.items()}
+    emit('rollback-image','complete',pins['rollback'])
     pins.update(schema=None,announcement=None)
     # Keep raw proof commitments separately so operators can validate the
     # archive before any future root phase. Only a small digest is returned.

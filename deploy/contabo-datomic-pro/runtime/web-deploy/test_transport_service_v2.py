@@ -1,0 +1,40 @@
+import os,pathlib,tempfile,unittest
+from transport_v2 import *
+from stage_service_v2 import stage,CODE,UNITS
+from test_lifecycle_v2 import SIGN,H,R,envelope as signed
+from candidate_pipeline_v2 import PROTOCOL as PIPE
+from candidate_builder import exclusive
+from plan_contract import Refused
+class Key:
+ def sign(self,raw):return SIGN(raw)
+class TransportTest(unittest.TestCase):
+ def test_route_bound_machine_and_opaque_artifact(self):
+  with tempfile.TemporaryDirectory() as td:
+   d=pathlib.Path(td).resolve();inbox=d/'in';inbox.mkdir(mode=0o700)
+   out=d/'out';out.mkdir(mode=0o755);blob=b'fake synthetic artifact';ticket='a'*48
+   raw=signed(PIPE,{'protocol':PIPE,'ticket':ticket,'action':'prepare','sourceSha':R('a'),'version':'v0.24.5',
+       'artifactSha256':sha(blob),'artifactSize':len(blob),'issuedAt':999,'expiresAt':1060}).decode()
+   calls=[]
+   def http(route,body,token):
+    calls.append(route);e=decode(body,MAX)
+    actual=base64.urlsafe_b64decode(e['signature']+'==')
+    self.assertEqual(actual,SIGN('\n'.join((PROTOCOL,'POST '+PREFIX+route,str(e['at']),e['nonce'],e['data'],'')).encode()))
+    if route=='prepare/poll':return 200,{'state':'prepare-poll','job':{'ticket':ticket,'envelope':raw}}
+    if route=='prepare/artifact':return 200,blob
+    if route=='proofs/poll':return 200,{'state':'proof-poll','envelope':None}
+    if route=='release/poll':return 200,{'state':'sealed-poll','envelope':None}
+    raise AssertionError(route)
+   cycle(Key(),'x'*43,H('7'),out,inbox,clock=lambda:1000,http=http,owner_uid=os.getuid(),root_uid=os.getuid())
+   self.assertEqual((inbox/'prepare-artifact.zip').read_bytes(),blob)
+   self.assertEqual((inbox/'prepare-ticket.json').read_bytes(),raw.encode())
+   self.assertEqual(calls,['prepare/poll','prepare/artifact','proofs/poll','release/poll'])
+ def test_inert_bundle_requires_exact_pins(self):
+  with tempfile.TemporaryDirectory() as td:
+   d=pathlib.Path(td).resolve();s=d/'src';s.mkdir(mode=0o700)
+   pins={n:exclusive(s/n,b'fixture source') for n in CODE+UNITS}
+   r=stage(s,d/'staged',pins,os.getuid())
+   self.assertFalse(r['installed']);self.assertFalse(r['releaseAuthority'])
+   self.assertTrue((d/'staged'/'code'/'manifest.json').exists())
+   with self.assertRaises(Refused):stage(s,d/'bad',{**pins,'entry_v2.py':H('0')},os.getuid())
+   self.assertFalse((d/'bad').exists())
+if __name__=='__main__':unittest.main()

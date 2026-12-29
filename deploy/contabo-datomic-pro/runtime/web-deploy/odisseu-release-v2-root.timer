@@ -1,0 +1,9 @@
+[Unit]
+Description=Check only V2 independently enrolled release intents
+[Timer]
+OnBootSec=15
+OnUnitInactiveSec=15
+AccuracySec=1s
+Unit=odisseu-release-v2-root.service
+[Install]
+WantedBy=timers.target
