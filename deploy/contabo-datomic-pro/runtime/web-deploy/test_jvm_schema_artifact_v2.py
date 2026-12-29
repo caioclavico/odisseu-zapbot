@@ -20,7 +20,7 @@ class JvmSchemaArtifact(unittest.TestCase):
         self.baseline={'protocol':ENROLLMENT,'repository':REPO,'repositoryId':REPO_ID,
           'previousSourceSha':R('a'),'previousVersion':'v0.24.5','profileSha256':H('1'),
           'publicTreeSha256':sha(canonical(hashes(self.old))),
-          'schemaSha256':sha(canonical(migration_inventory(self.old))),'fixtureSha256':sha(self.fixture)}
+          'migrationInventorySha256':sha(canonical(migration_inventory(self.old))),'fixtureSha256':sha(self.fixture)}
         self.p=decode(manifest(self.old,self.new,self.baseline,R('b'),'v0.24.6',self.fixture,self.log),MAX)
         self.raw=zipped(self.p);self.ticket={'sourceSha':R('b'),'version':'v0.24.6','artifactSha256':sha(self.raw),'artifactSize':len(self.raw)}
     def test_manifest_exact_schema_and_nonrelease(self):

@@ -14,7 +14,7 @@ MIGRATION=re.compile(r'migrations/(pokemon|platform)/([0-9]{3})-[a-z0-9-]+\.edn'
 FIXED={'deps.edn','Dockerfile.jvm','docker/jvm-storage-entrypoint.sh'}
 MARKER='JVM_SCHEMA_LOCAL_APPEND_ONLY_SYNTHETIC_PASS'
 BASE_FIELDS={'protocol','repository','repositoryId','previousSourceSha','previousVersion',
-    'profileSha256','publicTreeSha256','schemaSha256','fixtureSha256'}
+    'profileSha256','publicTreeSha256','migrationInventorySha256','fixtureSha256'}
 
 def allowed(p):return (p in FIXED or SOURCE.fullmatch(p) or MIGRATION.fullmatch(p)) and all(x not in ('','.','..') for x in p.split('/'))
 
@@ -60,12 +60,12 @@ def verify_baseline(raw,key,pin):
     require(fields(p,BASE_FIELDS) and p['protocol']==ENROLLMENT and p['repository']==REPO and
             type(p['repositoryId']) is int and p['repositoryId']==REPO_ID and
             matches(HEX40,p['previousSourceSha']) and matches(VERSION,p['previousVersion']) and
-            all(matches(HEX64,p[k]) for k in ('profileSha256','publicTreeSha256','schemaSha256','fixtureSha256')),'jvm-baseline-shape')
+            all(matches(HEX64,p[k]) for k in ('profileSha256','publicTreeSha256','migrationInventorySha256','fixtureSha256')),'jvm-baseline-shape')
     return p
 
 def public_binding(old,baseline):
     require(sha(canonical(hashes(old)))==baseline['publicTreeSha256'] and
-           sha(canonical(migration_inventory(old)))==baseline['schemaSha256'],'jvm-baseline-public-mismatch')
+           sha(canonical(migration_inventory(old)))==baseline['migrationInventorySha256'],'jvm-baseline-public-mismatch')
 
 def verify_delta_paths(changed):
     for p in changed:
@@ -91,7 +91,7 @@ def manifest(old,new,b,source,version,fixture,proof_log):
     value={'protocol':PROTOCOL,'sourceSha':source,'version':version,'previousSourceSha':b['previousSourceSha'],
       'previousVersion':b['previousVersion'],'profileSha256':b['profileSha256'],
       'previousPublicTreeSha256':b['publicTreeSha256'],'publicTreeSha256':sha(canonical(hashes(new))),
-      'previousSchemaSha256':b['schemaSha256'],'schemaSha256':sha(canonical(migration_inventory(new))),
+      'previousMigrationInventorySha256':b['migrationInventorySha256'],'migrationInventorySha256':sha(canonical(migration_inventory(new))),
       'migrationClassification':classes,'fixtureSha256':b['fixtureSha256'],
       'syntheticProofLogSha256':sha(proof_log),'productionCompatibilityVerified':False,
       'rollbackExecutionVerified':False,'releaseAuthority':False,
@@ -111,13 +111,13 @@ def decode_artifact(raw,ticket,baseline):
         require(len(data)==rows[0].file_size,'jvm-zip-size')
     p=decode(data,MAX)
     require(fields(p,{'protocol','sourceSha','version','previousSourceSha','previousVersion','profileSha256',
-      'previousPublicTreeSha256','publicTreeSha256','previousSchemaSha256','schemaSha256','migrationClassification',
+      'previousPublicTreeSha256','publicTreeSha256','previousMigrationInventorySha256','migrationInventorySha256','migrationClassification',
       'fixtureSha256','syntheticProofLogSha256','productionCompatibilityVerified','rollbackExecutionVerified','releaseAuthority','files'}) and
       matches(HEX40,p['sourceSha']) and p['sourceSha']!=baseline['previousSourceSha'] and matches(VERSION,p['version']) and
       tuple(map(int,p['version'][1:].split('.')))>tuple(map(int,baseline['previousVersion'][1:].split('.'))) and
       p['protocol']==PROTOCOL and p['sourceSha']==ticket['sourceSha'] and p['version']==ticket['version'] and
-            (p['previousSourceSha'],p['previousVersion'],p['profileSha256'],p['previousPublicTreeSha256'],p['previousSchemaSha256'],p['fixtureSha256'])==
-            tuple(baseline[k] for k in ('previousSourceSha','previousVersion','profileSha256','publicTreeSha256','schemaSha256','fixtureSha256')) and
+            (p['previousSourceSha'],p['previousVersion'],p['profileSha256'],p['previousPublicTreeSha256'],p['previousMigrationInventorySha256'],p['fixtureSha256'])==
+            tuple(baseline[k] for k in ('previousSourceSha','previousVersion','profileSha256','publicTreeSha256','migrationInventorySha256','fixtureSha256')) and
             p['productionCompatibilityVerified'] is False and p['rollbackExecutionVerified'] is False and p['releaseAuthority'] is False and
             matches(HEX64,p['syntheticProofLogSha256']),'jvm-artifact-binding')
     old={};new={};prior_hashes={}
@@ -132,7 +132,7 @@ def decode_artifact(raw,ticket,baseline):
         if row['oldSha256'] is not None:prior_hashes[name]=row['oldSha256']
     require(sha(canonical(prior_hashes))==baseline['publicTreeSha256'] and
         sha(canonical(hashes(new)))==p['publicTreeSha256'] and
-        sha(canonical(migration_inventory(new)))==p['schemaSha256'],'jvm-inventory-pin')
+        sha(canonical(migration_inventory(new)))==p['migrationInventorySha256'],'jvm-inventory-pin')
     for role,rows in migration_inventory(new).items():
         cl=p['migrationClassification'][role]
         require(fields(cl,{'retained','appended'}),'jvm-migration-fields')
@@ -141,7 +141,7 @@ def decode_artifact(raw,ticket,baseline):
                 [{**r,'classification':'additive-schema-only-synthetic-reviewed'} for r in rows[len(retained):]]==cl['appended'],
                 'jvm-migration-classification')
         old[role]=retained
-    require(sha(canonical(old))==baseline['schemaSha256'],'jvm-previous-schema-pin')
+    require(sha(canonical(old))==baseline['migrationInventorySha256'],'jvm-previous-schema-pin')
     require(all(k in prior_hashes and prior_hashes[k]==sha(new[k]) for k in FIXED),'jvm-fixed-input-drift')
     return p
 
@@ -217,4 +217,4 @@ def verify_provenance(ticket,raw,baseline,*,api,workflow_sha,builder_tree):
     return sha(canonical({'repository':REPO,'repositoryId':REPO_ID,'workflowId':wf['id'],
       'workflowSha256':workflow_sha,'builderTree':builder_tree,'runId':run_id,'artifactId':artifact_id,
       'sourceSha':source,'artifactSha256':sha(raw),'profileSha256':p['profileSha256'],
-      'schemaSha256':p['schemaSha256'],'releaseAuthority':False}))
+      'migrationInventorySha256':p['migrationInventorySha256'],'releaseAuthority':False}))

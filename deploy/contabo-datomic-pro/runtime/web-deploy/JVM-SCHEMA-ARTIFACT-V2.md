@@ -33,7 +33,7 @@ The master artifact requires separately enrolled public repo variables:
 - CONTABO_JVM_V2_BUILDER_TREE: approved Git tree ID of web-deploy directory.
 
 The signed payload contains protocol, repository, repositoryId, previousSourceSha,
-previousVersion, profileSha256, publicTreeSha256, schemaSha256 and fixtureSha256.
+previousVersion, profileSha256, publicTreeSha256, migrationInventorySha256 and fixtureSha256.
 Public tree digest is SHA256 of canonical path→SHA256 inventory of all src/clj
 CLJ/EDN/JSON, both migration families, deps.edn, Dockerfile.jvm and JVM storage
 entrypoint. Schema digest is SHA256 of canonical ordered role→list of
