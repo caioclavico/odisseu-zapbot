@@ -29,7 +29,7 @@ function fixture(){
     async failReleaseAnnouncement(){calls.push('fail');}
   };
   const client=new EventEmitter();client.sendMessage=async()=>{sends++;const message={id:{_serialized:sends===1?'wam-bootstrap':'wam-bootstrap-'+sends}};client.emit('message_ack',message,1);return message;};
-  const options={enabled:true,runningVersion:'12.8.31',intentPath,controlPath,pilotChatId:'pilot@g.us',isChatAuthorized:id=>id==='pilot@g.us',client,platform,checkJvmHealth:async()=>true,isWhatsAppReady:()=>true,isNodeHealthy:()=>true,workerId:'node-test'};
+  const options={enabled:true,authority:'legacy-v1',runningVersion:'12.8.31',intentPath,controlPath,pilotChatId:'pilot@g.us',isChatAuthorized:id=>id==='pilot@g.us',client,platform,checkJvmHealth:async()=>true,isWhatsAppReady:()=>true,isNodeHealthy:()=>true,workerId:'node-test'};
   return {dir,intentPath,controlPath,intent,platform,calls,client,options,get sends(){return sends;},rows};
 }
 
@@ -329,4 +329,87 @@ test('reconfere atividade e associação antes de cada envio, mesmo após congel
  assert.equal(f.sends,1);
  assert.deepEqual([...f.rows.values()].map(r=>r.chatId),['11111@g.us']);
  assert.equal(reads,3);
+});
+
+const crypto=require('node:crypto');
+const ROOT_PROTOCOL='odisseu-contabo-announcement-scope-v2';
+const sha256=raw=>crypto.createHash('sha256').update(raw).digest('hex');
+function signedRootFixture(f){
+  const pair=crypto.generateKeyPairSync('ed25519');
+  const text='🚀 Novidades da versão, somente grupos ativos.';
+  const confirmation={...f.intent,chatId:'all-active-groups',
+    release:{version:f.intent.release.version,approvedText:text,contentHash:sha256(text)}};
+  confirmation.approval={messageId:'root-bound-test-owner',previewDigest:previewDigest(confirmation)};
+  const scope={mode:'resolve-active-groups-v1',windowId:'1'.repeat(48),imageSha:'a'.repeat(40),
+    confirmation,approvedGroupIds:['11111@g.us','22222@g.us']};
+  scope.fingerprint=sha256(JSON.stringify([scope.windowId,scope.imageSha,confirmation.approval.previewDigest,scope.approvedGroupIds]));
+  const sign=value=>{
+    const payload=Buffer.from(JSON.stringify(value),'utf8');
+    const signature=crypto.sign(null,Buffer.concat([Buffer.from(ROOT_PROTOCOL+'\n'),payload]),pair.privateKey);
+    return {protocol:ROOT_PROTOCOL,payload:payload.toString('base64url'),signature:signature.toString('base64url')};
+  };
+  const options={...f.options,authority:'root-v2',allowGroupBatch:true,
+    rootScopePublicKeySpki:pair.publicKey.export({type:'spki',format:'der'}).toString('base64'),
+    expectedWindow:scope.windowId,expectedImageSha:scope.imageSha,
+    activeGroupIds:async()=>['11111@g.us','22222@g.us','33333@g.us'],
+    recipientAllowsAnnouncements:id=>id!=='22222@g.us'};
+  const save=value=>{fs.writeFileSync(f.intentPath,JSON.stringify(value),{mode:0o600});fs.chmodSync(f.intentPath,0o600);};
+  return {scope,sign,options,save};
+}
+
+test('announcements disabled unless an authority profile is explicitly enrolled',async t=>{
+ const f=fixture();t.after(()=>fs.rmSync(f.dir,{recursive:true,force:true}));
+ const bot=createReleaseBootstrap({...f.options,authority:'disabled'});
+ assert.equal((await bot.onWhatsAppReady()).status,'disabled');
+ assert.equal(f.client.listenerCount('message_ack'),0);
+ assert.equal(f.sends,0);assert.deepEqual(f.calls,[]);
+});
+
+test('V2 refuses direct legacy pilot/batch and unsigned legacy scope before any platform or delivery operation',async t=>{
+ const f=fixture();t.after(()=>fs.rmSync(f.dir,{recursive:true,force:true}));
+ const {scope,options,save}=signedRootFixture(f);
+ const direct={...f.intent,chatId:'11111@g.us'};
+ direct.approval={messageId:'forged-local',previewDigest:previewDigest(direct)};
+ const bot=createReleaseBootstrap(options);
+ for(const bad of [f.intent,{intents:[direct]},scope,{...scope,protocol:ROOT_PROTOCOL}]){
+  save(bad);
+  assert.equal((await bot.onWhatsAppReady()).status,'invalid-group-scope');
+ }
+ assert.equal(f.sends,0);assert.deepEqual(f.calls,[]);assert.equal(f.rows.size,0);
+});
+
+test('V2 rejects absent/wrong pinned key, tampered payload and replay across windows/images',async t=>{
+ const f=fixture();t.after(()=>fs.rmSync(f.dir,{recursive:true,force:true}));
+ const {scope,sign,options,save}=signedRootFixture(f);
+ const authentic=sign(scope);save(authentic);
+ const other=crypto.generateKeyPairSync('ed25519').publicKey.export({type:'spki',format:'der'}).toString('base64');
+ for(const override of [{rootScopePublicKeySpki:''},{rootScopePublicKeySpki:other},
+   {expectedWindow:'2'.repeat(48)},{expectedImageSha:'b'.repeat(40)}]){
+  const r=await createReleaseBootstrap({...options,...override}).onWhatsAppReady();
+  assert.ok(['invalid-group-scope','disabled'].includes(r.status));
+ }
+ const modified={...scope,approvedGroupIds:['33333@g.us']};
+ save({...authentic,payload:Buffer.from(JSON.stringify(modified)).toString('base64url')});
+ assert.equal((await createReleaseBootstrap(options).onWhatsAppReady()).status,'invalid-group-scope');
+ // Even correctly signed bytes must obey scope invariants/approved preview.
+ save(sign({...scope,fingerprint:'9'.repeat(64)}));
+ assert.equal((await createReleaseBootstrap(options).onWhatsAppReady()).status,'invalid-group-scope');
+ assert.equal(f.sends,0);assert.deepEqual(f.calls,[]);assert.equal(f.rows.size,0);
+});
+
+test('authenticated V2 scope sends only signed recipients, repeats are idempotent, stale cache digest refuses',async t=>{
+ const f=fixture();t.after(()=>fs.rmSync(f.dir,{recursive:true,force:true}));
+ const {scope,sign,options,save}=signedRootFixture(f);
+ save(sign(scope));
+ assert.equal((await createReleaseBootstrap(options).onWhatsAppReady()).count,1);
+ assert.equal(f.sends,1);
+ assert.deepEqual([...f.rows.values()].map(x=>x.chatId),['11111@g.us']);
+ assert.equal((await createReleaseBootstrap(options).onWhatsAppReady()).count,0);
+ assert.equal(f.sends,1);
+ const cache=path.join(f.dir,'.announcement-groups-'+scope.fingerprint+'.json');
+ const stored=JSON.parse(fs.readFileSync(cache,'utf8'));
+ assert.match(stored.scopeSha256,/^[a-f0-9]{64}$/);
+ fs.writeFileSync(cache,JSON.stringify({...stored,scopeSha256:'9'.repeat(64)}));
+ assert.equal((await createReleaseBootstrap(options).onWhatsAppReady()).status,'group-membership-unavailable');
+ assert.equal(f.sends,1);
 });
