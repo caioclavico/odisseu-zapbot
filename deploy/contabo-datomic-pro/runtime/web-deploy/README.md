@@ -36,3 +36,28 @@ A instalação única deverá provisionar os diretórios privados `preparation`
 e `candidates` (root 0700) e `identity/site-public.json` (root 0400) com a
 chave pública Site previamente conferida. O teste real da imagem, backup,
 rollback, plano de fases e liberação permanecem requisitos independentes.
+
+### Geração de provas independente (sem publicação)
+
+A próxima etapa recebe somente um ticket Site `generate-proofs-no-release` de
+90 s, vinculado ao recibo root da imagem preparada. O serviço root mantém uma
+intenção de uso único, envia fases assinadas e preserva falhas sem repetir.
+O transporte separado não recebe credenciais de produção, Docker ou sudo.
+
+A imagem candidata e a imagem anterior são verificadas em builds offline,
+sem sessão, bancos ou volumes de produção. O PostgreSQL exporta um snapshot
+repeatable-read somente leitura da tabela Datomic KVS; `pg_dump` usa esse
+mesmo snapshot. O restore usa uma instância PostgreSQL inteiramente isolada
+em tmpfs BuildKit, sem rede, recebendo o dump por secret mount, e prova a
+contagem e SHA-256 de todas as linhas (incluindo bytes e nulos). Backup local
+AES-GCM é verificado por descriptografia e hash antes de remover a cópia
+plaintext redundante; não é backup externo nem disaster recovery. Limites de
+recursos, tamanho e tempo recusam condições inadequadas. Nenhuma base live é
+recuperada/restaurada. Não execute `docker run` em produção para a prova.
+
+O recibo **não autoriza deploy**: valida imagem, backup/restauração do KVS e
+integridade da imagem anterior. Não afirma execução de rollback real; a
+validação/rehearsal do adaptador das fases protegidas permanece requisito
+independente. Os entrypoints `root_prepare_proof_only` e
+`transport_prepare_proof_only` não chamam a publicação. O botão web deve
+mostrar fases assinadas e nunca inferir `READY` a partir desta prova.
