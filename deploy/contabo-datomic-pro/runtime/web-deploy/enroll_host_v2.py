@@ -146,15 +146,82 @@ def prepare(source,target,review,baseline,fixture):
        'serviceInstalled':False,'releaseAuthority':False}
     exclusive(target/'enrollment-receipt.json',canonical(receipt));sync(target);return receipt
 
+def precheck(source,review,baseline,fixture):
+    """Read-only host preflight: no scanner start, key read/write, directory,
+    marker, service, Docker creation, GitHub variable, or installation."""
+    require(os.geteuid()==0 and review['protocol']=='odisseu-v2-host-enrollment-review','enroll-precheck-root')
+    source=pathlib.Path(source).resolve(strict=True)
+    require(set(review['reviewedCode'])==set(CODE+UNITS+SETUP) and set(review['nativeCode'])==set(SCANNER) and
+        set(review['reviewedHostCode'])==set(HOST_CODE),'enroll-precheck-code-inventory')
+    for group,root in ((review['reviewedCode'],source),(review['nativeCode'],source),(review['reviewedHostCode'],CTRL)):
+        for name,digest in group.items():
+            require(matches(HEX64,digest) and code_bytes(root/name,digest),'enroll-precheck-code-pin')
+    terminal=find_legacy_terminal(review['legacyReceiptSha256'])
+    require((terminal['sourceSha'],terminal['version'])==(review['initialRevision'],review['initialVersion']),'enroll-precheck-version')
+    from production_guard import guard
+    state=guard()
+    require(state['version']==review['initialVersion'] and state['enrollmentSha256']==review['currentEnrollmentSha256'] and
+       state['claimSha256']==review['currentClaimSha256'] and state['topologySha256']==review['currentTopologySha256'],'enroll-precheck-current')
+    import host_controller as h
+    top=h._read(ROOT/'topology.json',state['topologySha256'])
+    p=NodePolicy('0'*64,review['slots'],review['fixtureSha256']);blob=pathlib.Path(fixture).read_bytes()
+    require(sha(blob)==review['fixtureSha256'],'enroll-precheck-fixture')
+    previous=read_tree(baseline,p);d=NodeDocker()
+    hashes={k:sha(d.read_slot(state['node'],k,p)) for k in p.slots}
+    require(hashes=={k:sha(v) for k,v in previous.items()}==review['baselineFileHashes'],'enroll-public-baseline-not-reproducible')
+    reader=top['roles']['native-reader'];r=LocalDocker().inspect('container',reader['id'])
+    require(r['Id']==reader['id'] and r['Image']==reader['image_id'] and r['State']['Running'],'enroll-precheck-reader')
+    memory=r['HostConfig']['Memory'];require(type(memory) is int and memory>=1536*1024*1024,'enroll-native-reader-memory-below-1536mib')
+    available=next(int(line.split()[1]) for line in pathlib.Path('/proc/meminfo').read_text().splitlines() if line.startswith('MemAvailable:'))
+    require(available>=4500*1024,'enroll-host-memory-below-proof-budget')
+    require(guard()==state,'enroll-precheck-live-drift')
+    return {'status':'V2_ENROLLMENT_READONLY_PREFLIGHT_PASS_NO_RELEASE','version':review['initialVersion'],
+       'publicRevision':review['initialRevision'],'publicBaselineExact':True,'publicSlotsVerified':len(hashes),
+       'readerMemoryMiB':memory//1024**2,'hostAvailableMemoryMiB':available//1024,
+       'legacyTerminalVerified':True,'sourceGcpRetired':True,'whatsappReady':True,'installed':False,'releaseAuthority':False}
+
+def capture_live_baseline(review,baseline,target):
+    """Diagnostic capture of reviewed PUBLIC slots only, kept root-private.
+    Never signs a baseline, grants authority or sends compiled bytes remotely.
+    A mismatch prevents enrollment and may require one canonical cutover.
+    """
+    require(os.geteuid()==0 and review['protocol']=='odisseu-v2-host-enrollment-review','enroll-capture-root')
+    require(set(review['reviewedHostCode'])==set(HOST_CODE),'enroll-capture-host-code')
+    for n,h in review['reviewedHostCode'].items():code_bytes(CTRL/n,h)
+    r=find_legacy_terminal(review['legacyReceiptSha256'])
+    require((r['sourceSha'],r['version'])==(review['initialRevision'],review['initialVersion']),'enroll-capture-legacy')
+    from production_guard import guard
+    state=guard()
+    require(state['version']==review['initialVersion'] and state['enrollmentSha256']==review['currentEnrollmentSha256'] and
+       state['claimSha256']==review['currentClaimSha256'] and state['topologySha256']==review['currentTopologySha256'],'enroll-capture-current')
+    policy=NodePolicy('0'*64,review['slots'],review['fixtureSha256'])
+    previous=read_tree(baseline,policy);expected={k:sha(v) for k,v in previous.items()}
+    require(expected==review['baselineFileHashes'],'enroll-capture-reviewed-public-build')
+    d=NodeDocker();live={k:d.read_slot(state['node'],k,policy) for k in policy.slots}
+    actual={k:sha(v) for k,v in live.items()}
+    require(guard()==state,'enroll-capture-runtime-drift')
+    target=pathlib.Path(target);directory(target.parent,0,0o700);target.mkdir(mode=0o700)
+    # Exact bytes remain in root-only diagnostic staging, never in GitHub
+    # variables, Site, stdout or the baseline enrollment payload.
+    for k,v in live.items():exclusive(target/(k+'.public-source'),v)
+    mismatch=sorted(k for k in actual if actual[k]!=expected[k])
+    detail={'status':'PUBLIC_BASELINE_DIAGNOSTIC_NO_RELEASE','publicRevision':r['sourceSha'],'version':r['version'],
+        'expectedHashes':expected,'liveHashes':actual,'mismatchedSlots':mismatch,'publicSlotsVerified':len(actual),
+        'baselineEligible':not mismatch,'releaseAuthority':False}
+    digest=exclusive(target/'baseline-diagnostic.json',canonical(detail));sync(target);sync(target.parent)
+    return {'status':detail['status'],'publicRevision':r['sourceSha'],'version':r['version'],'publicSlotsVerified':len(actual),
+        'mismatchedSlots':mismatch,'baselineEligible':not mismatch,'privateDiagnosticSha256':digest,'releaseAuthority':False}
+
 def main():
     import argparse
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--prepare-only',action='store_true',required=True)
-    p.add_argument('--source',required=True);p.add_argument('--target',required=True)
+    m=p.add_mutually_exclusive_group(required=True);m.add_argument('--prepare-only',action='store_true');m.add_argument('--precheck-only',action='store_true');m.add_argument('--capture-baseline-only',action='store_true')
+    p.add_argument('--source',required=True);p.add_argument('--target')
     p.add_argument('--reviewed-enrollment',required=True);p.add_argument('--baseline',required=True);p.add_argument('--fixture',required=True)
-    a=p.parse_args();require(os.geteuid()==0 and a.prepare_only,'enroll-prepare-only')
+    a=p.parse_args();require(os.geteuid()==0 and (a.precheck_only or (a.prepare_only or a.capture_baseline_only) and a.target),'enroll-mode')
     review=decode(read_exact(pathlib.Path(a.reviewed_enrollment).resolve(),0,0o400,65536),65536)
-    print(canonical(prepare(a.source,a.target,review,a.baseline,a.fixture)).decode(),flush=True)
+    result=precheck(a.source,review,a.baseline,a.fixture) if a.precheck_only else capture_live_baseline(review,a.baseline,a.target) if a.capture_baseline_only else prepare(a.source,a.target,review,a.baseline,a.fixture)
+    print(canonical(result).decode(),flush=True)
 if __name__=='__main__':
     try:main()
     except Exception as exc:

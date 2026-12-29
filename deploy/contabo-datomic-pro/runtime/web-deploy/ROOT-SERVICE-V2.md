@@ -70,6 +70,26 @@ one-time setup; **do not run until the exact local inputs are reviewed**.
    V1 terminal receipt SHA, GitHub workflow SHA and builder Git tree.
    Obtain an independent read-only GitHub credential (repo Contents/Actions/
    Metadata read), directly on Contabo, never via chat/Site.
+   Before staging anything, run the same command with `--precheck-only`
+   and no `--target`. This reads only exact previously approved metadata,
+   current READY/source/fence, reader capacity and public slot hashes.
+   It reports revision/version, slot count, baseline match, memory and no
+   release authority; no credential, native scanner, runtime mutation or
+   installation occurs.
+
+   If the previous public compiled build is not byte-for-byte reproducible,
+   run `--capture-baseline-only --target <new root-private diagnostic
+   directory>` with the same reviewed arguments. It captures only the
+   locally approved public source slots, exact hashes and mismatch list.
+   Raw compiled bytes stay private on Contabo: no upload or signed baseline
+   is issued. Reproduce the exact pinned previous build (toolchain,
+   dependencies and reviewed public hotfix source) and rerun precheck.
+   If no reproducible public source matches the incumbent, explicitly
+   approve one protected canonical baseline release through the existing
+   sealed maintenance path, preserve current Datomic/session/checkpoint,
+   confirm READY, then enroll that canonical published revision. Never
+   treat a copied live bundle as independently built source or weaken the
+   byte-exact check.
 2. Run the root-local `enroll_host_v2.py --prepare-only --source <reviewed
    bundle> --target <new inert root-stage directory> --reviewed-enrollment
    <root-owned reviewed canonical JSON> --baseline <independently reproduced
