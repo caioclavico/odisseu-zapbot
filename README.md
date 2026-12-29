@@ -1,4 +1,4 @@
-# ZapBot 🤖
+# Odisseu ZapBot 🤖
 
 Bot para WhatsApp escrito em **ClojureScript**, rodando sobre Node.js com a
 biblioteca [whatsapp-web.js](https://github.com/pedroslopez/whatsapp-web.js)
@@ -222,8 +222,8 @@ sudo usermod -aG docker $USER
 ### 3. Enviar o projeto e configurar
 
 ```bash
-git clone <url-do-seu-repo> zapbot
-cd zapbot
+git clone https://github.com/caioclavico/odisseu-zapbot.git
+cd odisseu-zapbot
 cp .env.example .env
 nano .env   # ajuste PREFIX, ADMIN_NUMBERS etc. (PUPPETEER_EXECUTABLE_PATH já
             # vem certo pela imagem Docker, não precisa mexer)
