@@ -27,13 +27,13 @@ class Outbox:
             if os.path.lexists(tmp):os.unlink(tmp)
 
 class RootCoordinator:
-    def __init__(self,runtime,inbox,outbox,prior_legacy_sha,*,clock=lambda:int(time.time()),transport_uid,owner_uid=0):
+    def __init__(self,runtime,inbox,outbox,prior_legacy_sha,*,clock=lambda:int(time.time()),transport_uid,owner_uid=0,genesis=None):
         self.runtime=runtime;self.j=runtime.j;self.inbox=Path(inbox);directory(self.inbox,transport_uid,0o700)
         self.out=outbox;self.clock=clock;self.uid=owner_uid;self.transport_uid=transport_uid
         self.plans=runtime.root/'plans';directory(self.plans,owner_uid,0o700)
         self.receipts=runtime.root/'terminal';directory(self.receipts,owner_uid,0o700)
         require(matches(HEX64,prior_legacy_sha),'v2-root-initial-receipt')
-        self.legacy=prior_legacy_sha
+        self.legacy=prior_legacy_sha;self.genesis=genesis
         self._progress_lock=threading.Lock();self._latest_progress={}
         self.runtime.pipeline.on_progress=self.candidate_progress
 
@@ -189,7 +189,11 @@ class RootCoordinator:
                 self.out.emit('release/baseline',{'kind':'root-baseline-rotation-v2','rotation':raw.decode('ascii')})
             if status!='completed':self.heartbeat();return 'V2_RELEASE_FAILED_PRESERVED'
         if s is None:
-            self.heartbeat();prior=self.allowed();self.heartbeat(True,prior)
+            self.heartbeat();prior=self.allowed()
+            if terminal is None and self.genesis is not None:
+                g=self.genesis();
+                if g is not None:self.out.emit('release/genesis',g)
+            self.heartbeat(True,prior)
             raw=self.incoming('prepare-ticket.json')
             if raw is None:return 'V2_IDLE'
             with self.j.lock():

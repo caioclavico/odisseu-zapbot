@@ -49,7 +49,7 @@ def cycle(key,token,profile_sha,out,inbox,*,clock=lambda:int(time.time()),http=s
     require(matches(HEX64,profile_sha),'v2-transport-profile')
     # Progress is optional. Terminal proof always precedes readiness. A stale
     # signed envelope cannot be refreshed by this unprivileged process.
-    ordered=('prepare/progress','prepare/receipt','proofs/progress','proofs/receipt','release/progress','release/receipt','release/readiness','release/heartbeat','release/baseline')
+    ordered=('prepare/progress','prepare/receipt','proofs/progress','proofs/receipt','release/progress','release/receipt','release/readiness','release/genesis','release/heartbeat','release/baseline')
     for route in ordered:
         try:
             raw=read(out/filename(route),(root_uid,),(0o444,),MAX)

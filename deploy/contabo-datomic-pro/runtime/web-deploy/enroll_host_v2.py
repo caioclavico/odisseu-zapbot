@@ -16,6 +16,7 @@ from node_successor_v2 import NodePolicy,NodeDocker
 from pack_node_successor_v2 import read_tree
 from stage_service_v2 import stage as stage_service,CODE,UNITS,SETUP
 from phase_journal import PHASES
+from canonical_lineage_v2 import lineage,plan_images
 LEGACY=pathlib.Path('/opt/odisseu-contabo-sealed-release-v1')
 ADMITTED=LEGACY/'admitted'
 
@@ -24,19 +25,7 @@ def assignment(raw,name):
     require(len(a)==1,'enroll-template-assignment');return ast.literal_eval(a[0].value)
 
 def find_legacy_terminal(expected):
-    require(matches(HEX64,expected) and not (ADMITTED/'journal'/'active.json').exists(),'enroll-legacy-unresolved')
-    rows=[]
-    for f in (ADMITTED/'journal').glob('*-complete.json'):
-        raw=read_exact(f,0,0o600,65536)
-        if sha(raw)==expected:rows.append(decode(raw,65536))
-    require(len(rows)==1,'enroll-legacy-terminal');r=rows[0]
-    require(r['state']=='complete' and r['phase']=='completed' and [x['phase'] for x in r['receipts']]==list(PHASES),'enroll-legacy-complete')
-    # Every legacy claim is terminal; no orphan could race new service.
-    for f in (ADMITTED/'journal').iterdir():
-        if re.fullmatch('[a-f0-9]{48}\\.json',f.name):
-            claim=decode(read_exact(f,0,0o600,65536),65536);term=decode(read_exact(f.with_name(f.stem+'-complete.json'),0,0o600,65536),65536)
-            require(claim['ticket']==term['ticket'] and claim['planSha256']==term['planSha256'] and term['state']=='complete' and term['phase']=='completed','enroll-legacy-orphan')
-    return r
+    return lineage(expected)[0]
 
 def prepare(source,target,review,baseline,fixture):
     require(os.geteuid()==0,'enroll-root')
@@ -49,9 +38,9 @@ def prepare(source,target,review,baseline,fixture):
             matches(HEX40,review['initialRevision']) and matches(HEX40,review['builderTreeSha']) and
             set(review['reviewedHostCode'])==set(HOST_CODE) and set(review['nativeCode'])==set(SCANNER) and
             set(review['reviewedCode'])==set(CODE+UNITS+SETUP),'enroll-reviewed-input')
-    terminal=find_legacy_terminal(review['legacyReceiptSha256'])
+    terminal,prior_root,local_receipt=lineage(review['legacyReceiptSha256'])
     require((terminal['sourceSha'],terminal['version'])==(review['initialRevision'],review['initialVersion']),'enroll-legacy-version')
-    plan_raw=read_exact(ADMITTED/'plan.json',0,0o400,65536)
+    plan_raw=read_exact(prior_root/'plan.json',0,0o400,65536)
     require(sha(plan_raw)==terminal['planSha256'],'enroll-legacy-plan');plan=decode(plan_raw,65536)
     for n,pin in review['reviewedHostCode'].items():code_bytes(CTRL/n,pin)
     sys_path=str(CTRL)
@@ -60,7 +49,9 @@ def prepare(source,target,review,baseline,fixture):
     en=h._read(CUT/'enrollment.json',review['currentEnrollmentSha256']);claim=c.read_root_claim();pins=c.witness_pins(claim)
     require(claim['sha256']==en['claimSha256']==review['currentClaimSha256'] and en['topologySha256']==review['currentTopologySha256']==pins['topology-sha256'],'enroll-current-pins')
     top=h._read(ROOT/'topology.json',en['topologySha256'])
-    require(top['roles']['node']['image_id']==plan['candidateNodeImage'] and top['roles']['writer']['image_id']==plan['currentWriterImage'],'enroll-legacy-image')
+    require((top['roles']['node']['image_id'],top['roles']['writer']['image_id'])==plan_images(prior_root,plan),'enroll-legacy-image')
+    if local_receipt is not None:
+        live=local_receipt['current'];require(live['enrollmentSha256']==review['currentEnrollmentSha256'] and live['claimSha256']==claim['sha256'] and live['topologySha256']==en['topologySha256'],'enroll-canonical-live-pin')
     found=[]
     for d in CUT.iterdir():
         if STAGE.fullmatch(d.name) and (d/'readmission.json').is_file():
@@ -72,7 +63,7 @@ def prepare(source,target,review,baseline,fixture):
     controller=code_bytes(old/'controller.py',r['controllerSha256'])
     proof=code_bytes(old/'prove-release.py',r['releaseProofSha256'])
     require(assignment(controller,'HASHES')==review['reviewedHostCode'],'enroll-controller-code-pins')
-    start_path=ADMITTED/'phase-code'/('start-'+old.name.removesuffix('-v1')+'-frozen.py')
+    start_path=prior_root/'phase-code'/('start-'+old.name.removesuffix('-v1')+'-frozen.py')
     start=code_bytes(start_path,review['startTemplateSha256'])
     code_bytes(old/'probe-node-hydration.cjs',review['probeSha256'],128000)
     code_bytes(pathlib.Path('/opt/odisseu-contabo-runtime-build-354/src/docker/chromium-seccomp.json'),review['seccompSha256'])

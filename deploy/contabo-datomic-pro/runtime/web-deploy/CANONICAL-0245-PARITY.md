@@ -42,3 +42,37 @@ and authenticated telemetry), preserve exact native checkpoint and rollback
 proof; then publish without announcement through the protected existing
 release gate. Baseline minting requires independent exact public hashes
 after that release. No credentials or private data belong in the artifact.
+
+## One-time root-local baseline lineage
+
+The canonical deployment (if separately approved and completed) is a
+root-local exception to the historical one-candidate V1 Site executor,
+not a fabricated Site ticket or generic V2 provenance. Master
+`5e280c0105ac6cc89217212f2e5810aeb79d0a7f` has exactly the same Git
+tree `09091367ac1f80f80d795b403b058cafb7f5194a` as reviewed artifact
+source `a600aa92728857cc0f7a9b04bddc6e607ca7ece2`. The immutable artifact
+digest and independently reviewed master CI receipt are separate pins.
+
+V2 enrollment recognizes the exact root-owned canonical transition
+directory only after terminal, master tree, phase receipts and prior
+V1 receipt chain verification. An incomplete transition, orphan claim,
+different artifact, different master or modified phase is refused.
+The previous Site terminal remains preserved, not overwritten or
+misrepresented as the new release. The enrollment profile must bind
+the new root-local terminal digest with owner approval. Site provisioning
+must separately admit this initial baseline lineage before accepting
+V2 preparation; the ordinary master-artifact verifier remains unchanged.
+
+
+The original master promotion is not a green release: master A6
+workflow 52567552110 failed in the legacy administrative homologation.
+The approved correction receipt must separately identify the corrected
+master and all its actual CI runs. It must preserve the original failed
+run, the original immutable artifact and both original trees. Only the
+three exact #394 non-runtime Git blob changes are permitted in this
+one-time proof, and the remaining 3,400 Git tree entries must have the
+same reviewed projection digest on both revisions. The corrected master
+is the initial V2 revision; this does not claim its source was the
+original artifact build. The receipt is independently owner-approved
+and bound through the root plan/terminal digest; the future corrected
+commit/tree are not hardcoded into the code that may later be reviewed.

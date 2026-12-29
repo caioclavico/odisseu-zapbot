@@ -349,9 +349,14 @@ class Host:
         # Concrete Site Node profile does not accept rollback.
         return p['operation']=='publish' and p['current']['schemaSha256']==p['candidate']['schemaSha256']
     def legacy_terminal(self,digest,state):
-        path=pathlib.Path('/opt/odisseu-contabo-sealed-release-v1/admitted/journal')/(self.cfg['legacyTicket']+'-complete.json')
-        raw=read_exact(path,0,0o600,65536);r=decode(raw,65536)
-        return (sha(raw)==digest==self.profile['priorLegacyReceiptSha256'] and r['state']=='complete' and r['phase']=='completed' and
+        from canonical_lineage_v2 import lineage
+        r,_,local_receipt=lineage(digest)
+        if local_receipt is not None:
+            live=local_receipt['current'];i=state['identity']
+            require(live['enrollmentSha256']==i['enrollmentSha256'] and live['claimSha256']==i['claimSha256'] and
+                live['topologySha256']==i['topologySha256'] and live['nodeImage']==i['images']['node'] and
+                live['writerImage']==i['images']['writer'],'admitted-canonical-live')
+        return (digest==self.profile['priorLegacyReceiptSha256'] and r['state']=='complete' and r['phase']=='completed' and
             r['ticket']==self.cfg['legacyTicket'] and r['sourceSha']==state['identity']['revision'] and r['version']==state['identity']['version'] and
             state['identity']==self.cfg['initial'] and state['ready'] is True and state['writerOpen'] is True and state['sourceRetired'] is True)
 
