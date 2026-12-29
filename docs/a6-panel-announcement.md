@@ -24,3 +24,7 @@ não inicia a janela. Após a execução oficial, a intenção só é colocada
 na fila com o recibo da versão e com a proteção restaurada. Se o
 recibo ou o envio não forem confirmados, reporte anúncio pendente;
 não repita a troca nem reenvie um resultado incerto.
+
+## Público do anúncio de release
+
+O Node intersecta a associação atual confirmada pelo WhatsApp com a atividade de comandos válidos registrada localmente nas últimas 168 horas. Telemetria indisponível não autoriza envio; IDs reais ficam no processo Node, sem exportação para o painel. Grupos que saíram, opt-out e resultados incertos continuam excluídos conforme as proteções existentes.
