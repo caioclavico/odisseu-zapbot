@@ -35,6 +35,30 @@ def phase_marker(path,uid,mode,expected):
     raw=read_exact(path,uid,mode,4096)
     return json.loads(raw)['phase']==expected if path.suffix=='.json' else re.search(rb':phase\s+:'+expected.encode()+rb'(?:\s|,|\})',raw) is not None
 
+NATIVE_FAILURE_STAGES=frozenset(('arguments','credential-metadata','connect','database-identity','schema','current','history','release-connections','fresh-connect','fresh-basis','output'))
+NATIVE_FAILURE_CLASSES=frozenset(('memory','sql','missing-file','access-denied','io','unsupported-native-value','native-refusal','other'))
+def native_attempt_result(returncode,stdout,stderr,reader_same,*,timeout=False):
+    # Never return stderr, stdout, a Java exception message, DB ID, nonce
+    # or data. Only fixed enumerated classification and bounded counts.
+    require(type(stdout) is bytes and type(stderr) is bytes and type(reader_same) is bool,'native-attempt-types')
+    lines=stdout.splitlines();m=None
+    if len(lines)==1:
+        m=re.fullmatch(rb'NATIVE_SOURCE_CHECKPOINT_REFUSED_NO_RELEASE ([a-z-]+) ([a-z-]+)',lines[0])
+    stage,category='unclassified','unclassified'
+    if m:
+        a,b=m[1].decode('ascii'),m[2].decode('ascii')
+        if a in NATIVE_FAILURE_STAGES and b in NATIVE_FAILURE_CLASSES:stage,category=a,b
+    low=stderr.lower()
+    features={k:v in low for k,v in (
+        ('compile',b'syntax error'),('class-not-found',b'classnotfoundexception'),
+        ('missing-java',b'could not find or load main class'),('memory',b'outofmemoryerror'),
+        ('access',b'permission denied'),('missing-file',b'no such file or directory'),
+        ('docker-exec',b'oci runtime exec failed'))}
+    accepted=not timeout and returncode==0 and 0<len(stdout)<=8192 and reader_same
+    return {'status':'NATIVE_SCANNER_PROCESS_RETURNED_NO_RELEASE' if accepted else 'NATIVE_SCANNER_PROCESS_REFUSED_PRESERVED',
+        'exitCode':returncode,'timedOut':timeout,'stdoutBytes':len(stdout),'stderrBytes':len(stderr),
+        'readerPidUnchanged':reader_same,'stage':stage,'classification':category,'stderrCategories':features,'releaseAuthority':False}
+
 class Host:
     def __init__(self,base,profile,cfg):
         self.base=pathlib.Path(base);self.profile=profile;self.cfg=cfg;self.docker=LocalDocker()
@@ -200,9 +224,22 @@ class Host:
             program=self.native_code[SCANNER[0]]+b"\n(in-ns 'user)\n"+self.native_code[SCANNER[1]]+b'\n'+self.native_code[SCANNER[2]]
             args=DOCKER+['exec','-i','--user','10001:10001','--workdir','/opt/datomic',cid,'/opt/java/openjdk/bin/java',
              '-Xms128m','-Xmx768m','--enable-native-access=ALL-UNNAMED','-cp',cp.decode('ascii'),'clojure.main','-',nonce]
-            result=subprocess.run(args,input=program,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=180)
-            require(result.returncode==0 and 0<len(result.stdout)<=8192 and self.docker.inspect('container',cid)['State']['Pid']==current['State']['Pid'],'admitted-native-scan')
-            job=self.scans/nonce;job.mkdir(mode=0o700)
+            job=self.scans/nonce;job.mkdir(mode=0o700);sync(self.scans)
+            intent={'status':'NATIVE_SOURCE_SCAN_INTENT_NO_RELEASE','readerIdSha256':sha(cid.encode('ascii')),
+                'imageId':item['image_id'],'classpathSha256':sha(cp),'scannerSha256':sha(program),'releaseAuthority':False}
+            exclusive(job/'scan-intent.json',canonical(intent));sync(job)
+            print('NATIVE_SCAN_ATTEMPT_STARTED_NO_RELEASE',sha(canonical(intent)),flush=True)
+            try:
+                result=subprocess.run(args,input=program,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=180)
+                reader_same=self.docker.inspect('container',cid)['State']['Pid']==current['State']['Pid']
+                detail=native_attempt_result(result.returncode,result.stdout,result.stderr,reader_same)
+            except subprocess.TimeoutExpired as err:
+                detail=native_attempt_result(None,err.stdout or b'',err.stderr or b'',False,timeout=True)
+            except (OSError,subprocess.SubprocessError):
+                detail=native_attempt_result(None,b'',b'',False)
+            exclusive(job/'scan-result.json',canonical(detail));sync(job)
+            print('NATIVE_SCAN_PROCESS_RESULT',canonical(detail).decode('ascii'),flush=True)
+            require(detail['status']=='NATIVE_SCANNER_PROCESS_RETURNED_NO_RELEASE','admitted-native-scan')
             mins={k:x['retirement']['bases'][k+'-db-basis'] for k in ('pokemon','platform')}
             observation=persist_source_observation(job,result.stdout,nonce,self.native_ids(x),minimum_basis=mins,owner_uid=0)
             detail=decode(read_exact(job/('native-source-'+nonce+'.json'),0,0o400,32768),32768)
