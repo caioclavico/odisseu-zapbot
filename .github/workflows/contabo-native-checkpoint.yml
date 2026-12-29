@@ -49,4 +49,5 @@ jobs:
           DOCKERFILE
           docker build --pull=false --network=none -t native-checkpoint-seed:synthetic "$stage/context"
           docker run --rm --network none --tmpfs /proof:rw,nosuid,nodev,size=1g --tmpfs /tmp:rw,nosuid,nodev,size=256m --mount "type=bind,source=$code,target=/fixture-code,readonly" --mount "type=bind,source=$stage/output,target=/out" --entrypoint /bin/bash native-checkpoint-seed:synthetic /fixture-code/ci_native_checkpoint_fixture.sh synthetic-only-no-production
+          sudo chown root:root "$stage/output"
           sudo env GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted CI=true /usr/bin/python3 -B "$code/ci_native_checkpoint.py" "$stage/output" "$pgid" "$proid"
