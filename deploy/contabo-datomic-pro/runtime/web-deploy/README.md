@@ -21,3 +21,18 @@ plano preserva a recusa. Nenhum script real de produção está inscrito.
 O instalador precisa validar backups atuais, ensaio de rollback e verificação
 de estado vivo antes de assinar readiness; a fila web é separada do canário.
 
+
+### Preparação automática (ainda sem autoridade de publicação)
+
+O transporte isolado consulta a fila de preparação, baixa somente o ZIP
+associado ao ticket e valida tamanho e SHA-256. A ponte root confere
+independentemente a assinatura Site, o ZIP e os limites do patch; registra
+uma intenção durável antes de construir uma imagem COPY-only. A preparação
+não inicia containers, não muda mounts, não toca nos bancos e não concede
+autoridade. A recusa/crash não é repetida. A conclusão significa apenas
+imagem candidata construída; não é pronta para publicar.
+
+A instalação única deverá provisionar os diretórios privados `preparation`
+e `candidates` (root 0700) e `identity/site-public.json` (root 0400) com a
+chave pública Site previamente conferida. O teste real da imagem, backup,
+rollback, plano de fases e liberação permanecem requisitos independentes.

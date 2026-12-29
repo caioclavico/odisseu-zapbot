@@ -30,7 +30,7 @@ def read_inbox(directory,uid):
   require(len(raw)==s.st_size,'transport-ticket-size');return raw
  finally:os.close(fd)
 def write_public(directory,name,raw,owner=0):
- require(name in ('readiness.json','receipt.json') and type(raw) is bytes and 0<len(raw)<=MAX,'root-outbox-name')
+ require(name in ('readiness.json','receipt.json','prepare-receipt.json') and type(raw) is bytes and 0<len(raw)<=MAX,'root-outbox-name')
  s=directory.lstat();require(directory.resolve()==directory and stat.S_ISDIR(s.st_mode) and s.st_uid==owner and stat.S_IMODE(s.st_mode)==0o755,'root-outbox-directory')
  p=directory/name;fd,tmp=tempfile.mkstemp(prefix='.signed-',dir=directory)
  try:
@@ -87,13 +87,20 @@ def main():
  require(os.geteuid()==0,'root-required')
  base=pathlib.Path('/opt/odisseu-contabo-sealed-release-v1')
  plan=base/'admitted'
- if not plan.exists():
-  print('SEALED_PLAN_NOT_ENROLLED',flush=True);return
  p=base/'identity'/'root-signing.der';s=p.lstat()
  require(p.resolve()==p and stat.S_ISREG(s.st_mode) and s.st_uid==0 and s.st_nlink==1 and stat.S_IMODE(s.st_mode)==0o600,'root-key-metadata')
  key=load_der_private_key(p.read_bytes(),None);require(isinstance(key,Ed25519PrivateKey),'root-key-type')
  uid=pwd.getpwnam('odisseu-release-transport').pw_uid;require(uid>0,'transport-uid')
- print(cycle(RootAdmission(plan),key,pathlib.Path('/var/lib/odisseu-release-transport'),uid,pathlib.Path('/run/odisseu-sealed-release-public')),flush=True)
+ inbox=pathlib.Path('/var/lib/odisseu-release-transport');out=pathlib.Path('/run/odisseu-sealed-release-public')
+ if not plan.exists():
+  # Preparation may build an inert image, never grant release authority.
+  from preparation_bridge import cycle as prepare,read_exact
+  from plan_contract import pinned_ed25519_verifier
+  from production_guard import guard
+  c=decode(read_exact(base/'identity'/'site-public.json',0,0o400,4096))
+  require(set(c)=={'siteSPKI','siteKeySha256'},'site-public-fields')
+  print(prepare(base,inbox,uid,pinned_ed25519_verifier(c['siteSPKI'],c['siteKeySha256']),key,lambda n,b:write_public(out,n,b),guard),flush=True);return
+ print(cycle(RootAdmission(plan),key,inbox,uid,out),flush=True)
 if __name__=='__main__':
  try:main()
  except Exception as e:
