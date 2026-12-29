@@ -349,3 +349,157 @@ t('uma confirmação nativa jamais supera uma linha do bot explicitamente negada
  m.client.pupPage={evaluate:async(_fn,group)=>group?{id:group,participants:[member(phone,true),member(self,true)],selfAdmin:false}:{pn:self,lid:null}};
  a.equal((await inspectGroupAdmin(m,{checkBot:true})).bot,'unavailable');
 });
+
+
+t('modo remoção nativa não exige cargo ou aliases do bot, mantém alvo exato', async () => {
+  const {resolveGroupMember,confirmGroupRemoval}=require('../../src/js/adapters/whatsapp/odisseu-group-admin.cjs');
+  for(const selfRows of [[],[member(self,false)],[member(self,true),member(selfLid,false)]]) {
+    const m=mock([member(phone,true),member(lid),...selfRows]);
+    const chat=await m.getChat();
+    chat.removeParticipants=()=>a.fail('only the command may remove');
+    m.client.getContactLidAndPhone=async ids=>{
+      a.notEqual(ids[0],self);a.notEqual(ids[0],selfLid);
+      return [{pn:'51009@c.us',lid}];
+    };
+    m.client.pupPage={evaluate:async (_reader,id,inspectSelf)=>{
+      a.equal(id,gid);a.equal(inspectSelf,false);
+      return {id,participants:[member(phone,true)]};
+    }};
+    const verified=await inspectGroupAdmin(m,{requireGroup:true,forRemoval:true});
+    a.equal(verified.actor,'admin');a.equal(verified.bot,'unavailable');
+    a.equal(verified.removalAuthority,'whatsapp-native');a.equal(verified.chat,chat);
+    a.equal(await resolveGroupMember(m,verified,'51009@c.us'),lid);
+    a.equal(await confirmGroupRemoval(m,verified,'51009@c.us',lid),true);
+    a.equal(await resolveGroupMember(m,{...verified,actor:'not-admin'},lid),null);
+  }
+});
+
+t('modo remoção exige solicitante autorizado e GroupChat real; não muda !bloquear', async () => {
+  const {resolveGroupMember}=require('../../src/js/adapters/whatsapp/odisseu-group-admin.cjs');
+  const m=mock([member(phone,true),member(lid)]);
+  const configured=[phone];
+  a.equal((await inspectGroupAdmin(m,{configured})).chat,null);
+  a.equal((await inspectGroupAdmin(m,{configured,forRemoval:true})).chat,null);
+  const chat=await m.getChat();chat.removeParticipants=()=>a.fail('no removal');
+  const verified=await inspectGroupAdmin(m,{configured,forRemoval:true,requireGroup:true});
+  a.equal(await resolveGroupMember(m,verified,lid),lid);
+  chat.participants=[member(phone,false),member(lid)];
+  const denied=await inspectGroupAdmin(m,{forRemoval:true,requireGroup:true});
+  a.equal(denied.actor,'not-admin');
+  a.equal(await resolveGroupMember(m,denied,lid),null);
+  a.equal(await resolveGroupMember({...m,from:'456@g.us'},verified,lid),null);
+  const dm=mock([member(phone,true)]);dm.from=phone;
+  a.equal((await inspectGroupAdmin(dm,{configured,forRemoval:true,requireGroup:true})).actor,'not-admin');
+});
+
+t('alvo ausente exige refresh do grupo e revalida o administrador solicitante', async () => {
+  const {resolveGroupMember}=require('../../src/js/adapters/whatsapp/odisseu-group-admin.cjs');
+  const m=mock([member(phone,true)]);
+  const chat=await m.getChat();chat.removeParticipants=()=>a.fail('no removal');
+  m.client.getContactLidAndPhone=async ids=>ids[0]==='51009@c.us'?[{pn:'51009@c.us',lid}]:[];
+  const v=await inspectGroupAdmin(m,{forRemoval:true,requireGroup:true});
+  let actorAdmin=true;
+  m.client.pupPage={evaluate:async(_fn,id,inspectSelf)=>{
+    a.equal(id,gid);a.equal(inspectSelf,false);
+    return {id,participants:[member(phone,actorAdmin),member(lid)]};
+  }};
+  a.equal(await resolveGroupMember(m,v,'51009@c.us'),lid);
+  actorAdmin=false;
+  a.equal(await resolveGroupMember(m,v,'51009@c.us'),null);
+  a.equal(await resolveGroupMember({...m,author:'999@c.us'},v,'51009@c.us'),null);
+  m.client.pupPage.evaluate=async()=>({id:'456@g.us',participants:[member(phone,true),member(lid)]});
+  a.equal(await resolveGroupMember(m,v,'51009@c.us'),null);
+});
+
+t('autor de grupo pode vir somente de msg.id.participant; igualdade mantém caminho exato', async () => {
+  for (const actor of [undefined, lid, {_serialized:lid}]) {
+    const m=mock([member(lid,true)],{resolve:()=>a.fail('exact transport membership')});
+    m.author=actor;
+    m.id={remote:{_serialized:gid},participant:{user:'72037',server:'lid'}};
+    a.equal((await inspectGroupAdmin(m)).actor,'admin');
+  }
+  const m=mock([member(lid,false)]);
+  m.author=undefined;
+  m.id={participant:lid};
+  a.equal((await inspectGroupAdmin(m)).actor,'not-admin');
+});
+
+t('author e participant PN/LID diferentes exigem o par oficial e cargos coerentes', async () => {
+  for(const [entries,expected] of [
+    [[member(lid,true)],'admin'],
+    [[member(phone,true)],'admin'],
+    [[member(lid,false)],'not-admin'],
+    [[member(phone,false)],'not-admin'],
+    [[member(phone,true),member(lid,false)],'unavailable'],
+    [[member(phone,true),{id:lid}],'unavailable'],
+  ]) {
+    for(const [author,participant] of [[phone,lid],[lid,phone]]) {
+      const m=mock(entries,{actor:author,resolve:async ids=>{
+        a.deepEqual(ids,[author]); return [{pn:phone,lid}];
+      }});
+      m.id={remote:gid,participant};
+      a.equal((await inspectGroupAdmin(m)).actor,expected);
+    }
+  }
+});
+
+t('sem par oficial, nunca concede acesso por dígitos, autor alternativo ou ADMIN_NUMBERS', async () => {
+  for(const scenario of [
+    {author:phone,participant:'51001@lid',mapping:[]},
+    {author:phone,participant:lid,mapping:[{pn:'9999@c.us',lid}]},
+    {author:phone,participant:'9999@c.us',mapping:[]},
+    {author:phone,participant:gid,mapping:[]},
+    {author:phone,participant:{bogus:true},mapping:[]},
+    {author:gid,participant:lid,mapping:[]},
+    {author:phone,participant:lid,mapping:[{pn:phone,lid},{pn:phone,lid}]},
+    {author:phone,participant:phone,remote:'5678@g.us',mapping:[]}
+  ]) {
+    const m=mock([member(phone,true),member(lid,true)],{actor:scenario.author,resolve:async()=>scenario.mapping});
+    m.id={participant:scenario.participant,remote:scenario.remote};
+    m.getChat=()=>a.fail('contradictory identity must not inspect group');
+    m.client.pupPage={evaluate:()=>a.fail('must not reopen contradictory identity')};
+    a.equal((await inspectGroupAdmin(m,{configured:[phone],forRemoval:true,requireGroup:true})).actor,'unavailable');
+  }
+  const m=mock([member(phone,true)]);
+  m.author=undefined; m.id={remote:gid};
+  a.equal((await inspectGroupAdmin(m,{configured:[gid,self],forRemoval:true,requireGroup:true})).actor,'unavailable');
+});
+
+t('modo remoção vincula evidência PN/LID verificada ao alvo e revalida no refresh', async () => {
+  const {resolveGroupMember,confirmGroupRemoval}=require('../../src/js/adapters/whatsapp/odisseu-group-admin.cjs');
+  const target='51009@c.us', targetLid='70009@lid';
+  const m=mock([member(lid,true)], {resolve:async ids=>{
+    if(ids[0]===phone) return [{pn:phone,lid}];
+    if(ids[0]===target) return [{pn:target,lid:targetLid}];
+    return [];
+  }});
+  m.id={remote:gid,participant:lid};
+  const chat=await m.getChat();chat.removeParticipants=()=>a.fail('verification is read-only');
+  let entries=[member(phone,true),member(targetLid)];
+  m.client.pupPage={evaluate:async(_fn,id,inspectSelf)=>{
+    a.equal(id,gid);a.equal(inspectSelf,false);return {id,participants:entries};
+  }};
+  const v=await inspectGroupAdmin(m,{forRemoval:true,requireGroup:true});
+  a.equal(v.actor,'admin');
+  a.equal(await resolveGroupMember(m,v,target),targetLid);
+  for(const changed of [{...m,id:{participant:'999@lid'}},{...m,author:undefined},{...m,id:{participant:lid,remote:'5678@g.us'}}]) {
+    a.equal(await resolveGroupMember(changed,v,target),null);
+    a.equal(await confirmGroupRemoval(changed,v,target,targetLid),false);
+  }
+  entries=[member(phone,true),member(lid,false),member(targetLid)];
+  a.equal(await resolveGroupMember(m,v,target),null);
+  entries=[member(phone,true)];
+  a.equal(await confirmGroupRemoval(m,v,target,targetLid),true);
+});
+
+t('alvo citado usa author/participant somente do mesmo grupo e não aceita contradição', async () => {
+  const {resolveQuotedGroupSender}=require('../../src/js/adapters/whatsapp/odisseu-group-admin.cjs');
+  const target='51009@c.us', targetLid='70009@lid';
+  const m=mock([member(phone,true)],{resolve:async ids=>ids[0]===target?[{pn:target,lid:targetLid}]:[]});
+  a.equal(await resolveQuotedGroupSender(m,{from:gid,id:{participant:targetLid}}),targetLid);
+  a.equal(await resolveQuotedGroupSender(m,{from:gid,author:target,id:{remote:gid,participant:targetLid}}),target);
+  a.equal(await resolveQuotedGroupSender(m,{from:gid,author:target,id:{participant:'51009@lid'}}),null);
+  a.equal(await resolveQuotedGroupSender(m,{from:gid,author:target,id:{participant:'99999@c.us'}}),null);
+  a.equal(await resolveQuotedGroupSender(m,{from:'34567@g.us',author:target}),null);
+  a.equal(await resolveQuotedGroupSender(m,{from:gid}),null);
+});

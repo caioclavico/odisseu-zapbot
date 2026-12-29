@@ -4,6 +4,7 @@ The actual WhatsApp runtime remains the authority for current membership, valid
 command activity, opt-out, and durable idempotency. Only the local privileged
 bridge may invoke the trusted Node intent ingress after official release success.
 """
+import base64
 import hashlib
 import json
 import re
@@ -14,6 +15,7 @@ from phase_journal import PHASES
 GROUP = re.compile(r'[0-9]{5,24}(?:-[0-9]{5,24})?@g\.us')
 AUDIENCE = 'confirmed-active-groups-168h'
 WINDOW_SECONDS = 168*3600
+ROOT_SCOPE_PROTOCOL = 'odisseu-contabo-announcement-scope-v2'
 
 
 def preview_sha(version,text):
@@ -73,7 +75,18 @@ def private_scope(plan,plan_sha,terminal,state,approved,activity,membership,opt_
             'fingerprint':sha(canonical([terminal['ticket'],plan['sourceSha'],digest,targets]))}
 
 
-def queue_after_ready(journal,plan,terminal,approved,observe,private_audience,enqueue,clock):
+def root_signed_scope(scope,sign_root):
+    # The installed root-local signer alone may authenticate audience/preview.
+    # The Site and Node cannot construct a valid envelope without that key.
+    require(callable(sign_root),'announcement-root-signer-required')
+    raw=canonical(scope)
+    signature=sign_root(ROOT_SCOPE_PROTOCOL.encode('ascii')+b'\n'+raw)
+    require(type(signature) is bytes and len(signature)==64,'announcement-root-signature')
+    b64=lambda value:base64.urlsafe_b64encode(value).rstrip(b'=').decode('ascii')
+    return {'protocol':ROOT_SCOPE_PROTOCOL,'payload':b64(raw),'signature':b64(signature)}
+
+
+def queue_after_ready(journal,plan,terminal,approved,observe,private_audience,enqueue,clock,*,sign_root):
     """Single at-most-once local enqueue; no direct WhatsApp action.
 
     enqueue is a reviewed installed adapter writing the exact immutable scope
@@ -87,6 +100,20 @@ def queue_after_ready(journal,plan,terminal,approved,observe,private_audience,en
     with journal.lock() as j:
         require(not os.path.lexists(j.path/'active.json'),'announcement-release-busy')
         require(terminal==j._checked(terminal['ticket']+'-complete.json'),'announcement-terminal-proof')
+        # A claim may have survived a crash before active.json was created.
+        # Never queue while any claim is missing its exact terminal receipt.
+        for path in j.path.iterdir():
+            if re.fullmatch(r'[a-f0-9]{48}\.json',path.name):
+                claim=j._checked(path.name)
+                require(claim['ticket']==path.stem,'announcement-claim-identity')
+                complete=j.path/(path.stem+'-complete.json')
+                require(complete.exists(),'announcement-unresolved-claim')
+                closed=j._checked(complete.name)
+                require(closed['ticket']==claim['ticket'] and closed['planSha256']==claim['planSha256'] and
+                        closed['state']=='complete' and closed['phase']=='completed' and
+                        [r['phase'] for r in closed['receipts']]==list(PHASES) and
+                        all(matches(HEX64,r['sha256']) for r in closed['receipts']),
+                        'announcement-claim-terminal')
         # No delayed notice for an old release after a subsequent publication
         # or rollback. Equal-time terminal evidence is ambiguous and refuses.
         for path in j.path.iterdir():
@@ -114,7 +141,10 @@ def queue_after_ready(journal,plan,terminal,approved,observe,private_audience,en
                 require(fresh['ready'] is True and fresh['writerOpen'] is True and fresh['sourceRetired'] is True and
                         all(fresh['identity'].get(k)==plan['candidate'][k] for k in plan['candidate']),
                         'announcement-live-drift')
-                result=enqueue(scope)
+                # Root signature and exact payload precede local delivery;
+                # ingress stores the envelope unchanged, not a legacy batch.
+                envelope=root_signed_scope(scope,sign_root)
+                result=enqueue(envelope)
                 require(result in ('announcement-queued','announcement-already-queued'),
                         'announcement-queue-refused')
             receipt={**intent,'state':'complete','result':result}

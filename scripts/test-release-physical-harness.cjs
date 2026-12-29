@@ -134,6 +134,7 @@ async function main() {
     return intent;
   };
   const makeBootstrap = ({intentPath, whatsapp, workerId}) => createReleaseBootstrap({
+    authority:'legacy-v1', // synthetic legacy harness; never inherited by production
     enabled: true, runningVersion: '12.8.32', intentPath, pilotChatId: PILOT,
     isChatAuthorized: chatId => chatId === PILOT,
     client: whatsapp, platform,
