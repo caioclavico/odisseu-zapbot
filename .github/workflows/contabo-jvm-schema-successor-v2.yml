@@ -1,0 +1,102 @@
+name: Contabo JVM schema successor V2 (artifact only)
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - 'deploy/contabo-datomic-pro/runtime/web-deploy/jvm_schema_*'
+      - 'deploy/contabo-datomic-pro/runtime/web-deploy/test_jvm_schema_*'
+      - '.github/workflows/contabo-jvm-schema-successor-v2.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'src/clj/**'
+      - 'migrations/**'
+      - 'deps.edn'
+      - 'Dockerfile.jvm'
+      - 'docker/jvm-storage-entrypoint.sh'
+      - '.github/workflows/contabo-jvm-schema-successor-v2.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    if: github.repository == 'caioclavico/odisseu-zapbot' && github.repository_id == '1317446134'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Test exact immutable artifact and provenance contract
+        run: |
+          /usr/bin/python3 -c 'import cryptography' || (sudo apt-get update && sudo apt-get install -y python3-cryptography)
+          cd deploy/contabo-datomic-pro/runtime/web-deploy
+          /usr/bin/python3 -B -m unittest -v test_jvm_schema_artifact_v2
+      - name: Real disposable Datomic Local append-only schema and refusal
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/linux-install.sh https://github.com/clojure/brew-install/releases/download/1.12.6.1673/linux-install.sh
+          sudo bash /tmp/linux-install.sh
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          mkdir "$tmp/previous" "$tmp/candidate"
+          cp -r migrations "$tmp/previous/"
+          cp -r migrations "$tmp/candidate/"
+          n="$(printf '%03d' "$(( $(find "$tmp/candidate/migrations/pokemon" -name '*.edn' | wc -l) + 1 ))")"
+          file="$tmp/candidate/migrations/pokemon/$n-ci-synthetic.edn"
+          printf '%s\n' '[{:db/ident :schema-proof/added :db/valueType :db.type/string :db/cardinality :db.cardinality/one}]' > "$file"
+          fixture=deploy/contabo-datomic-pro/runtime/web-deploy/jvm_schema_fixture_v2.clj
+          clojure -M "$fixture" "$tmp/previous" "$tmp/candidate"
+          printf '%s\n' '[[:db/retract :player/key :db/unique :db.unique/identity]]' > "$file"
+          if clojure -M "$fixture" "$tmp/previous" "$tmp/candidate"; then exit 1; fi
+  artifact:
+    needs: synthetic
+    if: github.repository == 'caioclavico/odisseu-zapbot' && github.repository_id == '1317446134' && github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.CONTABO_JVM_V2_ARTIFACT_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify enrolled public JVM baseline and prove exact sources in disposable builds
+        shell: bash
+        env:
+          JVM_BASELINE: ${{ vars.CONTABO_JVM_V2_PUBLIC_BASELINE }}
+          JVM_SIGNING_PUBLIC: ${{ vars.CONTABO_JVM_V2_BASELINE_SIGNING_PUBLIC }}
+          JVM_SIGNING_PIN: ${{ vars.CONTABO_JVM_V2_BASELINE_SIGNING_PIN }}
+          BUILDER_TREE: ${{ vars.CONTABO_JVM_V2_BUILDER_TREE }}
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -c 'import cryptography' || (sudo apt-get update && sudo apt-get install -y python3-cryptography)
+          [[ "$BUILDER_TREE" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD:deploy/contabo-datomic-pro/runtime/web-deploy)" = "$BUILDER_TREE"
+          module="$PWD/deploy/contabo-datomic-pro/runtime/web-deploy/jvm_schema_artifact_v2.py"
+          fixture="$PWD/deploy/contabo-datomic-pro/runtime/web-deploy/jvm_schema_fixture_v2.clj"
+          previous="$(/usr/bin/python3 -B "$module" --validate-only)"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          for role in previous candidate; do
+            if [ "$role" = previous ]; then sha="$previous"; else sha="$GITHUB_SHA"; fi
+            mkdir "$tmp/$role"
+            git archive "$sha" | tar -x -C "$tmp/$role"
+            docker build --platform linux/amd64 --tag "odisseu-jvm-source:$role" -f "$tmp/$role/Dockerfile.jvm" "$tmp/$role"
+            docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+              --entrypoint clojure "odisseu-jvm-source:$role" -M -e '(require (quote pokemon.tests.xp-reconciliation-cas-a6-test) (quote clojure.test)) (let [r (clojure.test/run-tests (quote pokemon.tests.xp-reconciliation-cas-a6-test))] (System/exit (if (zero? (+ (:fail r) (:error r))) 0 2)))'
+          done
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            -v "$tmp/previous:/previous:ro" -v "$tmp/candidate:/candidate:ro" -v "$fixture:/fixture.clj:ro" \
+            --entrypoint clojure odisseu-jvm-source:candidate -M /fixture.clj /previous /candidate | tee "$tmp/proof.log"
+          /usr/bin/python3 -B "$module" --previous-tree "$tmp/previous" --candidate-tree "$tmp/candidate" \
+            --fixture "$fixture" --proof-log "$tmp/proof.log" --output "$RUNNER_TEMP/contabo-jvm-schema-successor"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: contabo-jvm-schema-successor-${{ github.sha }}
+          path: ${{ runner.temp }}/contabo-jvm-schema-successor/contabo-jvm-schema-successor.json
+          if-no-files-found: error
+          retention-days: 14
