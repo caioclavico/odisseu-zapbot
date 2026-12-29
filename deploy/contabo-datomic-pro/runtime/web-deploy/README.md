@@ -1,0 +1,10 @@
+# Deploy web Contabo: contrato de plano e journal (sem autoridade)
+
+A comunicação do Site com a VPS já foi comprovada em modo canário, sem publicar. Esta camada estabelece o contrato local da próxima etapa, mas não instala serviço root, executa processos, habilita botão ou inicia o Odisseu.
+
+- O host inscreve plano imutável com SHA de master, versão, imagens atuais/candidatas, admissão, topologia, claim, checkpoint e recibos de backup, rollback e prova da imagem. O plano só vale por 15 min. Primeira capacidade: troca apenas Node; writer permanece a mesma imagem. A validação exige provas locais reais e CI exato, por callbacks delimitados, não meros hashes do pedido.
+- O Site deve assinar cada ticket de 90 s com sua própria chave Ed25519; a chave pública deve ser inscrita no host separadamente da chave do canário. O executor confirma bytes canônicos, SHA exato do plano, revisão, versão, admissão, opção de anúncio e prazo; nenhum dado do pedido se transforma em comando ou caminho.
+- O journal protegido usa lock exclusivo, intenção durável antes de cada fase e recibo após a validação. Repetir ticket, pular fase ou recomeçar de estado incerto recusa. Falha preservada exige reconciliação explícita, nunca repetição automática de release. O módulo não executa as fases; elas precisarão ser adaptadas do fluxo protegido já homologado e verificadas em staging, inclusive interrupções e rollback. Após qualquer liberação possível, nunca restaurar um checkpoint antigo sem reconciliar novas transações.
+- Anunciar é uma autorização distinta e só poderá ser ativada com runtime comprovado para a regra de grupos ativos nas últimas 168h e digest exato do texto. O usuário opta; o padrão é sem anúncio. O anúncio não é parte de uma fase que possa ocorrer antes de READY.
+
+Teste local: `python3 -B -m unittest discover -s deploy/contabo-datomic-pro/runtime/web-deploy -p 'test_*.py'`. Os testes de contrato usam callback sintético; o adaptador Ed25519 com pin SPKI também é testado pelo CI isolado com chave descartável. A implantação protegida e a prova real do coordenador ainda devem ser homologadas.
