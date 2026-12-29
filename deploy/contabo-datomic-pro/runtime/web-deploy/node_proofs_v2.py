@@ -11,15 +11,15 @@ from candidate_builder import exclusive,sync
 from preparation_bridge import directory,read_exact
 from proof_operations import (snapshot_dump,build_proof,seal_dump,resource_guard)
 from node_successor_v2 import NodePolicy,verify_images,exact_holder,same_live
-from lifecycle_v2 import checkpoint,covers,PROTOCOL
+from lifecycle_v2 import checkpoint,covers,PROTOCOL,live_covers
 
 def same_checkpoint(a,b):
     # Signed native observations may have different witness nonces. Their
     # native identities, exact bases and durable snapshot commitments must match.
     return checkpoint(a)==checkpoint(b)
 
-def prove(directory_path,built,policy,fixture,observe,verify_native_restore,exact_pg,*,owner_uid=0,
-          verify_images_fn=verify_images,snapshot_fn=snapshot_dump,restore_fn=build_proof,
+def prove(directory_path,built,policy,fixture,observe,verify_native_restore,exact_pg,*,acquire_snapshot,owner_uid=0,
+          verify_images_fn=verify_images,restore_fn=build_proof,
           seal_fn=seal_dump,budget=resource_guard,docker=None,on_stage=None):
     def emit(phase,state,digest=None):
         if on_stage is not None:
@@ -47,10 +47,17 @@ def prove(directory_path,built,policy,fixture,observe,verify_native_restore,exac
     # inferred identity/basis from timestamps or KVS row counts.
     before=exact_holder(observe,policy);require(same_live(state,before),'node-proof-before-snapshot')
     pg,image=exact_pg(before);require(matches(HEX64,pg) and matches(IMAGE,image),'node-proof-pg')
-    budget(proof_dir);raw,snapshot=snapshot_fn(pg,proof_dir)
+    budget(proof_dir)
+    captured=acquire_snapshot(proof_dir,before)
+    require(fields(captured,{'checkpoint','nativeIds','receiptSha256','raw','snapshot','windowReceiptSha256'}) and
+            matches(HEX64,captured['windowReceiptSha256']) and covers(captured['checkpoint'],before['checkpoint']),
+            'node-proof-protected-window')
+    from observation_window_v2 import verify_window_receipt
+    require(verify_window_receipt(proof_dir/'observation-window',captured['windowReceiptSha256'],captured['receiptSha256'],owner_uid,checkpoint=captured['checkpoint'],snapshot=captured['snapshot']),
+            'node-proof-window-receipt')
+    raw,snapshot=captured['raw'],captured['snapshot'];native_cp=captured['checkpoint']
     after=exact_holder(observe,policy)
-    require(same_live(before,after) and same_checkpoint(before['checkpoint'],after['checkpoint']),
-            'node-proof-snapshot-native-drift')
+    require(same_live(before,after) and live_covers(after,native_cp),'node-proof-snapshot-authority-drift')
     backup_digest=exclusive(proof_dir/'snapshot-v2.json',canonical(snapshot))
     emit('backup','complete',backup_digest);emit('restore','in-progress')
     budget(proof_dir)
@@ -62,12 +69,12 @@ def prove(directory_path,built,policy,fixture,observe,verify_native_restore,exac
     restore_digest=exclusive(proof_dir/'restore-kvs-v2.json',canonical(restored))
     # No claim of native restore success until the independent observer
     # actually reads the restored clone, with independent local evidence.
-    native=verify_native_restore(proof_dir,raw,snapshot,restored,before['checkpoint'])
+    native=verify_native_restore(proof_dir,raw,snapshot,restored,native_cp)
     require(fields(native,{'checkpoint','nativeReceiptSha256','restoredKvsSha256','isolated','noRuntimeMutation'}) and
             native['isolated'] is True and native['noRuntimeMutation'] is True and
             matches(HEX64,native['nativeReceiptSha256']) and
             native['restoredKvsSha256']==snapshot['rowSha256'] and
-            same_checkpoint(native['checkpoint'],before['checkpoint']),'node-native-restore-proof')
+            same_checkpoint(native['checkpoint'],native_cp),'node-native-restore-proof')
     native_digest=exclusive(proof_dir/'restore-native-v2.json',canonical(native))
     encrypted=seal_fn(proof_dir,raw,snapshot)
     require(encrypted['releaseAuthority'] is False and encrypted['status']=='KVS_BACKUP_ENCRYPTED_VERIFIED_LOCAL_ONLY' and
@@ -75,7 +82,7 @@ def prove(directory_path,built,policy,fixture,observe,verify_native_restore,exac
     enc_digest=exclusive(proof_dir/'encrypted-v2.json',canonical(encrypted))
     emit('restore','complete',native_digest);emit('rollback-image','in-progress')
     require(same_live(before,exact_holder(observe,policy)),'node-proof-after-restore-drift')
-    current=built['current'];candidate=built['candidate'];cp=before['checkpoint']
+    current=built['current'];candidate=built['candidate'];cp=native_cp
     records={
       'candidate':{'kind':'candidate-v2','sourceSha':candidate['revision'],'candidate':candidate,
         'current':current,'offlineTestSha256':img_digest,'artifactSha256':built['artifactSha256'],
@@ -84,7 +91,7 @@ def prove(directory_path,built,policy,fixture,observe,verify_native_restore,exac
       'restore':{'kind':'restore-v2','checkpoint':cp,'sourceKvsSha256':snapshot['rowSha256'],
         'restoredKvsSha256':native['restoredKvsSha256'],'sealedBackupSha256':encrypted['backupSha256'],
         'restoredCheckpoint':native['checkpoint'],'cipherAuthenticated':True,'isolatedRestore':True,
-        'noRuntimeMutation':True},
+        'protectedObservationWindowSha256':captured['windowReceiptSha256'],'sourceNativeReceiptSha256':captured['receiptSha256'],'sameAuthorityResumed':True},
       'rollback':{'kind':'rollback-readiness-v2','fromCandidate':candidate,'targetImages':current['images'],
         'targetSchemaSha256':current['schemaSha256'],'inverseConfigSha256':img_digest,'offlineTestSha256':img_digest,
         'offlineTestsPassed':True,'currentSchemaCompatible':True,'restoreDatabase':False,'liveRollbackExecuted':False}}

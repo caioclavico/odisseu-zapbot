@@ -40,6 +40,7 @@ class Evidence:
     generation: object
     verify_legacy_terminal: object
     heartbeat: object
+    proof_snapshot_window: object
 
 @dataclass(frozen=True)
 class Generation:
@@ -91,10 +92,11 @@ class NodeRuntime:
         d=self.candidates/q['sourceSha'];require(exclusive(d/'artifact.zip',a)==q['artifactSha256'],'v2-runtime-retained-artifact');sync(d)
         return r
     def proofs(self,s,b,p):
+        require(s['observationWindowAuthorized'] is True,'v2-runtime-proof-window-consent')
         d=self.candidates/s['sourceSha'];raw=read_exact(d/'built-v2.json',self.uid,0o400,32768)
         require(sha(raw)==s['buildReceiptSha256'],'v2-runtime-build-pin')
         return prove(d,decode(raw,32768),self.policy,self.fixture,self.e.observe,self.e.verify_native_restore,
-            self.e.exact_pg,owner_uid=self.uid,on_stage=lambda phase,state,digest:self.pipeline.progress(
+            self.e.exact_pg,acquire_snapshot=self.e.proof_snapshot_window,owner_uid=self.uid,on_stage=lambda phase,state,digest:self.pipeline.progress(
                 {'action':'prove','ticket':s['proofTicket'],'sourceSha':s['sourceSha']},s['proofClaimedAt'],phase,state,digest))
     def verify_master(self,source,version,images):
         # Re-check immutable GitHub provenance independently at readiness and

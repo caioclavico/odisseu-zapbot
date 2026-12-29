@@ -39,7 +39,7 @@ class SealedProfileTests(unittest.TestCase):
         p={'synthetic':'plan'}
         journal=Journal(self.p/'journal',os.getuid())
         a=Admission('a'*48,sha(canonical(p)),'b'*40,'v0.1.0','none',100)
-        reply={'receiptSha256':H('1'),'checkpoint':None,'identity':None,'guard':False}
+        reply={'receiptSha256':H('1'),'checkpoint':None,'identity':None,'guard':False,'nativeLive':None}
         def runner(*a,**k):return SimpleNamespace(returncode=0,stdout=canonical(reply))
         adapters=self.sealed.adapters(self.p,journal,runner)
         with journal.lock():
@@ -47,7 +47,7 @@ class SealedProfileTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):adapters.phases[PHASES[0]](p,None)
             artifact=b'exact synthetic phase proof';self.write('proofs/'+a.ticket+'-preflight-v2.json',artifact)
             receipt={'ticket':a.ticket,'planSha256':a.plan_sha,'phase':'preflight','status':'verified',
-                      'proofSha256':sha(artifact),'checkpoint':None,'identity':None,'guard':False}
+                      'proofSha256':sha(artifact),'checkpoint':None,'identity':None,'guard':False,'nativeLive':None}
             raw=canonical(receipt);self.write('receipts/'+a.ticket+'-preflight-v2.json',raw)
             reply['receiptSha256']=sha(raw)
             self.assertEqual(adapters.phases['preflight'](p,None).receipt_sha,sha(raw))

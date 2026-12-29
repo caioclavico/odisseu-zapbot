@@ -77,6 +77,24 @@ def covers(later, earlier):
             all(later['basis'][k] >= earlier['basis'][k] for k in DBS))
 
 
+def native_live(value,proof,*,exact=False):
+    # This is evidence of CURRENT native bases, separate from the complete
+    # immutable historical checkpoint digest. Never relabel a digest at a
+    # different basis. Stopped/frozen phases require equality, live phases
+    # require independent current witness covering the last real proof.
+    checkpoint(proof)
+    require(fields(value,{'kind','databases','basis','evidenceSha256'}) and
+        value['kind'] in ('signed-witness','native-observation') and matches(HEX64,value['evidenceSha256']) and
+        value['databases']==proof['databases'] and fields(value['basis'],set(DBS)) and
+        all(type(value['basis'][k]) is int and value['basis'][k]>=proof['basis'][k] for k in DBS),
+        'live-native-authority')
+    if exact:require(value['basis']==proof['basis'],'live-native-exact-basis')
+    return value
+
+def live_covers(live,proof):
+    return covers(live['checkpoint'],proof) and native_live(live['nativeLive'],live['checkpoint'])['kind']=='signed-witness' and all(
+        live['nativeLive']['basis'][k]>=proof['basis'][k] for k in DBS)
+
 @dataclass(frozen=True)
 class LocalProfile:
     """Root-enrolled adapter/profile identity, never created from Site data."""
@@ -138,10 +156,10 @@ def validate_plan(raw, *, now, profile, observe, verify_proofs, verify_master,
     # the Site cannot assert those results, even with a valid signature.
     require(verify_proofs(p) is True, 'local-proof-refused')
     live = observe()
-    require(fields(live, {'identity','checkpoint','ready','sourceRetired','writerOpen'}) and
+    require(fields(live, {'identity','checkpoint','nativeLive','ready','sourceRetired','writerOpen'}) and
             live['identity'] == p['current'] and live['ready'] is True and
             live['sourceRetired'] is True and live['writerOpen'] is True and
-            covers(live['checkpoint'], p['checkpoint']), 'live-drift')
+            live_covers(live, p['checkpoint']), 'live-drift')
     return p
 
 
@@ -177,6 +195,7 @@ class PhaseResult:
     checkpoint: dict | None = None
     identity: dict | None = None
     guard: bool = False
+    native_live: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -278,7 +297,7 @@ class Lifecycle:
             self._progress(j.claim(a,clock()))
             # A fresh frozen checkpoint is captured AFTER the writer drains.
             # Every subsequent state must maintain database identity and basis.
-            frozen=None;admitted_identity=None
+            frozen=None;admitted_identity=None;prior_live=None
             for phase in PHASES:
                 try:
                     if phase=='release_attempted':
@@ -310,6 +329,12 @@ class Lifecycle:
                         else:require(result.identity==admitted_identity,'candidate-admission-drift')
                         if phase in ('candidate_readmitted','frozen_verified'):
                             require(result.checkpoint==frozen,'frozen-native-basis-changed')
+                        observed=native_live(result.native_live,result.checkpoint,exact=phase in ('candidate_readmitted','frozen_verified'))
+                        if phase in ('release_attempted','whatsapp_ready','telemetry_restored','completed'):
+                            require(observed['kind']=='signed-witness','post-open-native-witness')
+                            if prior_live is not None:
+                                require(observed['databases']==prior_live['databases'] and all(observed['basis'][k]>=prior_live['basis'][k] for k in DBS),'post-open-native-basis-regression')
+                            prior_live=observed
                         # Schema ID may change on forward publication only;
                         # native database IDs and basis never move backwards.
                         frozen=result.checkpoint

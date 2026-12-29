@@ -155,7 +155,7 @@ class Host:
         require(False,'admitted-exporter-unpinned')
     def native_ids(self,x):
         c=x['claim']['claim'];return {'pokemon':c['pokemon_db_id'],'platform':c['platform_db_id']}
-    def cached_checkpoint(self,x,bases,evidence_sha):
+    def cached_checkpoint(self,x,bases,evidence_sha,*,exact=True):
         pointer=self.base/'native-cache.json'
         if not pointer.exists():return None
         raw=read_exact(pointer,0,0o400,4096);p=decode(raw)
@@ -165,12 +165,17 @@ class Host:
         d=decode(detail_raw,32768);cp=observation_checkpoint(d['observations'])
         require(cp==d['checkpoint'] and d['status']=='NATIVE_SOURCE_CHECKPOINT_VERIFIED_NO_RELEASE' and d['releaseAuthority'] is False,'admitted-cache-native')
         require(cp['databases']=={k:native_id_sha(v) for k,v in self.native_ids(x).items()},'admitted-cache-native-identity')
-        if cp['basis']!=bases:return None
+        if exact and cp['basis']!=bases:return None
+        require(all(bases[k]>=cp['basis'][k] for k in cp['basis']),'admitted-live-basis-regression')
         require(all(bases[k]>=x['retirement']['bases'][k+'-db-basis'] for k in ('pokemon','platform')),'admitted-cache-basis-regression')
         require(sha(canonical({k:r['schema'] for k,r in d['observations'].items()}))==self.cfg['initial']['schemaSha256'],'admitted-schema-drift')
         # Native immutable basis + exact DB identity independently freshly
         # observed. Only reuse the full history commitment for this exact basis.
         require(matches(HEX64,evidence_sha),'admitted-fresh-basis-proof')
+        if not exact:
+            # Explicit historical commitment, NOT a digest of newer live
+            # bases. The caller separately returns the signed witness.
+            return {'checkpoint':cp,'nativeIds':self.native_ids(x),'receiptSha256':p['receiptSha256']}
         rec={'status':'NATIVE_CACHED_EXACT_BASIS_VERIFIED_NO_RELEASE','sourceReceiptSha256':p['receiptSha256'],
              'freshBasisEvidenceSha256':evidence_sha,'checkpoint':cp,'releaseAuthority':False}
         digest=exclusive(self.scans/('reuse-'+secrets.token_hex(32)+'.json'),canonical(rec));sync(self.scans)
@@ -365,7 +370,17 @@ class Host:
         if release.exists():
             marker=decode(read_exact(release,0,0o444,4096))=={'claimSha256':id['claimSha256'],'topologySha256':id['topologySha256'],'releaseAuthority':True}
             require(marker,'admitted-release-marker-drift')
-        obs=self.scan(x);self.source(x)
+        if active and v['phase']=='open':
+            bases,evidence=self.signed_bases(x);obs=self.cached_checkpoint(x,bases,evidence,exact=False)
+            require(obs is not None,'admitted-live-no-verified-checkpoint')
+            nl={'kind':'signed-witness','databases':obs['checkpoint']['databases'],'basis':bases,'evidenceSha256':evidence}
+        else:
+            obs=self.scan(x)
+            if active:
+                bases,evidence=self.signed_bases(x);require(bases==obs['checkpoint']['basis'],'admitted-frozen-signed-basis')
+                nl={'kind':'signed-witness','databases':obs['checkpoint']['databases'],'basis':bases,'evidenceSha256':evidence}
+            else:nl={'kind':'native-observation','databases':obs['checkpoint']['databases'],'basis':obs['checkpoint']['basis'],'evidenceSha256':obs['receiptSha256']}
+        self.source(x)
         if active:frame=x['proof'].frame(x['pins'],top,x['retirement']['bases']);require(matches(HEX64,frame),'admitted-post-scan-witness')
         fresh=False
         try:
@@ -373,13 +388,13 @@ class Host:
             fresh=(cfg['enrollmentSha256']==id['enrollmentSha256'] and cfg['schemaSha256']==self.cfg['telemetrySchemaSha256'] and
                 self.call(['/usr/bin/systemctl','show','odisseu-site-telemetry-export.timer','-p','ActiveState','--value']).strip()==b'active')
         except (FileNotFoundError,KeyError):pass
-        return {'identity':id,'checkpoint':obs['checkpoint'],'sourceRetired':True,'writerPhase':v['phase'],'ready':ready,'childAbsent':child,
+        return {'identity':id,'checkpoint':obs['checkpoint'],'nativeLive':nl,'sourceRetired':True,'writerPhase':v['phase'],'ready':ready,'childAbsent':child,
             **{k:v[k] for k in ('activeReads','activeWrites','admittedWrites','completedWrites','failedWrites')},
             'releaseMarker':marker,'telemetryFresh':fresh,'witnessFresh':frame is not None,'receiptSha256':obs['receiptSha256']}
     def observe(self):
         s=self.observe_phase();x=self.context()
         require(s['identity']==x['identity'],'admitted-live-drift')
-        return {'identity':s['identity'],'checkpoint':s['checkpoint'],'ready':s['ready'],'sourceRetired':s['sourceRetired'],
+        return {'identity':s['identity'],'checkpoint':s['checkpoint'],'nativeLive':s['nativeLive'],'ready':s['ready'],'sourceRetired':s['sourceRetired'],
             'writerOpen':s['writerPhase']=='open','node':x['top']['roles']['node']['id']}
     def github(self):
         # Read locally enrolled least-privilege credential only during real
@@ -421,8 +436,8 @@ class Host:
         require(marker=={'claimSha256':x['identity']['claimSha256'],'topologySha256':x['identity']['topologySha256'],'releaseAuthority':True},
                 'admitted-light-release-marker')
         return {'identity':x['identity'],'ready':ready,'writerOpen':status['phase']=='open','sourceRetired':True,'node':app['node']}
-    def enrollment_observation_window(self,x):
-        # Explicit bootstrap-only owner-approved maintenance window.
+    def protected_observation_window(self,x,folder,scan_action):
+        # Explicit owner-approved maintenance window via bootstrap flag or signed proof ticket.
         # The runtime controller and all holders remain running; no release
         # token, enrollment, claim or topology is changed by this path.
         from observation_window_v2 import observe_window
@@ -448,7 +463,9 @@ class Host:
             b,d=self.signed_bases(x);return {'bases':b,'witnessSha256':d}
         initial_jobs=set(self.scans.iterdir())
         def terminal():
-            jobs=set(self.scans.iterdir())-initial_jobs
+            rows=set(self.scans.iterdir())-initial_jobs
+            jobs={f for f in rows if f.is_dir()}
+            if any(not f.is_dir() and not re.fullmatch('reuse-[a-f0-9]{64}\\.json',f.name) for f in rows):return False
             if not jobs:return True # no durable intent: scanner was not launched
             if len(jobs)!=1:return False
             job=next(iter(jobs))
@@ -456,9 +473,30 @@ class Host:
             r=decode(read_exact(job/'scan-result.json',0,0o400,32768))
             return (type(r['exitCode']) is int and r['timedOut'] is False and r['readerPidUnchanged'] is True and
                  r['stage']!='fresh-basis' and r['releaseAuthority'] is False)
-        return observe_window(self.base/'observation-window',authority=authority,status=lambda:ops.writer_http(writer_pid,'status'),
+        return observe_window(folder,authority=authority,status=lambda:ops.writer_http(writer_pid,'status'),
             mutate=lambda mode:ops.writer_http(writer_pid,mode),witness=witness,
-            scan=lambda:self.scan(x,capture_schema=True),scan_terminal=terminal)
+            scan=scan_action,scan_terminal=terminal)
+
+    def enrollment_observation_window(self,x):
+        return self.protected_observation_window(x,self.base/'observation-window',lambda:self.scan(x,capture_schema=True))
+
+    def proof_snapshot_window(self,folder,state):
+        # Called only after the signed proof ticket has durably claimed its
+        # explicit observation-window authorization. Resume before restore.
+        x=self.context();require(x['identity']==state['identity'],'admitted-proof-window-current')
+        from proof_operations import snapshot_dump,resource_guard
+        from observation_window_v2 import verify_window_receipt
+        folder=pathlib.Path(folder);window=folder/'observation-window'
+        def capture():
+            obs=self.scan(x)
+            resource_guard(folder);pg,_=self.exact_pg(state);raw,snapshot=snapshot_dump(pg,folder)
+            later=self.scan(x)
+            require(later['checkpoint']==obs['checkpoint'],'observation-window-native-basis-drift')
+            return {**obs,'raw':raw,'snapshot':snapshot}
+        result=self.protected_observation_window(x,window,capture)
+        digest=sha(read_exact(window/'window-complete.json',0,0o400,32768))
+        require(verify_window_receipt(window,digest,result['receiptSha256'],checkpoint=result['checkpoint'],snapshot=result['snapshot']),'admitted-proof-window-receipt')
+        return {**result,'windowReceiptSha256':digest}
 
     def heartbeat(self):
         x=self.context();s=self.live_light(x);bases,_=self.signed_bases(x)
@@ -470,8 +508,8 @@ class Host:
             terminal['planSha256']==sha(canonical(p)) and terminal['receipts'][-1]=={'phase':'completed','sha256':sha(raw)} and
             r['identity']==live['identity'] and all(r['identity'][k]==p['candidate'][k] for k in ('revision','version','images','schemaSha256')) and
             live['ready'] is True and live['writerOpen'] is True and live['sourceRetired'] is True and
-            (live.get('databases',live.get('checkpoint',{}).get('databases'))==r['checkpoint']['databases']) and
-            all(live.get('checkpointBasis',live.get('checkpoint',{}).get('basis',{}))[k]>=r['checkpoint']['basis'][k] for k in ('pokemon','platform')))
+            (live.get('databases',live.get('nativeLive',{}).get('databases'))==r['checkpoint']['databases']) and
+            all(live.get('checkpointBasis',live.get('nativeLive',{}).get('basis',{}))[k]>=r['checkpoint']['basis'][k] for k in ('pokemon','platform')))
     def reconcile(self,p,records):
         # Every prior terminal has immutable exact root phase receipts; no
         # unproved terminal may be silently ignored. Current live admission
@@ -547,4 +585,4 @@ def enroll(base,profile):
         re.fullmatch('[a-f0-9]{48}',cfg['legacyTicket']) and STAGE.fullmatch(cfg['initialStage']),'admitted-host-profile-shape')
     h=Host(base,profile,cfg)
     return Evidence(h.observe,h.observe_phase,h.native_observe,h.native_restore,h.exact_pg,h.provenance,h.master,
-              h.prior,h.reconcile,h.consumed,h.generation,h.legacy_terminal,h.heartbeat)
+              h.prior,h.reconcile,h.consumed,h.generation,h.legacy_terminal,h.heartbeat,h.proof_snapshot_window)

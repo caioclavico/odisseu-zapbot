@@ -32,11 +32,11 @@ def verify_records(p, records):
     b=r['restore']
     require(fields(b,{'kind','checkpoint','sourceKvsSha256','restoredKvsSha256',
                       'sealedBackupSha256','restoredCheckpoint','cipherAuthenticated',
-                      'isolatedRestore','noRuntimeMutation'}) and b['kind']=='restore-v2' and
+                      'isolatedRestore','protectedObservationWindowSha256','sourceNativeReceiptSha256','sameAuthorityResumed'}) and b['kind']=='restore-v2' and
             b['checkpoint']==p['checkpoint'] and b['restoredCheckpoint']==p['checkpoint'] and
             b['sourceKvsSha256']==b['restoredKvsSha256'] and b['cipherAuthenticated'] is True and
-            b['isolatedRestore'] is True and b['noRuntimeMutation'] is True,'restore-proof')
-    _pins(b,('sourceKvsSha256','sealedBackupSha256'));checkpoint(b['restoredCheckpoint'])
+            b['isolatedRestore'] is True and b['sameAuthorityResumed'] is True,'restore-proof')
+    _pins(b,('sourceKvsSha256','sealedBackupSha256','protectedObservationWindowSha256','sourceNativeReceiptSha256'));checkpoint(b['restoredCheckpoint'])
     rb=r['rollback']
     require(fields(rb,{'kind','fromCandidate','targetImages','targetSchemaSha256',
                        'inverseConfigSha256','offlineTestSha256','offlineTestsPassed',
@@ -84,4 +84,10 @@ class RootProofs:
         for key in KINDS:
             if p['proofs'][key] is not None:
                 records[key]=self.local.read(self.local.root/'proofs'/(key+'-v2.json'),32768)
-        return verify_records(p,records)
+        require(verify_records(p,records),'root-proof-records')
+        b=decode(records['restore']);snapshot=decode(self.local.read(self.local.root/'proofs'/'snapshot-v2.json',32768))
+        from observation_window_v2 import verify_window_receipt
+        require(snapshot['rowSha256']==b['sourceKvsSha256'] and
+            verify_window_receipt(self.local.root/'proofs'/'observation-window',b['protectedObservationWindowSha256'],
+                b['sourceNativeReceiptSha256'],self.local.owner_uid,checkpoint=p['checkpoint'],snapshot=snapshot),'root-proof-window-receipt')
+        return True

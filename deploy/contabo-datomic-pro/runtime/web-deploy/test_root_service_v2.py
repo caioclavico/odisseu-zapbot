@@ -43,7 +43,7 @@ class RootServiceTest(unittest.TestCase):
   self.put('prepare-artifact.zip',self.art);self.put('prepare-ticket.json',self.pipe('prepare','a',artifactSha256=sha(self.art),artifactSize=len(self.art)))
   self.assertEqual(self.c.cycle(),'V2_PREPARED_NO_RELEASE')
   r=self.out('prepare/receipt')
-  self.put('proofs-ticket.json',self.pipe('prove','b',prepareTicket=r['ticket'],prepareReceiptSha256=r['receiptSha256']))
+  self.put('proofs-ticket.json',self.pipe('prove','b',prepareTicket=r['ticket'],prepareReceiptSha256=r['receiptSha256'],observationWindowAuthorized=True))
   self.assertEqual(self.c.cycle(),'V2_PROVED_NO_RELEASE')
   r=self.out('proofs/receipt')
   self.put('proofs-receipt-ack.json',canonical({'ticket':r['ticket'],'receiptSha256':r['receiptSha256'],'at':self.now}))
