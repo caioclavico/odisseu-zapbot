@@ -16,6 +16,8 @@ class Runtime:
     lambda *a:{'candidate':self.next,'buildReceiptSha256':H('1')},
     lambda *a:{'checkpoint':self.p['checkpoint'],'proofsSha256':sha(canonical(self.p['proofs']))},self.e.verify_consumed),VERIFY)
  def observe(self):return copy.deepcopy(self.h.live)
+ def observe_heartbeat(self):return self.observe()
+ def baseline_rotation(self,terminal):return canonical({'synthetic':terminal['ticket']})
  def make_plan(self,s,now):return canonical({**self.p,'createdAt':now,'expiresAt':now+300})
  def engine(self,p,on_progress=None):
   self.h.engine.on_progress=on_progress;return self.h.engine

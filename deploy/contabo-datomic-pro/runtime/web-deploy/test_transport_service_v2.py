@@ -1,6 +1,6 @@
 import os,pathlib,tempfile,unittest
 from transport_v2 import *
-from stage_service_v2 import stage,CODE,UNITS
+from stage_service_v2 import stage,CODE,UNITS,SETUP
 from test_lifecycle_v2 import SIGN,H,R,envelope as signed
 from candidate_pipeline_v2 import PROTOCOL as PIPE
 from candidate_builder import exclusive
@@ -31,7 +31,7 @@ class TransportTest(unittest.TestCase):
  def test_inert_bundle_requires_exact_pins(self):
   with tempfile.TemporaryDirectory() as td:
    d=pathlib.Path(td).resolve();s=d/'src';s.mkdir(mode=0o700)
-   pins={n:exclusive(s/n,b'fixture source') for n in CODE+UNITS}
+   pins={n:exclusive(s/n,b'fixture source') for n in CODE+UNITS+SETUP}
    r=stage(s,d/'staged',pins,os.getuid())
    self.assertFalse(r['installed']);self.assertFalse(r['releaseAuthority'])
    self.assertTrue((d/'staged'/'code'/'manifest.json').exists())

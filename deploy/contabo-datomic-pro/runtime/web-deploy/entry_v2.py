@@ -60,7 +60,7 @@ def main():
     import pwd,time,types
     profile_raw=read0(BASE/'profile.json',0,0o400,32768);require0(sha0(profile_raw)==public['profileSha256'])
     p=decode(profile_raw,32768)
-    require0(set(p)=={'protocol','capabilities','slots','fixtureSha256','evidenceSha256','priorLegacyReceiptSha256','siteSPKI','siteKeySha256','workflowSha256','builderTreeSha'} and
+    require0(set(p)=={'protocol','capabilities','slots','fixtureSha256','evidenceSha256','priorLegacyReceiptSha256','siteSPKI','siteKeySha256','workflowSha256','builderTreeSha','hostProfileSha256'} and
         p['protocol']=='odisseu-contabo-local-node-service-v2' and p['capabilities']==['node'] and
         re.fullmatch('[a-f0-9]{40}',p['builderTreeSha']) and re.fullmatch('[a-f0-9]{64}',p['workflowSha256']))
     # Local evidence module is separately owner-enrolled after independent
@@ -76,7 +76,9 @@ def main():
     profile=LocalProfile(public['profileSha256'],frozenset(p['capabilities']))
     node_policy=NodePolicy(profile.sha256,p['slots'],p['fixtureSha256'])
     verify=pinned_ed25519_verifier(p['siteSPKI'],p['siteKeySha256'])
-    runtime=NodeRuntime(BASE,Journal(BASE/'journal'),profile,node_policy,fixture,evidence,verify)
+    baseline_key=load_der_private_key(read0(BASE/'identity'/'baseline-signing.der',0,0o600,256),None)
+    require0(isinstance(baseline_key,Ed25519PrivateKey))
+    runtime=NodeRuntime(BASE,Journal(BASE/'journal'),profile,node_policy,fixture,evidence,verify,baseline_key=baseline_key)
     transport_uid=pwd.getpwnam('odisseu-release-v2-transport').pw_uid;require0(transport_uid>0)
     clock=lambda:int(time.time())
     coordinator=RootCoordinator(runtime,IN,Outbox(OUT,key,clock),p['priorLegacyReceiptSha256'],clock=clock,transport_uid=transport_uid)

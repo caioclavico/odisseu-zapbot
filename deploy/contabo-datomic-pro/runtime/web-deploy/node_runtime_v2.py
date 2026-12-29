@@ -39,6 +39,7 @@ class Evidence:
     verify_consumed: object
     generation: object
     verify_legacy_terminal: object
+    heartbeat: object
 
 @dataclass(frozen=True)
 class Generation:
@@ -70,9 +71,9 @@ class Generation:
     exporter_old_pins: dict
 
 class NodeRuntime:
-    def __init__(self,root,journal,profile,node_policy,fixture,evidence,verify_site,owner_uid=0):
+    def __init__(self,root,journal,profile,node_policy,fixture,evidence,verify_site,owner_uid=0,baseline_key=None):
         self.root=Path(root);self.j=journal;self.profile=profile;self.policy=node_policy
-        self.fixture=fixture;self.e=evidence;self.verify=verify_site;self.uid=owner_uid
+        self.fixture=fixture;self.e=evidence;self.verify=verify_site;self.uid=owner_uid;self.baseline_key=baseline_key
         require(type(evidence) is Evidence and all(callable(x) for x in vars(evidence).values()) and
                 type(node_policy) is NodePolicy and node_policy.profile_sha==profile.sha256 and
                 profile.capabilities==frozenset({'node'}) and sha(fixture)==node_policy.fixture_sha,'v2-runtime-profile')
@@ -81,6 +82,7 @@ class NodeRuntime:
         self.pipeline=CandidatePipeline(journal,profile,TrustedPipeline(
             lambda q,a,b,p:matches(HEX64,self.e.verify_provenance(q,a,b,node_policy)),
             self.observe,self.prepare,self.proofs,self.e.verify_consumed),verify_site)
+    def observe_heartbeat(self):return self.e.heartbeat()
     def observe(self):
         return {k:v for k,v in self.e.observe().items() if k!='node'}
     def prepare(self,q,a,b,p):
@@ -113,6 +115,44 @@ class NodeRuntime:
 
     def make_plan(self,active,now):
         return plan_from_proofs(active,self.candidates/active['sourceSha']/'proofs',self.profile,now,self.uid)
+    def baseline_rotation(self,terminal):
+        import base64
+        from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from baseline_rotation_v2 import mint_rotation,verify_rotation
+        from node_successor_v2 import NodeDocker
+        require(isinstance(self.baseline_key,Ed25519PrivateKey),'v2-baseline-key')
+        der=self.baseline_key.public_key().public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)
+        public=base64.b64encode(der).decode('ascii');pin=sha(der)
+        d=self.root/'baseline-rotations';directory(d,self.uid,0o700)
+        previous=read_exact(self.root/'public-baseline.json',self.uid,0o400,32768)
+        with self.j.lock():
+            terms=sorted([self.j._checked(f.name) for f in self.j.path.glob('*-complete.json')],key=lambda t:t['claimedAt'])
+            require(terms and terms[-1]==terminal,'v2-baseline-terminal-order')
+            for t in terms[:-1]:
+                old=read_exact(d/(t['ticket']+'.json'),self.uid,0o400,65536)
+                p,previous=verify_rotation(old,previous,public,pin)
+                require(p['releaseTicket']==t['ticket'] and p['releaseReceiptSha256']==sha(canonical(t)),'v2-baseline-chain')
+            rows=[]
+            for f in self.j.path.glob('candidate-consumed-*.json'):
+                r=self.j._checked(f.name)
+                if r['terminalSha256']==sha(canonical(terminal)) and f.name=='candidate-consumed-'+r['prepared']['prepareTicket']+'.json':rows.append(r)
+            require(len(rows)==1,'v2-baseline-consume')
+            consumed=rows[0]
+        path=d/(terminal['ticket']+'.json')
+        if path.exists():
+            raw=read_exact(path,self.uid,0o400,65536);p,_=verify_rotation(raw,previous,public,pin)
+            require(p['releaseReceiptSha256']==sha(canonical(terminal)) and p['consumeReceiptSha256']==sha(canonical(consumed)),'v2-baseline-existing')
+            return raw
+        p=decode(read_exact(self.root/'plans'/(terminal['planSha256']+'.json'),self.uid,0o400,65536),65536)
+        require(self.e.verify_consumed(p,terminal,self.observe_heartbeat()) is True,'v2-baseline-live-consumed')
+        root=self.candidates/p['sourceSha']
+        raw=mint_rotation(self.j,prepare_ticket=consumed['prepared']['prepareTicket'],plan=p,terminal=terminal,consume_sha=sha(canonical(consumed)),
+            previous_envelope=previous,artifact=read_exact(root/'artifact.zip',self.uid,0o400,16*1024*1024),
+            built_raw=read_exact(root/'built-v2.json',self.uid,0o400,65536),policy=self.policy,observe=self.e.observe,
+            read_slot=NodeDocker().read_slot,public_key=public,public_pin=pin,sign=self.baseline_key.sign)
+        exclusive(path,raw);sync(d);return raw
+
     def guard_journal(self,p,name):
         state=self.j._checked('active.json')
         return self.j.locked and state['phase']==name and state['state']=='in-progress' and state['planSha256']==sha(canonical(p))

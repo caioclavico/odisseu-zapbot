@@ -102,9 +102,9 @@ class RootCoordinator:
                 # Actual consumed proof and fresh live verification remain
                 # required even if a previous root terminal was signed.
                 plan=decode(read_exact(self.plans/(latest['planSha256']+'.json'),self.uid,0o400,MAX),MAX)
-                require(self.runtime.e.verify_consumed(plan,latest,self.runtime.observe()) is True,'v2-root-live-consumed')
+                require(self.runtime.e.verify_consumed(plan,latest,self.runtime.observe_heartbeat()) is True,'v2-root-live-consumed')
                 return sha(canonical(latest))
-            require(self.runtime.e.verify_legacy_terminal(self.legacy,self.runtime.observe()) is True,'v2-root-legacy-not-proven')
+            require(self.runtime.e.verify_legacy_terminal(self.legacy,self.runtime.observe_heartbeat()) is True,'v2-root-legacy-not-proven')
             return self.legacy
 
     def save_receipt(self,route,data):
@@ -184,6 +184,9 @@ class RootCoordinator:
                 # No new release side effect; durable consumption is separate.
                 self.runtime.pipeline.consume(q,terminal);s=self.active()
             self.save_receipt('release/receipt',data)
+            if status=='completed' and s is None:
+                raw=self.runtime.baseline_rotation(terminal)
+                self.out.emit('release/baseline',{'kind':'root-baseline-rotation-v2','rotation':raw.decode('ascii')})
             if status!='completed':self.heartbeat();return 'V2_RELEASE_FAILED_PRESERVED'
         if s is None:
             self.heartbeat();prior=self.allowed();self.heartbeat(True,prior)

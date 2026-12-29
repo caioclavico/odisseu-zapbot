@@ -8,6 +8,7 @@ import argparse,os,re
 from plan_contract import canonical,decode,require,sha,matches,HEX64
 from candidate_builder import exclusive,sync
 from preparation_bridge import directory
+SETUP=('admitted_host_v2.py','enroll_host_v2.py','install_prepared_v2.py','stage_service_v2.py')
 UNITS=('odisseu-release-v2-root.service','odisseu-release-v2-root.timer',
        'odisseu-release-v2-transport.service','odisseu-release-v2-transport.timer')
 # Explicit public source inventory, not directory wildcard input.
@@ -17,13 +18,13 @@ CODE=('entry_v2.py','machine_v2.py','transport_v2.py','root_service_v2.py','node
       'stage_code_v2.py','claim_promotion_v2.py','local_release_phases.py','production_guard.py',
       'proof_operations.py','preparation_bridge.py','phase_journal.py','plan_contract.py',
       'lifecycle_v2.py','lifecycle_proofs_v2.py','sealed_executor.py','coordinator.py','release_transport.py','proof_bridge.py',
-      'native_checkpoint_v2.py','github_node_provenance_v2.py')
+      'native_checkpoint_v2.py','github_node_provenance_v2.py','github_node_pack_v2.py','baseline_rotation_v2.py')
 def stage(source,target,pins,owner_uid=0):
     source,target=Path(source).resolve(strict=True),Path(target)
     directory(target.parent,owner_uid,0o700)
-    require(set(pins)==set(CODE+UNITS) and all(matches(HEX64,v) for v in pins.values()),'v2-stage-pins')
+    require(set(pins)==set(CODE+UNITS+SETUP) and all(matches(HEX64,v) for v in pins.values()),'v2-stage-pins')
     raw={}
-    for name in CODE+UNITS:
+    for name in CODE+UNITS+SETUP:
         p=source/name;s=p.lstat();require(p.resolve()==p and p.is_file() and s.st_nlink==1 and 0<s.st_size<=1024*1024,'v2-stage-source')
         raw[name]=p.read_bytes();require(sha(raw[name])==pins[name],'v2-stage-hash')
     target.mkdir(mode=0o700);sync(target.parent)
@@ -33,6 +34,9 @@ def stage(source,target,pins,owner_uid=0):
     manifest=canonical({'protocol':'odisseu-root-code-v2','files':{k:pins[k] for k in CODE}})
     manifest_sha=exclusive(code/'manifest.json',manifest,0o444)
     for name in UNITS:exclusive(units/name,raw[name],0o444)
+    setup=target/'setup';setup.mkdir(mode=0o700)
+    for name in SETUP:exclusive(setup/name,raw[name])
+    sync(setup)
     r={'status':'ROOT_V2_SERVICE_BUNDLE_STAGED_INERT','codeManifestSha256':manifest_sha,
        'units':{k:pins[k] for k in UNITS},'installed':False,'releaseAuthority':False}
     exclusive(target/'receipt.json',canonical(r));sync(code);sync(units);sync(target);return r
