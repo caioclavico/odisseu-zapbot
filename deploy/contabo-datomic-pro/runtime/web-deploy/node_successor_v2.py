@@ -223,7 +223,7 @@ def verify_images(folder,built,policy,fixture,observe,*,docker=None,owner_uid=0,
     d=pathlib.Path(folder);directory(d,owner_uid,0o700)
     require(sha(fixture)==policy.fixture_sha and built['fixtureSha256']==policy.fixture_sha and
             type(fixture) is bytes and 0<len(fixture)<=128000 and
-            built['status']=='NODE_COPY_ONLY_BUILT_NO_RELEASE' and built['releaseAuthority'] is False and
+            built['status'] in ('NODE_COPY_ONLY_BUILT_NO_RELEASE','NODE_RETAINED_INVERSE_NO_RELEASE') and built['releaseAuthority'] is False and
             built['profileSha256']==policy.profile_sha,'node-fixture-pin')
     budget(d);state=exact_holder(observe,policy)
     require(state['identity']==built['current'],'node-test-current-drift')
