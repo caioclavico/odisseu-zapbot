@@ -278,12 +278,14 @@ class Lifecycle:
             self._progress(j.claim(a,clock()))
             # A fresh frozen checkpoint is captured AFTER the writer drains.
             # Every subsequent state must maintain database identity and basis.
-            frozen=None
+            frozen=None;admitted_identity=None
             for phase in PHASES:
                 try:
                     if phase=='release_attempted':
-                        require(frozen is not None and
-                                self.adapters.fresh_release_guard(p,frozen) is True,
+                        require(frozen is not None and admitted_identity is not None,'fresh-release-guard-precondition')
+                        guard=self.adapters.fresh_release_guard(p,frozen)
+                        require(fields(guard,{'verified','identity','checkpoint'}) and guard['verified'] is True and
+                                guard['identity']==admitted_identity and guard['checkpoint']==frozen,
                                 'fresh-release-guard-refused')
                     self._progress(j.begin(phase))
                     result=self.adapters.phases[phase](p,frozen)
@@ -302,6 +304,12 @@ class Lifecycle:
                         require(all(result.identity[k]==p['candidate'][k] for k in CANDIDATE_FIELDS),
                                 'candidate-identity-mismatch')
                         require(result.guard is True,'phase-guard')
+                        if phase=='candidate_readmitted':
+                            require(all(result.identity[k]!=p['current'][k] for k in ('claimSha256','topologySha256','enrollmentSha256')),'candidate-not-new-admission')
+                            admitted_identity=decode(canonical(result.identity))
+                        else:require(result.identity==admitted_identity,'candidate-admission-drift')
+                        if phase in ('candidate_readmitted','frozen_verified'):
+                            require(result.checkpoint==frozen,'frozen-native-basis-changed')
                         # Schema ID may change on forward publication only;
                         # native database IDs and basis never move backwards.
                         frozen=result.checkpoint
