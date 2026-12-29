@@ -1,0 +1,18 @@
+name: Restore autenticado A6 no PR dev (sem deploy)
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - 'scripts/a6_post_v3_backup.py'
+      - 'scripts/a6_post_v3_restore_audit.clj'
+      - 'scripts/test-a6-post-v3-*.py'
+      - '.github/workflows/a6-image-build.yml'
+      - '.github/workflows/a6-post-v3-restore-pr.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-master-fixture:
+    # Exercise the same immutable images, restore/rollback and administrative kit;
+    # no new credentials, production jobs or duplicate shortcut fixture.
+    uses: ./.github/workflows/a6-image-build.yml
