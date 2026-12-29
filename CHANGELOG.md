@@ -1,6 +1,10 @@
 # Versões do Odisseu
 
-## 0.24.1 — candidata, ainda não publicada
+## 0.24.2 — candidata, ainda não publicada
+
+- Moderação: corrige a identificação parcial PN/LID da sessão do Odisseu ao usar `!ban`, inclusive respondendo a uma mensagem; mantém a verificação do cargo, o mapeamento oficial e a confirmação da remoção.
+
+## 0.24.1 — publicada
 
 - Moderação: `!ban` reconhece os identificadores PN e LID da sessão do próprio Odisseu, inclusive quando o grupo utiliza LID; preserva a verificação de administrador e a confirmação da remoção.
 - Pokémon: as missões dos eventos temáticos exibem o objetivo abaixo do nome, quando são diferentes, e mantêm progresso, recompensas e comandos de resgate.
