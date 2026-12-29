@@ -314,6 +314,7 @@ class Lifecycle:
                     if phase=='checkpoint_verified':
                         require(result.guard is True and result.checkpoint is not None and
                                 covers(result.checkpoint,p['checkpoint']),'fresh-checkpoint')
+                        native_live(result.native_live,result.checkpoint,exact=True)
                         frozen=result.checkpoint
                     if phase in ('candidate_readmitted','frozen_verified','release_attempted',
                                  'whatsapp_ready','telemetry_restored','completed'):

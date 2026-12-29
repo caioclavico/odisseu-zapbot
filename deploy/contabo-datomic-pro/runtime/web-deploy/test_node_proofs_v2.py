@@ -21,7 +21,9 @@ class NodeProofTest(unittest.TestCase):
    def status():return {'phase':phase[0],'activeReads':0,'activeWrites':0,'admittedWrites':0,'completedWrites':0,'failedWrites':0}
    def mutate(mode):phase[0]={'enter':'quiescent','freeze':'frozen','resume':'open'}[mode]
    def witness():seq[0]+=1;return {'bases':cp['basis'],'witnessSha256':f'{seq[0]:064x}'}
-   def capture():return {'checkpoint':cp,'nativeIds':{},'receiptSha256':H('1'),'raw':self.root/'fake','snapshot':self.snap}
+   def capture():
+    digest=exclusive(folder/'native-source-evidence.json',canonical({'checkpoint':cp,'status':'NATIVE_SOURCE_CHECKPOINT_VERIFIED_NO_RELEASE','releaseAuthority':False}))
+    return {'checkpoint':cp,'nativeIds':{},'receiptSha256':digest,'raw':self.root/'fake','snapshot':self.snap}
    result=observe_window(w,authority=lambda:{'stable':{'fixture':True},'witnessFresh':True,'nodeRunning':True,'ready':True},
        status=status,mutate=mutate,witness=witness,scan=capture,scan_terminal=lambda:True,owner_uid=os.getuid())
    return {**result,'windowReceiptSha256':sha((w/'window-complete.json').read_bytes())}

@@ -87,6 +87,10 @@ class RootProofs:
         require(verify_records(p,records),'root-proof-records')
         b=decode(records['restore']);snapshot=decode(self.local.read(self.local.root/'proofs'/'snapshot-v2.json',32768))
         from observation_window_v2 import verify_window_receipt
+        source_raw=self.local.read(self.local.root/'proofs'/'native-source-evidence.json',32768);source=decode(source_raw)
+        require(sha(source_raw)==b['sourceNativeReceiptSha256'] and source['checkpoint']==p['checkpoint'] and
+            source['status'] in ('NATIVE_SOURCE_CHECKPOINT_VERIFIED_NO_RELEASE','NATIVE_CACHED_EXACT_BASIS_VERIFIED_NO_RELEASE') and
+            source['releaseAuthority'] is False,'root-proof-native-source-receipt')
         require(snapshot['rowSha256']==b['sourceKvsSha256'] and
             verify_window_receipt(self.local.root/'proofs'/'observation-window',b['protectedObservationWindowSha256'],
                 b['sourceNativeReceiptSha256'],self.local.owner_uid,checkpoint=p['checkpoint'],snapshot=snapshot),'root-proof-window-receipt')

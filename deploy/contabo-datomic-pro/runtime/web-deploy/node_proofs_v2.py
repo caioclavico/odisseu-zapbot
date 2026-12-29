@@ -55,6 +55,11 @@ def prove(directory_path,built,policy,fixture,observe,verify_native_restore,exac
     from observation_window_v2 import verify_window_receipt
     require(verify_window_receipt(proof_dir/'observation-window',captured['windowReceiptSha256'],captured['receiptSha256'],owner_uid,checkpoint=captured['checkpoint'],snapshot=captured['snapshot']),
             'node-proof-window-receipt')
+    source_raw=read_exact(proof_dir/'native-source-evidence.json',owner_uid,0o400,32768)
+    source=decode(source_raw,32768)
+    require(sha(source_raw)==captured['receiptSha256'] and source['checkpoint']==captured['checkpoint'] and
+        source['status'] in ('NATIVE_SOURCE_CHECKPOINT_VERIFIED_NO_RELEASE','NATIVE_CACHED_EXACT_BASIS_VERIFIED_NO_RELEASE') and
+        source['releaseAuthority'] is False,'node-proof-source-evidence')
     raw,snapshot=captured['raw'],captured['snapshot'];native_cp=captured['checkpoint']
     after=exact_holder(observe,policy)
     require(same_live(before,after) and live_covers(after,native_cp),'node-proof-snapshot-authority-drift')

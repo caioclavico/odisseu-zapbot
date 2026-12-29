@@ -95,7 +95,7 @@ class LifecycleTest(unittest.TestCase):
             cp=copy.deepcopy(self.live['checkpoint'])
             if step=='checkpoint_verified':
                 cp['basis']['pokemon']+=4;cp['basis']['platform']+=2
-                return PhaseResult(H('1'),cp,guard=True)
+                return PhaseResult(H('1'),cp,guard=True,native_live=live_native(cp))
             if step in ('preflight','backup_verified','writer_drained'):return PhaseResult(H('1'))
             cp=copy.deepcopy(frozen)
             if step==self.regress:cp['basis']['pokemon']-=1

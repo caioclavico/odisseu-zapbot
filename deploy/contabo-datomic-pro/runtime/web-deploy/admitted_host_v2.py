@@ -178,8 +178,9 @@ class Host:
             return {'checkpoint':cp,'nativeIds':self.native_ids(x),'receiptSha256':p['receiptSha256']}
         rec={'status':'NATIVE_CACHED_EXACT_BASIS_VERIFIED_NO_RELEASE','sourceReceiptSha256':p['receiptSha256'],
              'freshBasisEvidenceSha256':evidence_sha,'checkpoint':cp,'releaseAuthority':False}
-        digest=exclusive(self.scans/('reuse-'+secrets.token_hex(32)+'.json'),canonical(rec));sync(self.scans)
-        return {'checkpoint':cp,'nativeIds':self.native_ids(x),'receiptSha256':digest}
+        file=self.scans/('reuse-'+secrets.token_hex(32)+'.json')
+        digest=exclusive(file,canonical(rec));sync(self.scans)
+        return {'checkpoint':cp,'nativeIds':self.native_ids(x),'receiptSha256':digest,'receiptFile':file}
     def signed_bases(self,x):
         from cryptography.hazmat.primitives.serialization import load_der_public_key
         from witness_emission import payload_bytes
@@ -257,6 +258,7 @@ class Host:
             require(detail['status']=='NATIVE_SCANNER_PROCESS_RETURNED_NO_RELEASE','admitted-native-scan')
             mins={k:x['retirement']['bases'][k+'-db-basis'] for k in ('pokemon','platform')}
             observation=persist_source_observation(job,result.stdout,nonce,self.native_ids(x),minimum_basis=mins,owner_uid=0)
+            observation['receiptFile']=job/('native-source-'+nonce+'.json')
             detail=decode(read_exact(job/('native-source-'+nonce+'.json'),0,0o400,32768),32768)
             schema_digest=sha(canonical({k:r['schema'] for k,r in detail['observations'].items()}))
             if capture_schema:observation['schemaSha256']=schema_digest
@@ -496,6 +498,12 @@ class Host:
         result=self.protected_observation_window(x,window,capture)
         digest=sha(read_exact(window/'window-complete.json',0,0o400,32768))
         require(verify_window_receipt(window,digest,result['receiptSha256'],checkpoint=result['checkpoint'],snapshot=result['snapshot']),'admitted-proof-window-receipt')
+        f=result.pop('receiptFile');require(f.is_absolute() and f.resolve(strict=True)==f and self.scans in f.parents,'admitted-proof-source-receipt-path')
+        raw=read_exact(f,0,0o400,32768);r=decode(raw,32768)
+        require(sha(raw)==result['receiptSha256'] and r['checkpoint']==result['checkpoint'] and
+            r['status'] in ('NATIVE_SOURCE_CHECKPOINT_VERIFIED_NO_RELEASE','NATIVE_CACHED_EXACT_BASIS_VERIFIED_NO_RELEASE') and
+            r['releaseAuthority'] is False,'admitted-proof-source-receipt')
+        exclusive(folder/'native-source-evidence.json',raw);sync(folder)
         return {**result,'windowReceiptSha256':digest}
 
     def heartbeat(self):
