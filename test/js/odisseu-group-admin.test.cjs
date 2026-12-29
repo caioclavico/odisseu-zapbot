@@ -313,3 +313,39 @@ t('ban não usa outra consulta quando a sessão já confirmou duas identidades d
   m.client.getContactLidAndPhone=async()=>a.fail('do not override complete self identity');
   a.equal((await inspectGroupAdmin(m,{checkBot:true})).bot,'unavailable');
 });
+
+t('ban usa o cargo nativo do próprio grupo quando os aliases não conseguem confirmar a sessão', async () => {
+  const m=mock([member(phone,true),member(selfLid,true)],{resolve:async()=>[]});
+  const previous=global.window;let refreshCount=0,roleReads=0;const group=await m.getChat();group.removeParticipants=()=>a.fail('read-only role verification');
+  global.window={require:name=>{
+    if(name==='WAWebUserPrefsMeUser')return {getMaybeMePnUser:()=>({_serialized:self}),getMaybeMeLidUser:()=>null};
+    a.equal(name,'WAWebGroupQueryJob');return {queryAndUpdateGroupMetadataById:async({id})=>{a.equal(id,gid);refreshCount++;}};
+  },WWebJS:{getChat:async (id,opts)=>{a.equal(id,gid);a.deepEqual(opts,{getAsModel:false});return {id:{_serialized:gid},groupMetadata:{participants:{serialize:()=>[member(phone,true),member(selfLid,true)]}},iAmAdmin(){a.ok(refreshCount>0);roleReads++;return true;}};}}};
+  try{m.client.pupPage={evaluate:async(fn,...args)=>fn(...args)};const r=await inspectGroupAdmin(m,{checkBot:true,requireGroup:true});a.equal(r.actor,'admin');a.equal(r.bot,'admin');a.equal(r.chat,group);a.equal(refreshCount,1);a.equal(roleReads,1);}finally{if(previous===undefined)delete global.window;else global.window=previous;}
+});
+
+t('cargo nativo não substitui negação, inconsistência de sessão ou grupo incorreto',async()=>{
+ for(const scenario of [
+  {own:{pn:self,lid:null},entries:[member(phone,true),member(selfLid,true)],native:false,expected:'not-admin'},
+  {own:{pn:self,lid:null},entries:[member(phone,true),member(selfLid,true)],native:null,expected:'unavailable'},
+  {own:{pn:'59999@c.us',lid:selfLid},entries:[member(phone,true),member(selfLid,true)],native:true,expected:'unavailable'},
+  {own:{pn:self,lid:null},entries:[member(phone,true),member(selfLid,true)],native:true,other:true,expected:'unavailable'},
+  {own:{pn:self,lid:null},entries:[member(phone,true),member(self,false)],native:true,expected:'not-admin'}]){
+  const m=mock(scenario.entries,{resolve:async()=>[]});m.client.pupPage={evaluate:async(_fn,group)=>group?{id:scenario.other?'99999-88888@g.us':group,participants:scenario.entries,selfAdmin:scenario.native}:scenario.own};
+  a.equal((await inspectGroupAdmin(m,{checkBot:true})).bot,scenario.expected);
+ }
+});
+
+t('ausência de uma namespace não equivale a contradição da sessão atual; par oficial contraditório recusa',async()=>{
+ for(const [mapping,expected] of [[[], 'admin'],[[{pn:self,lid:selfLid}],'admin'],[[{pn:self,lid:'99999@lid'}],'unavailable']]){
+  const m=mock([member(phone,true),member(selfLid,true)],{resolve:async()=>mapping});m.client.pupPage={evaluate:async(_fn,group)=>group?{id:group,participants:(await m.getChat()).participants}:{pn:null,lid:selfLid}};
+  a.equal((await inspectGroupAdmin(m,{checkBot:true})).bot,expected);
+ }
+});
+
+t('uma confirmação nativa jamais supera uma linha do bot explicitamente negada na leitura atualizada',async()=>{
+ const m=mock([member(phone,true)],{resolve:async()=>[]});m.client.pupPage={evaluate:async(_fn,group)=>group?{id:group,participants:[member(phone,true),member(self,false)],selfAdmin:true}:{pn:self,lid:null}};
+ a.equal((await inspectGroupAdmin(m,{checkBot:true})).bot,'not-admin');
+ m.client.pupPage={evaluate:async(_fn,group)=>group?{id:group,participants:[member(phone,true),member(self,true)],selfAdmin:false}:{pn:self,lid:null}};
+ a.equal((await inspectGroupAdmin(m,{checkBot:true})).bot,'unavailable');
+});
