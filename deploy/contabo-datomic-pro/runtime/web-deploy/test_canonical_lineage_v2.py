@@ -27,7 +27,8 @@ class CanonicalLineageTest(unittest.TestCase):
   self.live={'version':'v0.24.5','nodeImage':c.IMAGE,'writerImage':'sha256:'+H('1'),'claimSha256':H('2'),'enrollmentSha256':H('3'),'topologySha256':H('4')}
   old={**self.live,'claimSha256':H('5'),'enrollmentSha256':H('6'),'topologySha256':H('7')}
   m={'masterSourceSha':c.MASTER,'masterTreeSha':c.TREE,'artifactSourceSha':c.ARTIFACT_SOURCE,'artifactTreeSha':c.TREE,
-    'artifactSha256':c.ARTIFACT,'version':'v0.24.5','status':'MASTER_CI_AND_IDENTICAL_TREE_VERIFIED_NO_RELEASE'}
+    'artifactSha256':c.ARTIFACT,'version':'v0.24.5','status':'MASTER_CI_AND_IDENTICAL_TREE_VERIFIED_NO_RELEASE',
+    'masterCi':{'52567551958':'success','52567552000':'success','52567552110':'success','52567551988':'withheld-unenrolled-public-baseline'},'artifactCi':{'runId':52564886437,'artifactId':18164235185,'sha256':c.ARTIFACT}}
   mh=self.put(self.new/'master-evidence.json',m)
   p={'sourceSha':c.MASTER,'artifactSourceSha':c.ARTIFACT_SOURCE,'artifactTreeSha':c.TREE,'artifactSha256':c.ARTIFACT,'imageId':c.IMAGE,'version':'v0.24.5','announcement':'none','releaseAuthority':False,'masterReceiptSha256':mh,'current':old}
   pin=self.put(self.new/'plan.json',p)

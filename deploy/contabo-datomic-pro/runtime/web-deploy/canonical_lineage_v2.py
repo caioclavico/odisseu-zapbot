@@ -55,7 +55,9 @@ def lineage(expected,*,admitted=None,canonical=None,owner_uid=0):
     raw=read_exact(new/'master-evidence.json',owner_uid,0o400,65536);m=decode(raw,65536)
     require(sha(raw)==wrap['masterReceiptSha256'],'canonical-master-pin')
     require(m['masterSourceSha']==MASTER and m['masterTreeSha']==TREE and m['artifactSourceSha']==ARTIFACT_SOURCE and m['artifactTreeSha']==TREE and
-       m['artifactSha256']==ARTIFACT and m['version']=='v0.24.5' and m['status']=='MASTER_CI_AND_IDENTICAL_TREE_VERIFIED_NO_RELEASE','canonical-master')
+       m['artifactSha256']==ARTIFACT and m['version']=='v0.24.5' and m['status']=='MASTER_CI_AND_IDENTICAL_TREE_VERIFIED_NO_RELEASE' and
+       m['masterCi']=={'52567551958':'success','52567552000':'success','52567552110':'success','52567551988':'withheld-unenrolled-public-baseline'} and
+       m['artifactCi']=={'runId':52564886437,'artifactId':18164235185,'sha256':ARTIFACT},'canonical-master')
     for ref in r['receipts']:
         phase=ref['phase'];raw=read_exact(new/'proofs'/(phase+'.json'),owner_uid,0o400,65536);v=decode(raw,65536)
         require(sha(raw)==ref['sha256'] and v['phase']==phase and v['planSha256']==r['planSha256'],'canonical-phase-receipt')
