@@ -1,6 +1,25 @@
 # Versões do Odisseu
 
-## 0.24.1 — candidata, ainda não publicada
+## 0.24.5 — candidata, ainda não publicada
+
+- Moderação: reforça o reconhecimento de administradores PN/LID e exige confirmação da remoção pelo WhatsApp, inclusive em respostas a mensagens.
+- Deploy: prepara o fluxo Contabo V2 de candidatas, provas, backups, recibos protegidos, rollback de código e atualização automática da baseline. A ativação em produção exige homologação e autorização separadas.
+- Anúncios: prepara validação assinada de escopo restrito aos grupos com atividade confirmada nos últimos sete dias, sem envio automático durante a publicação canônica.
+- Infraestrutura: prepara a verificação independente dos checkpoints nativos Datomic e aposentadoria protegida da origem antiga.
+
+## 0.24.4 — publicada
+
+- Moderação: `!ban` verifica quem solicitou o comando e deixa o WhatsApp decidir a permissão do Odisseu para remover o participante; a mensagem de sucesso continua exigindo confirmação da remoção no mesmo grupo.
+
+## 0.24.3 — publicada
+
+- Moderação: `!ban` confirma o cargo atual do próprio Odisseu no WhatsApp quando os identificadores da sessão e do grupo não bastam, sem aceitar permissões contraditórias ou dispensar a confirmação da remoção.
+
+## 0.24.2 — publicada
+
+- Moderação: corrige a identificação parcial PN/LID da sessão do Odisseu ao usar `!ban`, inclusive respondendo a uma mensagem; mantém a verificação do cargo, o mapeamento oficial e a confirmação da remoção.
+
+## 0.24.1 — publicada
 
 - Moderação: `!ban` reconhece os identificadores PN e LID da sessão do próprio Odisseu, inclusive quando o grupo utiliza LID; preserva a verificação de administrador e a confirmação da remoção.
 - Pokémon: as missões dos eventos temáticos exibem o objetivo abaixo do nome, quando são diferentes, e mantêm progresso, recompensas e comandos de resgate.
