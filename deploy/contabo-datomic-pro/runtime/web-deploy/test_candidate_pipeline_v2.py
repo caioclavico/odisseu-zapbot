@@ -60,6 +60,33 @@ class CandidatePipelineTest(LifecycleTest):
         self.fail_proof=False
         with self.assertRaises(Refused):self.pipeline.prove(self.q('prove','c',r),lambda:NOW)
         self.assertEqual(self.calls_prove,1);self.assertEqual(self.j._checked(ACTIVE)['stage'],'failed-preserved')
+    def test_prepare_expires_during_provenance_no_claim_build_or_active(self):
+        now=[NOW]
+        def provenance(*a):now[0]=NOW+60;return True
+        self.pipeline.adapter=TrustedPipeline(provenance,lambda:copy.deepcopy(self.live),self.prep,self.prove,lambda *a:True)
+        with self.assertRaises(Refused):self.pipeline.prepare(self.q('prepare','a'),self.artifact,lambda:now[0])
+        self.assertEqual(self.calls_build,0)
+        self.assertFalse((self.j.path/ACTIVE).exists())
+        self.assertFalse((self.j.path/('candidate-ticket-'+'a'*48+'.json')).exists())
+
+    def test_prove_expires_during_observe_keeps_prepared_without_claim(self):
+        r=self.pipeline.prepare(self.q('prepare','a'),self.artifact,lambda:NOW)
+        before=self.j._checked(ACTIVE);now=[NOW]
+        def observe():now[0]=NOW+60;return copy.deepcopy(self.live)
+        self.pipeline.adapter=TrustedPipeline(lambda *a:True,observe,self.prep,self.prove,lambda *a:True)
+        with self.assertRaises(Refused):self.pipeline.prove(self.q('prove','b',r),lambda:now[0])
+        self.assertEqual(self.calls_prove,0)
+        self.assertEqual(self.j._checked(ACTIVE),before)
+        self.assertFalse((self.j.path/('candidate-ticket-'+'b'*48+'.json')).exists())
+
+    def test_claim_timestamp_is_durable_in_ticket_and_receipt(self):
+        r=self.pipeline.prepare(self.q('prepare','a'),self.artifact,lambda:NOW)
+        self.assertEqual(self.j._checked(ACTIVE)['prepareClaimedAt'],NOW)
+        self.assertEqual(self.j._checked('candidate-ticket-'+'a'*48+'.json')['claimedAt'],NOW)
+        self.pipeline.prove(self.q('prove','b',r),lambda:NOW+1)
+        self.assertEqual(self.j._checked(ACTIVE)['proofClaimedAt'],NOW+1)
+        self.assertEqual(self.j._checked('candidate-ticket-'+'b'*48+'.json')['claimedAt'],NOW+1)
+
     def test_candidate_consumption_requires_exact_terminal_and_plan(self):
         self.prep_and_prove()
         with self.assertRaises(Exception):self.pipeline.consume(self.plan,{'ticket':'8'*48})
