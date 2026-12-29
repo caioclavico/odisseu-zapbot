@@ -1,0 +1,60 @@
+name: Contabo baseline canonical 0.24.5 (artifact only)
+on:
+  pull_request:
+    branches: [dev]
+permissions:
+  contents: read
+jobs:
+  public-node:
+    if: github.head_ref == 'release/contabo-canonical-0245-20261229'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Compile reviewed public candidate (never deploy)
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          test "$(node -p 'require("./package.json").version')" = 0.24.5
+          docker build --platform linux/amd64 -t contabo-baseline-public .
+      - name: Test public module compatibility, no network
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint node contabo-baseline-public --version
+          docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges             --mount "type=bind,src=$PWD/test/js/odisseu-group-admin.test.cjs,dst=/app/test/js/odisseu-group-admin.test.cjs,readonly"             --entrypoint node contabo-baseline-public --test /app/test/js/odisseu-group-admin.test.cjs
+          docker run --rm --network none --entrypoint node contabo-baseline-public -e '
+            const fs=require("fs"),path=require("path"); const b=fs.readFileSync("target/main.js","utf8");
+            for(const flag of ["--no-"+"sandbox","--disable-"+"setuid-sandbox"]) if(b.includes(flag)) process.exit(2);
+            const {createRequire}=require("module"), r=createRequire("/app/target/main.js");
+            const paths=new Set([...b.matchAll(/["\x27](\.\.\/(?:src\/js|scripts\/lib)\/[a-zA-Z0-9_./-]+\.(?:cjs|js|json))["\x27]/g)].map(m=>m[1]));
+            if(!paths.size) process.exit(3);
+            for(const x of paths) r.resolve(x);
+            for(const name of ["src/js/runtime/contabo-supervised-node.cjs","src/js/adapters/whatsapp/odisseu-group-admin.cjs","scripts/lib/release-bootstrap.cjs","scripts/lib/a6-maintenance.cjs","scripts/lib/a6-shutdown.cjs"]) {
+              if(!fs.existsSync(name)) process.exit(4);
+            }
+            console.log("PUBLIC_STATIC_LOCAL_MODULES_RESOLVE",paths.size);
+          '
+      - name: Export public source inventory only, with exact byte hashes
+        run: |
+          set -euo pipefail
+          mkdir -p baseline/public-tree/{target,src,scripts}
+          ID=$(docker create --network none contabo-baseline-public)
+          trap 'docker rm "$ID" >/dev/null' EXIT
+          for f in package.json package-lock.json CHANGELOG.md; do docker cp "$ID:/app/$f" baseline/public-tree/; done
+          docker cp "$ID:/app/target/main.js" baseline/public-tree/target/
+          docker cp "$ID:/app/src/js" baseline/public-tree/src/
+          docker cp "$ID:/app/scripts/lib" baseline/public-tree/scripts/
+          test -z "$(find baseline/public-tree -type l -print)"
+          (cd baseline/public-tree && find . -type f -print0 | sort -z | xargs -0 sha256sum) > baseline/SHA256SUMS
+          git rev-parse HEAD > baseline/source-sha.txt
+          docker image inspect --format '{{.Id}}' contabo-baseline-public > baseline/image-id.txt
+          echo "Public source archive only. No installed runtime compatibility or release authority asserted." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: contabo-canonical-baseline-public-${{ github.event.pull_request.head.sha }}
+          path: baseline/
+          if-no-files-found: error
+          retention-days: 14
