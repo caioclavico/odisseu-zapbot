@@ -28,23 +28,27 @@ class LocalAdapters:
  fresh_release_guard:Callable[[Admission],bool]
 
 class Coordinator:
- def __init__(self,journal:Journal,adapters:LocalAdapters):
-  require(type(adapters) is LocalAdapters,'local-adapters-required');self.journal=journal;self.adapters=adapters
+ def __init__(self,journal:Journal,adapters:LocalAdapters,on_progress=None):
+  require(type(adapters) is LocalAdapters,'local-adapters-required');self.journal=journal;self.adapters=adapters;self.on_progress=on_progress
+ def progress(self,state):
+  if self.on_progress is not None:
+   try:self.on_progress(state)
+   except Exception:pass
  def publish(self,admission_factory:Callable[[],Admission],now:Callable[[],int]):
   # Admission factory performs signature, master and local receipt checks
   # UNDER the same exclusive host lock that guards all ten local phases.
   with self.journal.lock() as journal:
-   admission=admission_factory();journal.claim(admission,now())
+   admission=admission_factory();self.progress(journal.claim(admission,now()))
    for phase in PHASES:
     try:
      # Guard runs before the release intent; after a crash, never re-run a
      # partially committed release, even if WhatsApp is not yet READY.
      if phase=='release_attempted':require(self.adapters.fresh_release_guard(admission) is True,'fresh-release-guard-refused')
-     journal.begin(phase);receipt=getattr(self.adapters,phase)(admission)
-     require(matches(HEX64,receipt),'phase-receipt-invalid');journal.finish(phase,receipt)
+     self.progress(journal.begin(phase));receipt=getattr(self.adapters,phase)(admission)
+     require(matches(HEX64,receipt),'phase-receipt-invalid');self.progress(journal.finish(phase,receipt))
     except BaseException:
      # Preserve evidence, never try another phase or automatically restore
      # an old checkpoint (there may be new committed writes after release).
-     journal.fail_preserved('manual-reconciliation-required')
+     self.progress(journal.fail_preserved('manual-reconciliation-required'))
      raise
    return journal.close_success()

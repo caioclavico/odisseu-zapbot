@@ -307,3 +307,26 @@ test('anúncio combinado não sai para grupos ativos fora do escopo, inativos ou
  await bot.onWhatsAppReady();
  assert.equal(f.sends,1);
 });
+
+test('reconfere atividade e associação antes de cada envio, mesmo após congelar o lote',async t=>{
+ const f=fixture();
+ t.after(()=>fs.rmSync(f.dir,{recursive:true,force:true}));
+ const initially=['11111@g.us','22222@g.us'];
+ const intents=initially.map(chatId=>{
+   const i={...f.intent,chatId};
+   i.approval={...i.approval,previewDigest:previewDigest(i)};
+   return i;
+ });
+ fs.writeFileSync(f.intentPath,JSON.stringify({intents}));
+ let reads=0;
+ const bot=createReleaseBootstrap({...f.options,allowGroupBatch:true,activeGroupIds:async()=>{
+   reads++;
+   // Primeiro snapshot confirma ambos. Na conferência do segundo destinatário,
+   // a evidência de atividade expirou ou o bot já não pertence ao grupo.
+   return reads<3?initially:['11111@g.us'];
+ }});
+ assert.equal((await bot.onWhatsAppReady()).count,1);
+ assert.equal(f.sends,1);
+ assert.deepEqual([...f.rows.values()].map(r=>r.chatId),['11111@g.us']);
+ assert.equal(reads,3);
+});

@@ -30,7 +30,7 @@ def read_inbox(directory,uid):
   require(len(raw)==s.st_size,'transport-ticket-size');return raw
  finally:os.close(fd)
 def write_public(directory,name,raw,owner=0):
- require(name in ('readiness.json','receipt.json','prepare-receipt.json') and type(raw) is bytes and 0<len(raw)<=MAX,'root-outbox-name')
+ require(name in ('readiness.json','receipt.json','prepare-receipt.json','prepare-progress.json','release-progress.json') and type(raw) is bytes and 0<len(raw)<=MAX,'root-outbox-name')
  s=directory.lstat();require(directory.resolve()==directory and stat.S_ISDIR(s.st_mode) and s.st_uid==owner and stat.S_IMODE(s.st_mode)==0o755,'root-outbox-directory')
  p=directory/name;fd,tmp=tempfile.mkstemp(prefix='.signed-',dir=directory)
  try:
@@ -74,7 +74,10 @@ def cycle(admission,root_key,inbox,transport_uid,out,clock=lambda:int(time.time(
  if opaque is None:return 'PLAN_READY_NO_TICKET'
  # publish() independently revalidates Site signature, time, live state,
  # proof pins and plan under exclusive journal lock.
- admission.publish(opaque,clock)
+ from root_progress import Progress
+ progress=Progress('release',root_key,lambda n,b:write_public(out,n,b,admission.sealed.owner_uid),clock).start()
+ try:admission.publish(opaque,clock,on_progress=progress)
+ finally:progress.close()
  terminal=terminal_receipt(admission.root,cfg['planSha256'],admission.sealed.owner_uid)
  require(terminal is not None,'terminal-receipt-missing')
  write_public(out,'receipt.json',root_envelope('receipt',terminal,root_key,clock()),admission.sealed.owner_uid)
@@ -99,7 +102,11 @@ def main():
   from production_guard import guard
   c=decode(read_exact(base/'identity'/'site-public.json',0,0o400,4096))
   require(set(c)=={'siteSPKI','siteKeySha256'},'site-public-fields')
-  print(prepare(base,inbox,uid,pinned_ed25519_verifier(c['siteSPKI'],c['siteKeySha256']),key,lambda n,b:write_public(out,n,b),guard),flush=True);return
+  from root_progress import Progress
+  progress=Progress('prepare',key,lambda n,b:write_public(out,n,b),lambda:int(time.time())).start()
+  try:print(prepare(base,inbox,uid,pinned_ed25519_verifier(c['siteSPKI'],c['siteKeySha256']),key,lambda n,b:write_public(out,n,b),guard,on_progress=progress),flush=True)
+  finally:progress.close()
+  return
  print(cycle(RootAdmission(plan),key,inbox,uid,out),flush=True)
 if __name__=='__main__':
  try:main()

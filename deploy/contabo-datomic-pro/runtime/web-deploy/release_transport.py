@@ -33,7 +33,7 @@ def envelope(route,payload,key,at=None,nonce=None,prefix=PREFIX):
 class NoRedirect(urllib.request.HTTPRedirectHandler):
  def redirect_request(self,*a,**kw):raise ValueError('redirect-refused')
 def send(route,body,token):
- need(route in ('poll','readiness','receipt') and type(body) is bytes and 0<len(body)<=MAX)
+ need(route in ('poll','readiness','receipt','progress') and type(body) is bytes and 0<len(body)<=MAX)
  url=ORIGIN+PREFIX+route
  q=urllib.request.Request(url,data=body,method='POST',headers={'Content-Type':'application/json','OAI-Sites-Authorization':'Bearer '+token})
  opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect(),urllib.request.HTTPSHandler(context=ssl.create_default_context()))
@@ -45,7 +45,7 @@ def forwardable(raw,route,now):
  e=decoded(raw)
  need(set(e)=={'protocol','at','nonce','data','signature'} and e['protocol']==PROTOCOL and type(e['at']) is int and abs(now-e['at'])<=25 and re.fullmatch('[a-f0-9]{48}',e['nonce']) and re.fullmatch('[A-Za-z0-9_-]{86}',e['signature']))
  data=decoded(e['data'].encode('ascii'))
- need(data.get('kind')==('root-readiness' if route=='readiness' else 'root-receipt'))
+ need(data.get('kind')=={'readiness':'root-readiness','receipt':'root-receipt','progress':'root-release-progress'}[route])
  return raw
 def store_ticket(directory,raw,name='ticket.json'):
  # No authority here. Root uses separately pinned Site signature before
@@ -62,20 +62,24 @@ def store_ticket(directory,raw,name='ticket.json'):
  finally:
   if os.path.lexists(tmp):os.unlink(tmp)
 def cycle(key,token,out=OUT,inbox=IN,clock=lambda:int(time.time()),transport=send):
- for route in ('receipt','readiness'):
-  p=out/(route+'.json')
+ for route in ('progress','receipt','readiness'):
+  p=out/('release-progress.json' if route=='progress' else route+'.json')
   if not p.exists():continue
-  raw=read(p,(0,),(0o444,))
-  try:forwardable(raw,route,clock())
-  except ValueError:continue # root must refresh signature; do not edit it
-  code,res=transport(route,raw,token);need(code in (200,409,503) and isinstance(res,dict))
+  try:
+   raw=read(p,(0,),(0o444,))
+   try:forwardable(raw,route,clock())
+   except ValueError:continue # root must refresh signature; do not edit it
+   code,res=transport(route,raw,token);need(code in (200,409,503) and isinstance(res,dict))
+  except Exception:
+   # A display-only route must never prevent forwarding a terminal receipt.
+   if route!='progress':raise
  code,res=transport('poll',envelope('poll',{'kind':'release-poll'},key,clock()),token)
  if code==503 and res=={'state':'executor-not-enrolled','ready':False}:return 'SEALED_RELEASE_DISABLED'
  need(code==200 and set(res)=={'state','envelope'} and res['state']=='sealed-poll')
  if res['envelope'] is None:return 'SEALED_TRANSPORT_IDLE'
  store_ticket(inbox,res['envelope']);return 'SEALED_TICKET_STAGED_NO_AUTHORITY'
 def send_prep(route,body,token):
- need(route in ('poll','receipt','artifact') and type(body) is bytes and 0<len(body)<=MAX)
+ need(route in ('poll','receipt','artifact','progress') and type(body) is bytes and 0<len(body)<=MAX)
  url=ORIGIN+PREP_PREFIX+route
  req=urllib.request.Request(url,data=body,method='POST',headers={'Content-Type':'application/json','OAI-Sites-Authorization':'Bearer '+token})
  opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect(),urllib.request.HTTPSHandler(context=ssl.create_default_context()))
@@ -100,12 +104,16 @@ def store_artifact(directory,raw):
  finally:
   if os.path.lexists(tmp):os.unlink(tmp)
 def prep_cycle(key,token,out=OUT,inbox=IN,clock=lambda:int(time.time()),transport=send_prep):
- p=out/'prepare-receipt.json'
- if p.exists():
-  raw=read(p,(0,),(0o444,));e=decoded(raw)
-  if type(e.get('at')) is int and abs(clock()-e['at'])<=25:
-   need(e.get('protocol')==PROTOCOL and decoded(e['data'].encode('ascii')).get('kind')=='root-prep-receipt')
-   code,res=transport('receipt',raw,token);need(code in (200,409,503))
+ for route in ('progress','receipt'):
+  p=out/('prepare-'+route+'.json')
+  if p.exists():
+   try:
+    raw=read(p,(0,),(0o444,));e=decoded(raw)
+    if type(e.get('at')) is int and abs(clock()-e['at'])<=25:
+     need(e.get('protocol')==PROTOCOL and decoded(e['data'].encode('ascii')).get('kind')=={'progress':'root-prep-progress','receipt':'root-prep-receipt'}[route])
+     code,res=transport(route,raw,token);need(code in (200,409,503))
+   except Exception:
+    if route!='progress':raise
  code,res=transport('poll',envelope('poll',{'kind':'prepare-poll'},key,clock(),prefix=PREP_PREFIX),token)
  if code==503 and res=={'state':'preparation-not-enrolled'}:return 'PREPARATION_DISABLED'
  need(code==200 and set(res)=={'state','job'} and res['state']=='prepare-poll')

@@ -46,7 +46,7 @@ class RootAdmission:
    require(p['announcement']['mode']=='none' and self.master(c,p['sourceSha'],p['version']) is True,'candidate-not-verified')
    require(all(self.proof(k,p[k]) for k in PROOF_FIELDS),'proof-refused')
    return {'kind':'root-readiness','plan':raw.decode('ascii'),'planSha256':c['planSha256']}
- def publish(self,envelope,clock=lambda:int(time.time()),runner=subprocess.run):
+ def publish(self,envelope,clock=lambda:int(time.time()),runner=subprocess.run,on_progress=None):
   c=self.config();j=Journal(self.root/'journal',owner_uid=self.sealed.owner_uid)
   def admission():
    require(self.config()==c,'enrollment-changed')
@@ -55,4 +55,4 @@ class RootAdmission:
      verify_site_signature=self.verifier_factory(c['siteSPKI'],c['siteKeySha256']),
      verify_local_proof=self.proof,master_verified=lambda s,v:self.master(c,s,v),
      announce_runtime_verified=False)
-  return Coordinator(j,self.sealed.adapters(c['phaseManifestSha256'],runner)).publish(admission,clock)
+  return Coordinator(j,self.sealed.adapters(c['phaseManifestSha256'],runner),on_progress).publish(admission,clock)

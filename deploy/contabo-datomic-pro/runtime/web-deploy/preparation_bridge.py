@@ -30,7 +30,7 @@ def sign_receipt(data,key,now):
  require(type(sig) is bytes and len(sig)==64,'prep-root-signature')
  return canonical(dict(protocol=PROTOCOL,at=now,nonce=nonce,data=raw,signature=base64.urlsafe_b64encode(sig).rstrip(b'=').decode('ascii')))
 
-def cycle(base,inbox,transport_uid,verify,key,write_public,guard,clock=lambda:int(time.time()),builder=build_candidate,owner_uid=0):
+def cycle(base,inbox,transport_uid,verify,key,write_public,guard,clock=lambda:int(time.time()),builder=build_candidate,owner_uid=0,on_progress=None):
  directory(base,owner_uid,0o700);directory(inbox,transport_uid,0o700)
  jobs=base/'preparation';directory(jobs,owner_uid,0o700)
  candidates=base/'candidates';directory(candidates,owner_uid,0o700)
@@ -56,16 +56,25 @@ def cycle(base,inbox,transport_uid,verify,key,write_public,guard,clock=lambda:in
    blob=read_exact(inbox/'prepare-artifact.zip',transport_uid,0o600,MAX_ZIP)
    require(len(blob)==t['artifactSize'] and sha(blob)==t['artifactSha256'],'prep-artifact-pin')
    stage=jobs/t['ticket'];stage.mkdir(mode=0o700)
-   intent=dict(ticket=t['ticket'],sourceSha=t['sourceSha'],artifactSha256=t['artifactSha256'],releaseAuthority=False)
+   intent=dict(ticket=t['ticket'],sourceSha=t['sourceSha'],artifactSha256=t['artifactSha256'],releaseAuthority=False,claimedAt=clock())
+   require(intent['claimedAt']<t['expiresAt'],'prep-claim-expired')
    exclusive(stage/'intent.json',canonical(intent));sync(stage);sync(jobs)
+   def emit(phase,state,receipt=None):
+    if on_progress is not None:
+     try:on_progress.prep(intent,phase,state,receipt)
+     except Exception:pass
+   emit('claimed','complete',sha(canonical(intent)))
+   emit('artifact-verified','complete',t['artifactSha256'])
+   emit('image-built','in-progress')
    try:
     proof=builder(candidates,t,blob,guard,owner_uid=owner_uid)
     require(proof.get('releaseAuthority') is False and proof.get('status')=='PUBLIC_SOURCE_NODE_CANDIDATE_BUILT_NO_RELEASE' and proof.get('sourceSha')==t['sourceSha'],'prep-built-proof')
-    proofsha=exclusive(stage/'candidate-proof.json',canonical(proof));state='completed'
+    proofsha=exclusive(stage/'candidate-proof.json',canonical(proof));state='completed';emit('image-built','complete',proofsha)
    except Exception:
-    proofsha=sha(canonical(intent));state='failed-preserved'
+    proofsha=sha(canonical(intent));state='failed-preserved';emit('image-built','failed-preserved',proofsha)
    terminal=stage/'terminal.json'
    exclusive(terminal,canonical({'ticket':t['ticket'],'sourceSha':t['sourceSha'],'state':state,'proofSha256':proofsha,'releaseAuthority':False}));sync(stage)
+   if state=='completed':emit('receipt-pending','complete',sha(terminal.read_bytes()))
   raw=read_exact(terminal,owner_uid,0o400,4096);result=decode(raw)
   require(result['ticket']==stage.name and result['sourceSha']==intent['sourceSha'] and result['releaseAuthority'] is False and result['state'] in ('completed','failed-preserved'),'prep-result')
   if result['state']=='completed':

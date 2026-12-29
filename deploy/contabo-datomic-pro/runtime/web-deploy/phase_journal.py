@@ -73,7 +73,7 @@ class Journal:
   require(self.locked and matches(HEX64,receipt_sha),'receipt-invalid');s=self._checked('active.json');require(s['state']=='in-progress' and s['phase']==phase,'intent-mismatch');s['receipts'].append({'phase':phase,'sha256':receipt_sha});s['state']='complete';self._write('active.json',s);return s
 
  def fail_preserved(self,reason):
-  require(self.locked and type(reason) is str and re.fullmatch('[a-z0-9-]{1,80}',reason) is not None,'failure-invalid');s=self._checked('active.json');require(s['phase']!='completed' and s['state'] in ('in-progress','complete'),'already-terminal');s.update(state='failed-preserved',reason=reason);self._write('active.json',s);return s
+  require(self.locked and type(reason) is str and re.fullmatch('[a-z0-9-]{1,80}',reason) is not None,'failure-invalid');s=self._checked('active.json');require(not (s['phase']=='completed' and s['state']=='complete') and s['state'] in ('in-progress','complete'),'already-terminal');s.update(state='failed-preserved',reason=reason);self._write('active.json',s);return s
 
  def close_success(self):
   require(self.locked,'lock-required');s=self._checked('active.json');require(s['phase']=='completed' and s['state']=='complete' and len(s['receipts'])==len(PHASES),'not-complete');self._write(s['ticket']+'-complete.json',s,exclusive=True);os.unlink(self.path/'active.json');self._syncdir();return hashlib.sha256(canonical(s)).hexdigest()
