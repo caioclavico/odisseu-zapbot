@@ -83,3 +83,10 @@ shutdown after revocation and retains all previous strict pre-revocation
 checks. Actual privileged host review is a separate gate: tests do not
 authorize installation, activation, publication, storage deletion or a
 restart. No live operation was performed by these tests.
+
+For the first recovery transition, review this combined PR against `dev`
+with dependencies #410 (preserved candidate abandonment) and #411 (drain
+race fix). Do not merge any subset into production or install the drain
+fix by itself while the old failed journal remains authoritative. The
+new root entry also checks that the actual loaded code-manifest hash
+matches the signed activation completion, not just the new profile hash.
