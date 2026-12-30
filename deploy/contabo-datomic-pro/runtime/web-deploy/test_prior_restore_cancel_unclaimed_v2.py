@@ -14,6 +14,26 @@ class UnclaimedTest(unittest.TestCase):
  def issue(self,clock=lambda:NOW+60,markers=None):
   raw=owner_envelope(self.site,PROTOCOL,self.q)
   return mint(self.j,raw,verify(self.site),self.q['profileSha256'],lambda:(self.p,self.raw,self.l,H('7')),markers or self.markers,self.root,clock)
+ def test_cancel_original_review_with_live_second_chain(self):
+  import copy
+  self.r['readmitted']['stage']='release-'+H('a');self.repin();oldq=copy.deepcopy(self.q);oldraw=dict(self.raw)
+  fixture.PriorRestoreTest.second(self)
+  observe=lambda:(self.p,self.raw,self.l,H('7'))
+  raw=owner_envelope(self.site,PROTOCOL,oldq)
+  result=mint(self.j,raw,verify(self.site),oldq['profileSha256'],
+    lambda:cancellation_current_evidence(oldq,self.j,observe),self.markers,self.root,lambda:NOW+60)
+  payload=decode(decode(result,131072)['data'].encode(),131072)
+  self.assertEqual(payload['recoveryEvidenceSha256'],oldq['recoveryEvidenceSha256'])
+  self.assertNotEqual(payload['recoveryEvidenceSha256'],self.q['recoveryEvidenceSha256'])
+  self.assertEqual({k:self.raw[k] for k in oldraw},oldraw)
+  self.assertFalse(payload['releaseAuthority'])
+ def test_cancel_second_chain_invalid_live_refuses(self):
+  import copy
+  self.r['readmitted']['stage']='release-'+H('a');self.repin();oldq=copy.deepcopy(self.q);fixture.PriorRestoreTest.second(self)
+  self.l['ready']=False
+  raw=owner_envelope(self.site,PROTOCOL,oldq)
+  with self.assertRaises(Refused):mint(self.j,raw,verify(self.site),oldq['profileSha256'],
+    lambda:cancellation_current_evidence(oldq,self.j,lambda:(self.p,self.raw,self.l,H('7'))),self.markers,self.root,lambda:NOW+60)
  def test_expiry_and_signed_readonly_report(self):
   before=(self.j.path/'active.json').read_bytes();names=set(self.j.path.iterdir())
   x=self.issue();forwardable('release/prior-recovery-cancel-unclaimed',x,NOW+60)

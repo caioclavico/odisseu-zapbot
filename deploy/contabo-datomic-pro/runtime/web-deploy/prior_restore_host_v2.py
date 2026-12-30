@@ -17,6 +17,7 @@ BASE=Path('/opt/odisseu-contabo-sealed-release-v2')
 ROOT=Path('/opt/odisseu-contabo-production')
 CUT=ROOT/'cutover'
 RECOVERY=BASE/'prior-0245-drain-recovery'
+SECOND=BASE/'prior-0245-fence-recovery-2'
 TELEMETRY=Path('/opt/odisseu-site-telemetry-v1')
 TIMERS=('odisseu-release-v2-root.timer','odisseu-release-v2-transport.timer')
 SERVICES=('odisseu-release-v2-root.service','odisseu-release-v2-transport.service')
@@ -37,11 +38,38 @@ def require_idle(h):
             require(row['MainPID']=='0' and (row['ActiveState'],row['SubState']) in {('inactive','dead'),('failed','failed')},'prior-recovery-service-active')
     return True
 
-def recovery_bytes():
-    directory(RECOVERY,0,0o700)
-    path={k:RECOVERY/(k+'.json') for k in ('failed-active','failed-plan','intent','readmitted','native-checkpoint','old-topology','old-claim','new-claim')}
-    path.update({'release.complete':RECOVERY/'release.complete','telemetry-complete':RECOVERY/'telemetry-repin'/'complete.json'})
+def recovery_bytes_at(folder):
+    directory(folder,0,0o700)
+    path={k:folder/(k+'.json') for k in ('failed-active','failed-plan','intent','readmitted','native-checkpoint','old-topology','old-claim','new-claim')}
+    path.update({'release.complete':folder/'release.complete','telemetry-complete':folder/'telemetry-repin'/'complete.json'})
     return {k:read(v) for k,v in path.items()}
+
+def recovery_bytes():
+    first=recovery_bytes_at(RECOVERY)
+    if os.path.lexists(SECOND):
+        return {**first,**{'second/'+k:v for k,v in recovery_bytes_at(SECOND).items()}}
+    return first
+
+def verify_recovery_chain(h,r,failed,plan):
+    # The first recovery and original failed release remain immutable. A
+    # mechanical fence can force a second fresh same-holder authority. It
+    # explicitly revokes the first stage and archives its exact old markers.
+    if os.path.lexists(SECOND):
+        from claim_promotion_v2 import pin_edn
+        first_ad=r['readmitted'];first=r;second={k.removeprefix('second/'):v for k,v in r.items() if k.startswith('second/')}
+        require(second['failed-active']==failed and second['failed-plan']==plan and second['old-topology']==r['old-topology']
+            and second['old-claim']==r['new-claim'],'prior-recovery-second-ledger')
+        require(read(CUT/first_ad['stage']/'REVOKED')==b'authorized root lifecycle maintenance\n'
+            and read(SECOND/'old-revoked-marker')==b'authorized root lifecycle maintenance\n','prior-recovery-second-revocation')
+        require(value(SECOND/'original-release',0o444)=={'claimSha256':first_ad['newClaimSha256'],'topologySha256':first_ad['topologySha256'],'releaseAuthority':True}
+            and value(SECOND/'original-attempt')=={'claimSha256':first_ad['newClaimSha256'],'topologySha256':first_ad['topologySha256'],'sourceFrozen':True}
+            and sha(read(SECOND/'original-enrollment'))==first_ad['enrollmentSha256']
+            and read(SECOND/'original-pins',0o444)==pin_edn(h.c.witness_pins(first['new-claim'])),'prior-recovery-second-archive')
+        require(sha(read(SECOND/'prior-release.log',0o600,2*1024*1024))==second['release.complete']['releaseLogSha256']
+            and sha(read(SECOND/'fresh-release-proof.log',0o600,2*1024*1024))==second['release.complete']['freshProofSha256']
+            and covers(second['native-checkpoint']['checkpoint'],first['native-checkpoint']['checkpoint']),'prior-recovery-second-proof')
+        return second
+    return r
 
 def evidence(h,epoch_root=BASE):
     """Caller holds old V2 journal lock, verifies code profile independently.
@@ -84,6 +112,7 @@ def evidence(h,epoch_root=BASE):
         and sha(read(RECOVERY/'fresh-release-proof.log',0o600,2*1024*1024))==r['release.complete']['freshProofSha256']
         and read(RECOVERY/'old-revoked-marker')==b'authorized root lifecycle maintenance\n','prior-recovery-release-proof-pin')
     oldstage=CUT/h.cfg['initialStage'];require(read(oldstage/'REVOKED')==read(RECOVERY/'old-revoked-marker'),'prior-recovery-prior-revocation')
+    r=verify_recovery_chain(h,r,failed,plan);ad=r['readmitted']
     top=value(ROOT/'topology.json');en=value(CUT/'enrollment.json');claim=h.c.read_root_claim();pins=h.c.witness_pins(claim)
     require(canonical(top)==raw['old-topology'] and sha(canonical(top))==ad['topologySha256']==prior['topologySha256']
         and sha(canonical(en))==ad['enrollmentSha256'] and claim==r['new-claim'] and en['claimSha256']==ad['newClaimSha256']

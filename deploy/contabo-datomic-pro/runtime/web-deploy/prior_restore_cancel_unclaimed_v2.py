@@ -60,6 +60,22 @@ def resend(stored,fresh,root_key,clock):
         'prior-unclaimed-resend-drift')
     return envelope(route,old,root_key,clock())
 
+def cancellation_current_evidence(p,journal,observe):
+    plan,all_raw,live,stable=observe()
+    # The expired signed owner review bound only the first recovery ledger,
+    # which is still immutable. Fresh stable evidence now binds both
+    # ledgers and the actual second authority, not the old READY claim.
+    from prior_restore_reconciliation_v2 import RECOVERY_FILES,evidence as verify_recovery_contract
+    # This pin is internal validation of the current chained bytes, NOT
+    # an amended owner authorization. mint() still authenticates and
+    # binds the original immutable owner approval and old evidence hash.
+    current_pin={**p,'recoveryEvidenceSha256':sha(canonical({k:sha(v) for k,v in all_raw.items()}))}
+    require(verify_recovery_contract(current_pin,journal._checked('active.json'),plan,
+            journal._checked('candidate-pipeline-active.json'),all_raw,live)==live['identity'],
+            'prior-unclaimed-current-chain')
+    historical={k:all_raw[k] for k in RECOVERY_FILES}
+    return plan,historical,live,stable
+
 def main():
     require(os.geteuid()==0 and sys.flags.isolated and sys.dont_write_bytecode,'prior-unclaimed-root')
     a=argparse.ArgumentParser();a.add_argument('old_reviewed_source');a.add_argument('ticket');a.add_argument('approval_sha');q=a.parse_args()
@@ -76,7 +92,9 @@ def main():
          'stage-directory':s,'root-receipt':s/'root-receipt.json','activation-intent':s/'activation.intent','activation-complete':s/'activation.complete'}
         return {n:os.path.lexists(f) for n,f in paths.items()}
     root=key('root-signing.der');clock=lambda:int(time.time())
-    fresh=mint(Journal(BASE/'journal'),raw,verify_site,sha(oldraw),lambda:evidence(h),markers,root,clock)
+    journal=Journal(BASE/'journal')
+    def observe_current():return cancellation_current_evidence(p,journal,lambda:evidence(h))
+    fresh=mint(journal,raw,verify_site,sha(oldraw),observe_current,markers,root,clock)
     # Separate immutable no-claim evidence, not a stage or release journal.
     # Allows exact-data re-emission after ambiguous network response without
     # fabricating a new claim or repeating failed approval.
