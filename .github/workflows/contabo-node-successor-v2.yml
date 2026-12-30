@@ -23,7 +23,7 @@ jobs:
         run: |
           /usr/bin/python3 -c 'import cryptography' || (sudo apt-get update && sudo apt-get install -y python3-cryptography)
           cd deploy/contabo-datomic-pro/runtime/web-deploy
-          /usr/bin/python3 -B -m unittest -v test_github_node_artifact_v2 test_pack_node_successor_v2 test_baseline_ci_artifact_v2
+          /usr/bin/python3 -B -m unittest -v test_github_node_artifact_v2 test_pack_node_successor_v2 test_baseline_ci_artifact_v2 test_profile_transition_v2
   artifact:
     needs: contract
     if: github.repository == 'caioclavico/odisseu-zapbot' && github.repository_id == '1317446134' && github.event_name == 'push' && github.ref == 'refs/heads/master'
