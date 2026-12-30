@@ -83,9 +83,10 @@ def drain_verified(p,pins,archive,stage,observe,source_expected,writer_http,serv
       'topologySha256':pins.topology,'claimSha256':pins.claim,'writerPid':pid,'controllerPid':ctrl,'releaseAuthority':False}))
     exclusive(a/'topology.json',canonical(old['topology']))
     for unit in (TIMER,EXPORT):stop(unit)
+    writer_id=roles(old['topology'])['writer']
     def exact_controller():
-        x=service();require(x['active'] is True and x['pid']==ctrl and x['stage']==pins.stage,'host-controller-drift')
-        require(x['writerPid']==pid and x['writerId']==roles(old['topology'])['writer'],'host-writer-drift')
+        x=service();require(x['state']=='active' and x['pid']==ctrl and x['stage']==pins.stage and x['result']=='success','host-controller-drift')
+        require(x['writerRunning'] is True and x['writerPid']==pid and x['writerId']==writer_id,'host-writer-drift')
     exact_controller();verify_source(source_observe(),source_expected)
     writer_http(pid,'enter');deadline=clock()+45
     while True:
@@ -101,12 +102,35 @@ def drain_verified(p,pins,archive,stage,observe,source_expected,writer_http,serv
     exclusive(a/'drain.json',canonical(v));sync(a);exact_controller()
     verify_source(source_observe(),source_expected)
     exclusive(Path(stage)/'REVOKED',b'authorized root lifecycle maintenance\n');sync(Path(stage))
-    deadline=clock()+90
-    while service()['active'] is not False:
-        exact_controller();require(clock()<deadline,'host-revocation-timeout');pause(1)
+    # Revocation is the point of no return: the admitted controller itself
+    # stops holders before exiting. Keep exact controller and writer identity,
+    # but permit the original processes to disappear in this intentional
+    # stop window. Never permit a different/restarted PID or a state rewind.
+    deadline=clock()+90;writer_stopped=False;controller_stopping=False;controller_gone=False
+    while True:
+        x=service()
+        require(x['stage']==pins.stage and x['result']=='success' and x['writerId']==writer_id,'host-revocation-drift')
+        state=x['state'];require(state in ('active','deactivating','inactive'),'host-revocation-state')
+        require(x['pid'] in (ctrl,0) and (state!='active' or x['pid']==ctrl) and
+                (state!='inactive' or x['pid']==0),'host-revocation-controller-pid')
+        require(not controller_stopping or state!='active','host-revocation-state-rewind')
+        require(not controller_gone or x['pid']==0,'host-revocation-controller-restarted')
+        controller_stopping=controller_stopping or state!='active';controller_gone=controller_gone or x['pid']==0
+        if x['writerRunning'] is True:
+            require(not writer_stopped and x['writerPid']==pid,'host-revocation-writer-restarted')
+        else:
+            require(x['writerRunning'] is False and x['writerPid']==0,'host-revocation-writer-state')
+            writer_stopped=True
+        if state=='inactive':
+            require(writer_stopped,'host-revocation-writer-not-stopped');break
+        require(clock()<deadline,'host-revocation-timeout');pause(1)
     result=prepared_check(old['topology'])
     require(result=={'holdersStopped':roles(old['topology']),'frameAbsent':True,
             'topologyVerified':True,'writerFrozen':True,'nodeQuiescent':True},'host-revocation-unconfirmed')
+    # Re-confirm exact stopped authority after the independent prepared proof.
+    x=service();require(x=={'state':'inactive','pid':0,'stage':pins.stage,'result':'success',
+            'writerPid':0,'writerId':writer_id,'writerRunning':False},'host-post-revocation-drift')
+    verify_source(source_observe(),source_expected)
     receipt={'status':'ROOT_DRAIN_FROZEN_NO_RELEASE','planSha256':sha(canonical(p)),
        'enrollmentSha256':pins.enrollment,'drainSha256':sha(canonical(v)),'preparedSha256':sha(canonical(result))}
     return exclusive(a/'drained.json',canonical(receipt))
@@ -243,13 +267,17 @@ class LinuxOps:
         return response
     def service(self):
         fields=dict(x.split('=',1) for x in self.run(['/usr/bin/systemctl','show',UNIT,'-p','ActiveState',
-           '-p','MainPID','-p','ExecStart']).decode().splitlines())
+           '-p','MainPID','-p','Result','-p','ExecStart']).decode().splitlines())
         path=exact_exec_start(fields['ExecStart'],self.pins)
         raw=read_exact(path,0,0o400,1024*1024);require(sha(raw)==self.pins.controller_sha,'host-service-controller-code')
         x=self.inspect(self.writer_id)
-        require(fields['ActiveState'] in ('active','inactive'),'host-service-state')
-        return {'active':fields['ActiveState']=='active','pid':int(fields['MainPID']),'stage':self.pins.stage,
-               'writerPid':x['State']['Pid'],'writerId':self.writer_id}
+        require(fields['ActiveState'] in ('active','deactivating','inactive') and fields['Result']=='success','host-service-state')
+        w=x['State'];require(type(w['Pid']) is int and type(w['Running']) is bool and
+            w['Restarting'] is False and w['Paused'] is False and w['Dead'] is False and w['OOMKilled'] is False and
+            ((w['Running'] and w['Status']=='running' and w['Pid']>0) or
+             (not w['Running'] and w['Status']=='exited' and w['Pid']==0)),'host-service-writer-state')
+        return {'state':fields['ActiveState'],'pid':int(fields['MainPID']),'stage':self.pins.stage,'result':fields['Result'],
+               'writerPid':w['Pid'],'writerId':self.writer_id,'writerRunning':w['Running']}
     def stop(self,unit):
         require(unit in (TIMER,EXPORT),'host-stop-unit')
         self.run(['/usr/bin/systemctl','stop',unit]);require(self.status(unit)=='inactive','host-stop-refused')

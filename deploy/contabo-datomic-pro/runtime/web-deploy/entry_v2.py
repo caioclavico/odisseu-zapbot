@@ -60,7 +60,9 @@ def main():
     import pwd,time,types
     profile_raw=read0(BASE/'profile.json',0,0o400,32768);require0(sha0(profile_raw)==public['profileSha256'])
     p=decode(profile_raw,32768)
-    require0(set(p)=={'protocol','capabilities','slots','fixtureSha256','evidenceSha256','priorLegacyReceiptSha256','siteSPKI','siteKeySha256','workflowSha256','builderTreeSha','hostProfileSha256'} and
+    fields0={'protocol','capabilities','slots','fixtureSha256','evidenceSha256','priorLegacyReceiptSha256','siteSPKI','siteKeySha256','workflowSha256','builderTreeSha','hostProfileSha256'}
+    recovered='priorRestoreEvidenceSha256' in p
+    require0(set(p)==fields0|({'priorRestoreEvidenceSha256'} if recovered else set()) and
         p['protocol']=='odisseu-contabo-local-node-service-v2' and p['capabilities']==['node'] and
         re.fullmatch('[a-f0-9]{40}',p['builderTreeSha']) and re.fullmatch('[a-f0-9]{64}',p['workflowSha256']))
     # Local evidence module is separately owner-enrolled after independent
@@ -78,11 +80,29 @@ def main():
     verify=pinned_ed25519_verifier(p['siteSPKI'],p['siteKeySha256'])
     baseline_key=load_der_private_key(read0(BASE/'identity'/'baseline-signing.der',0,0o600,256),None)
     require0(isinstance(baseline_key,Ed25519PrivateKey))
+    # A recovered prior runtime has a distinct signed chain; never
+    # authorize it by rewriting a previous successful legacy terminal.
+    prior=p['priorLegacyReceiptSha256']
+    from canonical_lineage_v2 import genesis
+    genesis_fn=lambda:genesis(prior,profile.sha256)
+    if recovered:
+        from prior_restore_activation_v2 import activated_receipt
+        from dataclasses import replace
+        def root_verify(b,s):
+            try:key.public_key().verify(s,b);return True
+            except Exception:return False
+        g=activated_receipt(BASE,p,profile.sha256,verify,root_verify,code_manifest_sha=public['codeManifestSha256'])
+        prior=g['rootReceiptSha256'];genesis_fn=lambda:g
+        original=evidence
+        def restored_prior(digest,state):
+            current=activated_receipt(BASE,p,profile.sha256,verify,root_verify,code_manifest_sha=public['codeManifestSha256'])
+            return (current==g and digest==prior and state['identity']==g['current']
+                and state['ready'] is True and state['writerOpen'] is True and state['sourceRetired'] is True)
+        evidence=replace(original,verify_legacy_terminal=restored_prior)
     runtime=NodeRuntime(BASE,Journal(BASE/'journal'),profile,node_policy,fixture,evidence,verify,baseline_key=baseline_key)
     transport_uid=pwd.getpwnam('odisseu-release-v2-transport').pw_uid;require0(transport_uid>0)
     clock=lambda:int(time.time())
-    from canonical_lineage_v2 import genesis
-    coordinator=RootCoordinator(runtime,IN,Outbox(OUT,key,clock),p['priorLegacyReceiptSha256'],clock=clock,transport_uid=transport_uid,genesis=lambda:genesis(p['priorLegacyReceiptSha256'],profile.sha256))
+    coordinator=RootCoordinator(runtime,IN,Outbox(OUT,key,clock),prior,clock=clock,transport_uid=transport_uid,genesis=genesis_fn)
     print(coordinator.cycle(),flush=True)
 if __name__=='__main__':
     try:main()
