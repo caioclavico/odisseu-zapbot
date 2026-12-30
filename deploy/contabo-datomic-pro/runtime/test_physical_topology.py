@@ -273,31 +273,38 @@ class TopologyTests(unittest.TestCase):
 
     def test_no_mutating_docker_command_in_collector(self):
         plan, receipt, snapshot = setup()
-        calls=[]
-        ids=[x["Id"] for x in snapshot["containers"]]
-        routes={"/info":{"DockerRootDir":"/var/lib/docker"},
-                "/containers/json?all=1":[{"Id":cid} for cid in ids],
-                "/volumes":{"Volumes":[{"Name":plan["storage_id"]}],"Warnings":None}}
-        routes.update({"/networks/"+n["Id"]:n for n in snapshot["networks"]})
-        routes.update({"/volumes/"+v["Name"]:v for v in snapshot["volumes"]})
-        def unix(path,deadline):
-            calls.append(path)
-            self.assertTrue(t._allowed_unix_get(path))
-            return copy.deepcopy(routes[path]),len(json.dumps(routes[path]))
-        def inspect(expected, absolute_deadline=None):
+        cmds = []
+        ids = [x["Id"] for x in snapshot["containers"]]
+        def docker(args):
+            cmds.append(args)
+            if args == ["info", "--format", "{{.DockerRootDir}}"]:
+                return b"/var/lib/docker\n"
+            if args[:2] == ["container", "ls"]:
+                return ("\n".join(ids)+"\n").encode()
+            if args[:2] == ["network", "inspect"]:
+                return json.dumps(snapshot["networks"]).encode()
+            if args == ["volume", "ls", "-q"]:
+                return (plan["storage_id"]+"\n").encode()
+            if args[:2] == ["volume", "inspect"]:
+                return json.dumps(snapshot["volumes"]).encode()
+            raise AssertionError("unexpected docker command")
+        def inspect(expected):
             self.assertEqual(expected,ids)
-            self.assertIn("/containers/json?all=1",calls)
-            return copy.deepcopy(snapshot["containers"])
-        with patch.object(t,"_docker_read",side_effect=AssertionError("CLI forbidden")), \
-             patch.object(t,"_unix_get_json",side_effect=unix), \
-             patch.object(t,"_inspect_containers_local",side_effect=inspect), \
-             patch.object(Path,"resolve",autospec=True,side_effect=lambda p, **_:p), \
-             patch.object(Path,"read_text",return_value=plan["host_boot_id"]+"\n"), \
-             patch.object(t.socket,"gethostname",return_value=plan["host_id"]):
-            collected=t.collect_local_inventory(plan)
-        self.assertEqual(t.verify_topology(plan,receipt,collected,"prepared")["status"],"TOPOLOGY_VERIFIED_NO_AUTHORITY")
-        self.assertCountEqual(calls,list(routes))
-        self.assertLess(calls.index("/volumes"),calls.index("/volumes/"+plan["storage_id"]))
+            self.assertIn(["container","ls","-a","-q","--no-trunc"],cmds)
+            return snapshot["containers"]
+        with patch.object(t, "_docker_read", side_effect=docker), \
+             patch.object(t, "_inspect_containers_local", side_effect=inspect) as direct, \
+             patch.object(Path, "resolve", autospec=True, side_effect=lambda p, **_: p), \
+             patch.object(Path, "read_text", return_value=plan["host_boot_id"]+"\n"), \
+             patch.object(t.socket, "gethostname", return_value=plan["host_id"]):
+            collected = t.collect_local_inventory(plan)
+        self.assertEqual(t.verify_topology(plan, receipt, collected, "prepared")["status"], "TOPOLOGY_VERIFIED_NO_AUTHORITY")
+        self.assertCountEqual(cmds, [["info", "--format", "{{.DockerRootDir}}"], ["container", "ls", "-a", "-q", "--no-trunc"],
+                                ["network", "inspect", *plan["networks"].values()],
+                                ["volume", "ls", "-q"], ["volume", "inspect", plan["storage_id"]]])
+        direct.assert_called_once_with(ids)
+        self.assertLess(cmds.index(["volume", "ls", "-q"]), cmds.index(["volume", "inspect", plan["storage_id"]]))
+
 
     def test_controller_requires_exact_durable_claim_and_two_inventories(self):
         plan, receipt, snapshot = setup()
