@@ -25,6 +25,19 @@ def verify_code(pin):
     for file,digest in m['files'].items():need(re.fullmatch('[a-z][a-z0-9_]*\\.py',file) and sha(read0(CODE/file,0,0o444))==digest)
     for d in (CODE,CONFIG):
         s=d.lstat();need(d.resolve()==d and stat.S_ISDIR(s.st_mode) and s.st_uid==0 and not s.st_mode&0o022)
+def transition_lineage(receipt,domain):
+    # Input is the independently verified current normal root receipt.
+    # Parent archive verification has checked the exact old normal
+    # lineage; keep old pins during delayed independent resume.
+    from normal_prior_restore_v4 import ROOT_PROTOCOL as V4
+    from healthy_checkpoint_v5 import ROOT_PROTOCOL as V5
+    if domain not in (V4,V5):return None,None
+    a=receipt['normalLineageSha256'];b=receipt['normalPriorReleaseReceiptSha256']
+    need(all(re.fullmatch('[a-f0-9]{64}',v) for v in (a,b)))
+    if a==sha(b'[]'):
+        need(domain==V5 and b==receipt['parentRootReceiptSha256'] and receipt['oldBaselineSeedSha256']==receipt['oldBaselineSha256'])
+        return None,None
+    need(b!=receipt['parentRootReceiptSha256']);return a,b
 def main():
     need(sys.flags.isolated and sys.dont_write_bytecode and len(sys.argv)==2 and sys.argv[1] in ('root','transport') and pathlib.Path(__file__).resolve()==CODE/'independent_recovery_entry_v1.py')
     public=decode0(read0(CONFIG/'transport-profile.json',0,0o444,8192))
@@ -97,7 +110,9 @@ def main():
             j=prior_for_resume(BASE,p['profileSha256'],public['previousProfileSha256'],p['codeManifestSha256'],parent['rootReceiptSha256'],rr['parentRootReceiptSha256'],pending_raw,site)
     normal_j=Journal(NORMAL/'journal')
     lineage=None;lineage_sha=None;normal_prior=None;active=None;checkpoint_transition=False
-    if changed:checkpoint_transition=domain==V5_ROOT
+    if changed:
+        checkpoint_transition=domain==V5_ROOT
+        lineage_sha,normal_prior=transition_lineage(rr,domain)
     if not changed:
         from normal_release_lineage_v4 import verify_chain,advance_event
         with normal_j.lock():
