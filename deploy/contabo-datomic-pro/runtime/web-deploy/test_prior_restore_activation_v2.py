@@ -22,7 +22,7 @@ class ActivationE2E(unittest.TestCase):
     for d,m in ((self.code,0o755),(self.newcode,0o755),(self.config,0o755),(self.inbox,0o700),(self.out,0o755)):d.mkdir(mode=m)
     self.bk=self.root;bp,bpin=pub(self.bk);self.bpub=bp;self.bpin=bpin
     oldid=self.p['current'];oldhost={'initial':oldid,'initialStage':'ban-0245-v1','initialStatus':'BAN_READMITTED',
-     'initialExporterSha256':H('a'),'other':'exact'}
+     'initialExporterSha256':H('a'),'other':'exact','hostCode':{'physical_topology.py':H('a')},'template':{'hashes':{'controller.py':H('b')}}}
     self.r['readmitted']['stage']='release-'+H('9')
     self.newhost={**oldhost,'initial':self.new,'initialStatus':'NODE_SUCCESSOR_READMITTED_NO_RELEASE',
      'initialStage':self.r['readmitted']['stage'],'initialExporterSha256':self.r['telemetry-complete']['exporterSha256']}
