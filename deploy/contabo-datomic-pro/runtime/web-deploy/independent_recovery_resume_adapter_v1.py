@@ -17,8 +17,8 @@ SERVICES=('odisseu-release-v2-root.service','odisseu-release-v2-transport.servic
 def read(path,mode=0o400,limit=1024*1024):return read_exact(path,0,mode,limit)
 def unit(name):
     require(name in TIMERS+SERVICES,'independent-resume-unit')
-    b=subprocess.check_output(['/usr/bin/systemctl','show',name,'-p','ActiveState','-p','SubState','-p','MainPID','-p','ExecStart','-p','User','-p','DropInPaths','-p','ExecStartPre','-p','ExecStartPost','-p','Unit'],stderr=subprocess.DEVNULL,timeout=20)
-    return dict(x.split('=',1) for x in b.decode('ascii').splitlines())
+    from systemd_executor_guard_v1 import static_unit
+    return static_unit(name,pathlib.Path('/etc/systemd/system')/name)
 
 class ResumeAdapter:
     def __init__(self,normal_site,normal_root):
@@ -58,6 +58,8 @@ class ResumeAdapter:
         folder.mkdir(mode=0o700);sync(BASE)
         for name,b in (('old-enrollment.json',old),('old-transport.json',pub),('new-enrollment.json',n),('new-transport.json',q)):
             exclusive(folder/name,b)
+        from independent_epoch_journal_v1 import new_epoch
+        new_epoch(BASE,p['newProfileSha256'],p['rootReceiptSha256'],p['codeManifestSha256'],p['oldProfileSha256'],p['activationCompleteSha256'])
         require(read(BASE/'enrollment.json')==old and read(CONFIG/'transport-profile.json',0o444)==pub,'independent-resume-config-drift')
         for dest,b,mode in ((BASE/'enrollment.json',n,0o400),(CONFIG/'transport-profile.json',q,0o444)):
             tmp=dest.with_name('.resume-'+p['ticket']+'-'+dest.name);exclusive(tmp,b,mode);os.replace(tmp,dest);sync(dest.parent);require(read(dest,mode)==b,'independent-resume-config-readback')
@@ -68,5 +70,7 @@ class ResumeAdapter:
     def verify_new(self,p,rr,cc):
         self.current(p,rr,cc)
         old=decode(read(BASE/'enrollment.json'));pub=decode(read(CONFIG/'transport-profile.json',0o444))
+        from independent_epoch_journal_v1 import open_epoch
+        open_epoch(BASE,p['newProfileSha256'],p['rootReceiptSha256'],p['codeManifestSha256'],previous=p['oldProfileSha256'],activation=p['activationCompleteSha256'])
         require(old['profileSha256']==pub['profileSha256']==p['newProfileSha256'] and old['parentRootReceiptSha256']==p['rootReceiptSha256'] and old['codeManifestSha256']==pub['codeManifestSha256']==p['codeManifestSha256'] and all(unit(n)['ActiveState']=='active' for n in TIMERS),'independent-resume-new-profile')
         return True

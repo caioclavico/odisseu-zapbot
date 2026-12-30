@@ -22,7 +22,7 @@ def latest_restore(j,profile):
         rows.sort(key=lambda x:x[2]);require(len(rows)<=1,'independent-web-ambiguous-restore')
         return rows[0] if rows else None
 
-def cycle(recovery,normal,enrollment,verify_site,key,verify_root,observe,restore_adapter,inbox,outbox,*,transport_uid,clock,normal_profile,normal_manifest,normal_builder,normal_source,parent_activation,normal_site,normal_root,review_call,stage_call,activate_call,resume_adapter,owner_uid=0):
+def cycle(recovery,normal,enrollment,verify_site,key,verify_root,observe,restore_adapter,inbox,outbox,*,transport_uid,clock,normal_profile,normal_manifest,normal_builder,normal_source,parent_activation,normal_site,normal_root,review_call,stage_call,activate_call,resume_adapter,owner_uid=0,receipt_recover=None):
     old_profile=enrollment.profile_sha;manifest=enrollment.manifest_sha
     public={'profileSha256':old_profile,'codeManifestSha256':manifest,'releaseAuthority':False}
     def send(route,d):
@@ -42,7 +42,7 @@ def cycle(recovery,normal,enrollment,verify_site,key,verify_root,observe,restore
         # signed ticket, verified by resume(), never re-execute.
         if not changed:
             with recovery.lock():
-                require(os.path.lexists(recovery.path/('resume-'+ticket+'-terminal.json')),'independent-resume-not-pending')
+                require(any(os.path.lexists(recovery.path/('resume-'+ticket+'-'+kind+'.json')) for kind in ('terminal','intent')),'independent-resume-not-pending')
         data=resume(recovery,raw,verify_site,normal_root,old_profile=p['oldProfileSha256'],manifest_sha=manifest,clock=clock,verify_current=resume_adapter.verify_current,repin_and_start=resume_adapter.repin_and_start,verify_new=resume_adapter.verify_new)
         send('resume',data);return 'INDEPENDENT_RESUME_RECEIPT_NO_RELEASE'
     # Restore result remains in independent journal across normal profile switch.
@@ -53,8 +53,8 @@ def cycle(recovery,normal,enrollment,verify_site,key,verify_root,observe,restore
         t=pending.name.removeprefix(prefix).removesuffix('.json');require(matches(TICKET,t) and pending.name==prefix+t+'.json','independent-web-v3-mailbox')
         raw=read(pending,(transport_uid,),(0o600,),MAX);p=decode(decode(raw)['payload'].encode('ascii'));require(p['ticket']==t,'independent-web-v3-ticket')
         with recovery.lock():review=recovery._checked('review-'+rt+'-complete.json')
-        if changed:require(prefix=='v3-complete-' and os.path.lexists(recovery.path/('v3-complete-'+t+'-terminal.json')),'independent-web-pending-activation')
-        data=phase(recovery,raw,normal_site,normal_root,restore_ticket=rt,review_sha=review['reviewRequestSha256'],profile_sha=old_profile,manifest_sha=manifest,clock=clock,stage_call=stage_call,activate_call=activate_call)
+        if changed:require(prefix=='v3-complete-' and any(os.path.lexists(recovery.path/('v3-complete-'+t+'-'+kind+'.json')) for kind in ('terminal','intent')),'independent-web-pending-activation')
+        data=phase(recovery,raw,normal_site,normal_root,restore_ticket=rt,review_sha=review['reviewRequestSha256'],profile_sha=old_profile,manifest_sha=manifest,clock=clock,stage_call=stage_call,activate_call=activate_call,receipt_recover=receipt_recover)
         send('review-stage' if prefix=='v3-stage-' else 'review-complete',data)
         return 'INDEPENDENT_V3_PHASE_RECEIPT_NO_RELEASE'
     if changed:

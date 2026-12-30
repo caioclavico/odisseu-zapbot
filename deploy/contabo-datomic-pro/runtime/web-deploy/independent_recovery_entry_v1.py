@@ -25,6 +25,19 @@ def verify_code(pin):
     for file,digest in m['files'].items():need(re.fullmatch('[a-z][a-z0-9_]*\\.py',file) and sha(read0(CODE/file,0,0o444))==digest)
     for d in (CODE,CONFIG):
         s=d.lstat();need(d.resolve()==d and stat.S_ISDIR(s.st_mode) and s.st_uid==0 and not s.st_mode&0o022)
+def transition_lineage(receipt,domain):
+    # Input is the independently verified current normal root receipt.
+    # Parent archive verification has checked the exact old normal
+    # lineage; keep old pins during delayed independent resume.
+    from normal_prior_restore_v4 import ROOT_PROTOCOL as V4
+    from healthy_checkpoint_v5 import ROOT_PROTOCOL as V5
+    if domain not in (V4,V5):return None,None
+    a=receipt['normalLineageSha256'];b=receipt['normalPriorReleaseReceiptSha256']
+    need(all(re.fullmatch('[a-f0-9]{64}',v) for v in (a,b)))
+    if a==sha(b'[]'):
+        need(domain==V5 and b==receipt['parentRootReceiptSha256'] and receipt['oldBaselineSeedSha256']==receipt['oldBaselineSha256'])
+        return None,None
+    need(b!=receipt['parentRootReceiptSha256']);return a,b
 def main():
     need(sys.flags.isolated and sys.dont_write_bytecode and len(sys.argv)==2 and sys.argv[1] in ('root','transport') and pathlib.Path(__file__).resolve()==CODE/'independent_recovery_entry_v1.py')
     public=decode0(read0(CONFIG/'transport-profile.json',0,0o444,8192))
@@ -70,9 +83,10 @@ def main():
     else:
         from repeated_recovery_v3 import ROOT_PROTOCOL,signed
         from normal_prior_restore_v4 import ROOT_PROTOCOL as V4_ROOT
+        from healthy_checkpoint_v5 import ROOT_PROTOCOL as V5_ROOT
         current=decode(read0(NORMAL/'prior-recovery.json',0,0o400,131072),131072)
-        root_raw=current['rootReceiptEnvelope'].encode('ascii');domain=decode(decode(root_raw)['payload'].encode('ascii'))['protocol'];require(domain in (ROOT_PROTOCOL,V4_ROOT),'independent-normal-transition-domain');rr=signed(root_raw,domain,normal_root)
-        require(rr['oldProfileSha256']==p['profileSha256'] and rr['parentRootReceiptSha256']==p['parentRootReceiptSha256'] and rr['newProfileSha256']==sha(normal) and rr['newCodeManifestSha256']==sha(nm) and parent['rootReceiptSha256']==sha(current['rootReceiptEnvelope'].encode('ascii')),'independent-normal-transition-parent')
+        root_raw=current['rootReceiptEnvelope'].encode('ascii');domain=decode(decode(root_raw)['payload'].encode('ascii'))['protocol'];require(domain in (ROOT_PROTOCOL,V4_ROOT,V5_ROOT),'independent-normal-transition-domain');rr=signed(root_raw,domain,normal_root)
+        require(rr['oldProfileSha256']==p['profileSha256'] and rr['parentRootReceiptSha256']==p['parentRootReceiptSha256'] and rr['newProfileSha256']==sha(normal) and rr['normalCodeManifestSha256' if domain==V5_ROOT else 'newCodeManifestSha256']==sha(nm) and parent['rootReceiptSha256']==sha(current['rootReceiptEnvelope'].encode('ascii')),'independent-normal-transition-parent')
     config=read0(NORMAL/'host-profile.json',0,0o400);require(sha(config)==np['hostProfileSha256'],'independent-host-profile')
     mod=module_from(NORMAL/'admitted_host_v2.py',np['evidenceSha256'],'independent_recovery_host');host=mod.Host(NORMAL,np,decode(config));host.check_code()
     site=pinned_ed25519_verifier(p['siteSPKI'],p['sitePin'])
@@ -80,8 +94,25 @@ def main():
     def verify_root(b,s):
         try:key.public_key().verify(s,b);return True
         except Exception:return False
-    j=Journal(BASE/'journal');normal_j=Journal(NORMAL/'journal')
-    lineage=None;lineage_sha=None;normal_prior=None
+    from independent_epoch_journal_v1 import open_epoch,prior_for_resume
+    j=open_epoch(BASE,p['profileSha256'],p['parentRootReceiptSha256'],p['codeManifestSha256'],previous=public.get('previousProfileSha256'),activation=parent['activationCompleteSha256'] if not changed and public.get('previousProfileSha256') else None)
+    # A prior epoch remains read-only for exact durable resume re-emission,
+    # even after both independent configs switched. Normal new jobs always
+    # use the new profile journal and never scan older receipt histories.
+    from release_transport import read as mailbox_read
+    uid=pwd.getpwnam('odisseu-recovery-v1-transport').pw_uid;require(uid>0,'independent-transport-uid')
+    old_pending=list(IN.iterdir());require(len(old_pending)<=1,'independent-root-mailbox-ambiguous')
+    if not changed and public.get('previousProfileSha256') and old_pending and old_pending[0].name.startswith(('resume-','checkpoint-resume-')):
+        pending_raw=mailbox_read(old_pending[0],(uid,),(0o600,),65536);pb=decode(decode(pending_raw)['payload'].encode('ascii'))
+        if pb.get('oldProfileSha256')==public['previousProfileSha256']:
+            g=decode(read0(NORMAL/'prior-recovery.json',0,0o400,131072),131072);rr=decode(decode(g['rootReceiptEnvelope'].encode('ascii'))['payload'].encode('ascii'))
+            require(rr['oldProfileSha256']==public['previousProfileSha256'] and rr['newProfileSha256']==p['profileSha256'],'independent-epoch-current-transition')
+            j=prior_for_resume(BASE,p['profileSha256'],public['previousProfileSha256'],p['codeManifestSha256'],parent['rootReceiptSha256'],rr['parentRootReceiptSha256'],pending_raw,site)
+    normal_j=Journal(NORMAL/'journal')
+    lineage=None;lineage_sha=None;normal_prior=None;active=None;checkpoint_transition=False
+    if changed:
+        checkpoint_transition=domain==V5_ROOT
+        lineage_sha,normal_prior=transition_lineage(rr,domain)
     if not changed:
         from normal_release_lineage_v4 import verify_chain,advance_event
         with normal_j.lock():
@@ -97,6 +128,21 @@ def main():
     enrollment=Enrollment(p['profileSha256'],p['parentRootReceiptSha256'],p['codeManifestSha256'],lineage_sha,normal_prior)
     uid=pwd.getpwnam('odisseu-recovery-v1-transport').pw_uid;require(uid>0,'independent-transport-uid')
     observer=lambda q,f,c:observe(host,q,f,c)
+    # Expired exact owner phase: independently prove no durable claim;
+    # never dispatch an expired ticket to a mutating adapter.
+    from independent_recovery_unclaimed_v1 import pending_unclaimed,cycle as unclaimed_cycle
+    rows=list(IN.iterdir());require(len(rows)<=1,'independent-root-mailbox-ambiguous')
+    if rows:
+        from release_transport import read as mailbox_read
+        raw_ticket=mailbox_read(rows[0],(uid,),(0o600,),65536)
+        if pending_unclaimed(j,raw_ticket,clock):
+            from independent_recovery_v3_adapter import unclaimed_normal
+            from independent_recovery_resume_adapter_v1 import ResumeAdapter
+            from independent_recovery_machine_v1 import envelope
+            from independent_recovery_root_v1 import emit
+            public={'profileSha256':enrollment.profile_sha,'codeManifestSha256':enrollment.manifest_sha,'releaseAuthority':False}
+            emit(OUT,'heartbeat-root',envelope('heartbeat-root',{'kind':'recovery-root-heartbeat-v1',**public,'parentRootReceiptSha256':enrollment.parent_root_sha,**({'normalLineageSha256':enrollment.normal_lineage_sha,'normalPriorReleaseReceiptSha256':enrollment.normal_prior_sha} if enrollment.normal_lineage_sha else {})},key,clock()))
+            print(unclaimed_cycle(j,normal_j,enrollment,raw_ticket,key,site,verify_root,normal_site,normal_root,observer,ResumeAdapter(normal_site,normal_root),clock,OUT,unclaimed_normal),flush=True);return
     if p['mode']=='diagnosis-only':
         print(cycle(j,normal_j,enrollment,site,key,verify_root,observer,IN,OUT,transport_uid=uid,clock=clock),flush=True);return
     from independent_recovery_restore_v1 import FixedRestore
@@ -104,16 +150,21 @@ def main():
     if p['mode']=='diagnosis-and-prior-restore':
         print(cycle(j,normal_j,enrollment,site,key,verify_root,observer,IN,OUT,transport_uid=uid,clock=clock,restore_adapter=restore_adapter),flush=True);return
     from independent_recovery_web_v1 import cycle as web_cycle
-    from independent_recovery_v3_adapter import prior_review,stage,activate
+    from independent_recovery_v3_adapter import prior_review,stage,activate,recover_receipt
     from independent_recovery_resume_adapter_v1 import ResumeAdapter
+    from healthy_checkpoint_v5 import PROTOCOL as V5
     from repeated_recovery_v3 import PROTOCOL as V3
     from normal_prior_restore_v4 import PROTOCOL as V4
     from recovery_bootstrap_v4 import PROTOCOL as BOOT
     from prior_restore_reconciliation_v2 import PROTOCOL as V2,signed
     record=decode(read0(NORMAL/'prior-recovery.json',0,0o400,131072),131072)
     approval_raw=record['approvalEnvelope'].encode('ascii');owner=decode(decode(approval_raw)['payload'].encode('ascii'))
-    require(owner['protocol'] in (V2,V3,V4,BOOT) and signed(approval_raw,owner['protocol'],normal_site)==owner,'independent-reviewed-source')
-    print(web_cycle(j,normal_j,enrollment,site,key,verify_root,observer,restore_adapter,IN,OUT,transport_uid=uid,clock=clock,normal_profile=sha(normal),normal_manifest=sha(nm),normal_builder=np['builderTreeSha'],normal_source=owner['reviewedSourceSha'],parent_activation=parent['activationCompleteSha256'],normal_site=normal_site,normal_root=normal_root,review_call=lambda source:prior_review(source,normal=bool(lineage and lineage['edges'])),stage_call=stage,activate_call=activate,resume_adapter=ResumeAdapter(normal_site,normal_root)),flush=True)
+    require(owner['protocol'] in (V2,V3,V4,BOOT,V5) and signed(approval_raw,owner['protocol'],normal_site)==owner,'independent-reviewed-source')
+    pending_checkpoint=any(f.name.startswith(('checkpoint-stage-','checkpoint-complete-','checkpoint-resume-')) for f in IN.iterdir())
+    if pending_checkpoint or checkpoint_transition or (not changed and active is None and (len(lineage['edges'])>=8 or parent['depth']>=7)):
+        from independent_healthy_checkpoint_v5 import cycle as checkpoint_cycle
+        print(checkpoint_cycle(j,enrollment,key,site,normal_site,normal_root,IN,OUT,transport_uid=uid,clock=clock,normal_profile=sha(normal),resume_adapter=ResumeAdapter(normal_site,normal_root)),flush=True);return
+    print(web_cycle(j,normal_j,enrollment,site,key,verify_root,observer,restore_adapter,IN,OUT,transport_uid=uid,clock=clock,normal_profile=sha(normal),normal_manifest=sha(nm),normal_builder=np['builderTreeSha'],normal_source=owner['reviewedSourceSha'],parent_activation=parent['activationCompleteSha256'],normal_site=normal_site,normal_root=normal_root,review_call=lambda source:prior_review(source,normal=bool(lineage and lineage['edges'])),stage_call=stage,activate_call=activate,resume_adapter=ResumeAdapter(normal_site,normal_root),receipt_recover=recover_receipt),flush=True)
 if __name__=='__main__':
     try:main()
     except Exception as exc:print('INDEPENDENT_RECOVERY_REFUSED_PRESERVED',type(exc).__name__,flush=True);raise SystemExit(2)

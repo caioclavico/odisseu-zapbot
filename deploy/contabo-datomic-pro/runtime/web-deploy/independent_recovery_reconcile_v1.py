@@ -38,7 +38,7 @@ def review_ready(recovery,restore_ticket,restore_receipt_sha,verify_independent_
         j._write(name+'-complete.json',data,exclusive=True)
         return data
 
-def phase(recovery,owner_envelope,verify_normal_site,verify_normal_root,*,restore_ticket,review_sha,profile_sha,manifest_sha,clock,stage_call,activate_call):
+def phase(recovery,owner_envelope,verify_normal_site,verify_normal_root,*,restore_ticket,review_sha,profile_sha,manifest_sha,clock,stage_call,activate_call,receipt_recover=None):
     """Bridge exact V3 owner phase to fixed root entry. Original nested
     normal root signature retained. Do not retry after an orphan intent.
     """
@@ -57,18 +57,22 @@ def phase(recovery,owner_envelope,verify_normal_site,verify_normal_root,*,restor
             data=j._checked(name+'-terminal.json');i=j._checked(name+'-intent.json')
             require(i['ownerEnvelopeSha256']==owner_sha and data['reviewRequestSha256']==review_sha,'recovery-bridge-resend')
             return data
-        require(not os.path.lexists(j.path/(name+'-intent.json')),'recovery-bridge-orphan')
+        prior_intent=j._checked(name+'-intent.json') if os.path.lexists(j.path/(name+'-intent.json')) else None
+        if prior_intent is not None:require(receipt_recover is not None and prior_intent['ownerEnvelopeSha256']==owner_sha and prior_intent['reviewRequestSha256']==review_sha and prior_intent['restoreTicket']==restore_ticket and prior_intent['ticket']==ticket,'recovery-bridge-orphan')
+        now=prior_intent['claimedAt'] if prior_intent is not None else clock()
         if stage:
-            require((v4.approval if normal else v3_approval)(owner_envelope,verify_normal_site,clock())==p,'recovery-bridge-approval-shape')
+            require((v4.approval if normal else v3_approval)(owner_envelope,verify_normal_site,now)==p,'recovery-bridge-approval-shape')
             require(p['action']=='reconcile-prior-restored' and all(p[k]==req[k] for k in request_fields),'recovery-bridge-owner-review')
         else:
             previous=j._checked('v3-stage-'+ticket+'-terminal.json')
             root=previous['rootReceiptEnvelope'].encode('ascii')
             root_body=signed(root,root_domain,verify_normal_root)
             require(fields(p,ack_fields) and hashes(p) and root_body['claimedAt']<=p['approvedAt'] and previous['reviewRequestSha256']==review_sha and p['action']=='activate-recovered-profile' and p['rootReceiptSha256']==sha(root) and p['oldProfileSha256']==profile_sha==req['profileSha256'] and all(p[k]==req[k] for k in ('newProfileSha256','newEvidenceSha256','newBaselineSha256','newCodeManifestSha256','parentRootReceiptSha256')),'recovery-bridge-owner-ack')
-        now=clock();require(type(now) is int and type(p['approvedAt']) is int and type(p['expiresAt']) is int and p['approvedAt']<=now<p['expiresAt']<=p['approvedAt']+1800,'recovery-bridge-expired')
-        j._write(name+'-intent.json',{'ownerEnvelopeSha256':owner_sha,'reviewRequestSha256':review_sha,'restoreTicket':restore_ticket,'ticket':ticket,'releaseAuthority':False},exclusive=True)
-        result=(stage_call if stage else activate_call)(review_sha,ticket,owner_envelope)
+        require(type(now) is int and type(p['approvedAt']) is int and type(p['expiresAt']) is int and p['approvedAt']<=now<p['expiresAt']<=p['approvedAt']+1800,'recovery-bridge-expired')
+        if prior_intent is None:
+            j._write(name+'-intent.json',{'ownerEnvelopeSha256':owner_sha,'reviewRequestSha256':review_sha,'restoreTicket':restore_ticket,'ticket':ticket,'claimedAt':now,'releaseAuthority':False},exclusive=True)
+            result=(stage_call if stage else activate_call)(review_sha,ticket,owner_envelope)
+        else:result=receipt_recover(review_sha,ticket,owner_envelope,'stage' if stage else 'complete')
         # Fixed normal root helper returns original signed nested envelope and
         # exact public baseline; outer independent machine wrapper added later.
         data={'kind':'recovery-root-v3-'+verb+'-v1','profileSha256':profile_sha,'codeManifestSha256':manifest_sha,'reviewRequestSha256':review_sha,'ticket':ticket,'releaseAuthority':False}
@@ -80,7 +84,7 @@ def phase(recovery,owner_envelope,verify_normal_site,verify_normal_root,*,restor
         else:
             require(fields(result,{'completionEnvelope'}),'recovery-bridge-complete-result')
             comp=signed(result['completionEnvelope'].encode('ascii'),complete_domain,verify_normal_root)
-            require(fields(comp,complete_fields) and hashes(comp) and comp['kind']==('root-prior-recovery-activated-no-release-v4' if normal else 'root-prior-recovery-activated-no-release-v3') and comp['oldProfileSha256']==profile_sha and p['approvedAt']<=comp['claimedAt']<p['expiresAt'] and comp['parentActivationCompleteSha256']==req['parentActivationCompleteSha256'] and comp['ticket']==ticket and comp['rootReceiptSha256']==p['rootReceiptSha256'] and comp['ackSha256']==owner_sha and comp['releaseAuthority'] is False and all(comp[k]==req[k] for k in ('newProfileSha256','newCodeManifestSha256','parentRootReceiptSha256','newBaselineSha256')),'recovery-bridge-root-complete')
+            require(fields(comp,complete_fields) and hashes(comp) and comp['kind']==('root-prior-recovery-activated-no-release-v4' if normal else 'root-prior-recovery-activated-no-release-v3') and comp['oldProfileSha256']==profile_sha and p['approvedAt']<=comp['claimedAt']<p['expiresAt'] and comp['parentActivationCompleteSha256']==req['parentActivationCompleteSha256'] and comp['ticket']==ticket and comp['rootReceiptSha256']==p['rootReceiptSha256'] and comp['ackSha256']==owner_sha and comp['releaseAuthority'] is False and all(comp[k]==req[k] for k in ('newProfileSha256','newCodeManifestSha256','parentRootReceiptSha256','newBaselineSha256')) and (not normal or all(comp[k]==req[k] for k in v4.NORMAL_FIELDS)),'recovery-bridge-root-complete')
         data.update(result);j._write(name+'-terminal.json',data,exclusive=True)
         return data
 
@@ -105,19 +109,22 @@ def resume(recovery,raw,verify_independent_site,verify_normal_root,*,old_profile
             d=j._checked(name+'-terminal.json');i=j._checked(name+'-intent.json')
             require(d['approvalSha256']==i['approvalSha256']==approval_sha,'recovery-resume-resend')
             return d
-        require(not os.path.lexists(j.path/(name+'-intent.json')),'recovery-resume-orphan')
+        prior_intent=j._checked(name+'-intent.json') if os.path.lexists(j.path/(name+'-intent.json')) else None
+        if prior_intent is not None:require(prior_intent['approval']==p and prior_intent['approvalSha256']==approval_sha,'recovery-resume-orphan')
         review=j._checked('review-'+p['restoreTicket']+'-complete.json');req=decode(review['reviewRequest'].encode('ascii'))
         stage=j._checked('v3-stage-'+p['v3Ticket']+'-terminal.json');complete=j._checked('v3-complete-'+p['v3Ticket']+'-terminal.json')
         root=stage['rootReceiptEnvelope'].encode('ascii');comp=complete['completionEnvelope'].encode('ascii')
         normal='normalLineageSha256' in req;rr=signed(root,v4.ROOT_PROTOCOL if normal else V3_ROOT,verify_normal_root);cc=signed(comp,v4.COMPLETE_PROTOCOL if normal else V3_COMPLETE,verify_normal_root)
         require(review['reviewRequestSha256']==stage['reviewRequestSha256']==complete['reviewRequestSha256']==p['reviewRequestSha256'] and req['profileSha256']==old_profile and req['newProfileSha256']==p['newProfileSha256'] and req['newCodeManifestSha256']==p['normalCodeManifestSha256'] and req['newBaselineSha256']==p['newBaselineSha256'] and req['newBuilderTreeSha']==p['newBuilderTreeSha'] and sha(root)==p['rootReceiptSha256']==cc['rootReceiptSha256'] and sha(comp)==p['activationCompleteSha256'] and cc['ackSha256']==p['ackSha256'] and rr['ticket']==cc['ticket']==p['v3Ticket'] and cc['releaseAuthority'] is False and rr['releaseAuthority'] is False,'recovery-resume-lineage')
-        require(verify_current(p,rr,cc) is True,'recovery-resume-current')
-        at=clock();require(type(at) is int and p['approvedAt']<=at<p['expiresAt'],'recovery-resume-expired')
+        at=prior_intent['claimedAt'] if prior_intent is not None else clock();require(type(at) is int and p['approvedAt']<=at<p['expiresAt'],'recovery-resume-expired')
         previous=[x for x in j.path.glob('resume-*-intent.json') if matches(TICKET,x.name.removeprefix('resume-').removesuffix('-intent.json'))]
         for prev in previous:
+            if prev.name==name+'-intent.json':continue
             i=j._checked(prev.name);require(i['approval']['v3Ticket']!=p['v3Ticket'] and os.path.lexists(j.path/prev.name.replace('-intent.json','-terminal.json')),'recovery-resume-attempt-preserved')
-        j._write(name+'-intent.json',{'approval':p,'approvalSha256':approval_sha,'claimedAt':at,'releaseAuthority':False},exclusive=True)
-        repin_and_start(p,rr,cc)
+        if prior_intent is None:
+            require(verify_current(p,rr,cc) is True,'recovery-resume-current')
+            j._write(name+'-intent.json',{'approval':p,'approvalSha256':approval_sha,'claimedAt':at,'releaseAuthority':False},exclusive=True)
+            repin_and_start(p,rr,cc)
         require(verify_new(p,rr,cc) is True,'recovery-resume-readback')
         finished=clock();require(type(finished) is int and finished>=at,'recovery-resume-clock')
         d={'kind':'recovery-root-resume-v1','profileSha256':p['newProfileSha256'],'oldProfileSha256':old_profile,'codeManifestSha256':manifest_sha,'ticket':p['ticket'],'v3Ticket':p['v3Ticket'],'restoreTicket':p['restoreTicket'],'reviewRequestSha256':p['reviewRequestSha256'],'rootReceiptSha256':p['rootReceiptSha256'],'activationCompleteSha256':p['activationCompleteSha256'],'approvalSha256':approval_sha,'claimedAt':at,'finishedAt':finished,'state':'executor-resumed-no-release','releaseAuthority':False}

@@ -156,3 +156,60 @@ while a separate normal fixture timer is stopped. Synthetic tests are
 not a substitute for a disposable physical Docker topology exercise;
 that, exact package/provenance review and owner-approved one-time
 installation are required before declaring operational web recovery.
+
+## Healthy checkpoint V5, no recurring Mac
+
+Exactly eight completed normal releases or an ancestor-segment depth
+of seven triggers a distinct healthy checkpoint review. The Site blocks
+another Prepare until the root signs a complete checkpoint with the
+same prior identity, normal and independent code manifests, builder and
+public baseline bytes (except authenticated profile field), same keys,
+and independently verified successful normal lineage. A distinct
+owner approval and activation acknowledgment bind the exact public
+review. The old epoch, including every successful release and baseline
+rotation, is archived with its original bytes. No failed-release or
+candidate receipt is invented. Existing physical holders remain READY.
+The signed checkpoint commits the digest of the verified oldest-to-newest
+ancestor segment; future verification begins at this authenticated
+checkpoint while original archived records remain immutable.
+
+The normal-advance transport alone allows a bounded 131072-byte packet
+(8 synthetic signed edges measure over 65536); all other independent
+routes keep 65536 bytes. The new authenticated profile starts a fresh
+normal lineage. CI must exercise V5 signed archive, actual web mailbox
+including exact normal-root signatures, new-profile resumption, and
+actual Linux systemd fixture. A separately opt-in disposable CI Docker
+fixture creates eight real synthetic containers, refuses observed
+physical drift, restores the same six application holders with two
+data holders unchanged, and preserves synthetic data and receipt
+idempotency. It does not simulate Datomic, real WhatsApp, source witness
+or the full production FixedRestore adapter; those remain explicit
+operational rehearsal boundaries. Unknown or partially mutated physical
+authority fails preserved and requires emergency reconciliation, not
+blind automatic retry. Routine exact frozen writer-drained recovery
+uses only typed owner-approved web phases.
+
+### Expired unclaimed phases and independent history
+
+All ordinary diagnosis/restore/review/ACK/resume authorizations and V5
+stage/ACK/resume authorizations may expire while unclaimed. The typed
+transport can deliver the exact expired signed envelope for **read-only**
+absence proof only. The independently signed root event binds the old
+owner envelope digest, failure/review/root/activation pins, observed
+expiry and exact absence of durable independent and normal claims.
+Only a later explicit owner approval may renew the phase. No claimed
+or partially mutated phase is reissued. A durable original normal root
+receipt lost at the independent bridge can be recovered by re-reading
+that exact signed result, never repeating the root mutation; an interrupted
+resume can complete its receipt only after exact current configuration
+and active timers are independently reverified. Mixed state refuses.
+
+Independent journal directories are scoped to the authenticated normal
+profile. Every historical directory remains on disk with its immutable
+signed anchor and receipts; a subsequent profile never scans all
+historical jobs. Only an exact signed immediate-predecessor resume with
+an existing durable intent may read its prior journal to re-emit the
+original result. A new journal is created before authorized config
+repin, only after verified root completion and owner resume. The normal
+root independently enforces the eight-release and seven-ancestor prepare
+gates, even if a valid Site prepare ticket is queued.

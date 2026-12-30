@@ -107,7 +107,7 @@ def review(source):
            'initialStatus':'NODE_SUCCESSOR_READMITTED_NO_RELEASE','initialExporterSha256':r['telemetry-complete']['exporterSha256']})
         ev=get_source(api,source,'/'.join(BUILDER_PATH)+'/admitted_host_v2.py')
         recovery_sha=recovery_digest(raw)
-        new={**{k:v for k,v in old.items() if k not in ('normalLineageSha256','normalPriorReleaseReceiptSha256','oldBaselineSeedSha256','bootstrapEvidenceSha256','independentCodeManifestSha256')},'recoveryProtocol':'v3','parentRootReceiptSha256':authority['rootReceiptSha256'],'parentActivationCompleteSha256':authority['activationCompleteSha256'],'priorRestoreEvidenceSha256':recovery_sha,'evidenceSha256':sha(ev),'hostProfileSha256':sha(newhost),
+        new={**{k:v for k,v in old.items() if k not in ('normalLineageSha256','normalPriorReleaseReceiptSha256','oldBaselineSeedSha256','bootstrapEvidenceSha256','independentCodeManifestSha256','ancestorEvidenceSha256')},'recoveryProtocol':'v3','parentRootReceiptSha256':authority['rootReceiptSha256'],'parentActivationCompleteSha256':authority['activationCompleteSha256'],'priorRestoreEvidenceSha256':recovery_sha,'evidenceSha256':sha(ev),'hostProfileSha256':sha(newhost),
              'builderTreeSha':tree,'workflowSha256':sha(get_source(api,source,WORKFLOW))};nr=canonical(new)
         ob=read(BASE/'public-baseline.json');baseline,policy=verify_enrollment(ob,pubkey,pubpin)
         nb=canonical(_signed(ENROLLMENT,{**baseline,'profileSha256':sha(nr)},bkey.sign,pubkey,pubpin))

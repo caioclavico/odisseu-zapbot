@@ -30,3 +30,7 @@ jobs:
       - name: Verify actual independent recovery with normal timer stopped (isolated fixture, no deploy)
         run: |
           sudo env ODISSEU_RUN_SYSTEMD_FIXTURE=1 /usr/bin/python3 -B -m unittest discover -s deploy/contabo-datomic-pro/runtime/web-deploy -p 'test_systemd_independent_recovery_v1.py' -v
+      - name: Rehearse actual disposable Docker same-holder recovery (no production)
+        run: |
+          docker pull busybox:1.36.1
+          env CI=true ODISSEU_INDEPENDENT_DOCKER_FIXTURE=1 /usr/bin/python3 -B -m unittest discover -s deploy/contabo-datomic-pro/runtime/web-deploy -p 'test_independent_recovery_docker_v1.py' -v
