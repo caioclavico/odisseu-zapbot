@@ -13,7 +13,7 @@ UNITS=('odisseu-release-v2-root.service','odisseu-release-v2-root.timer',
        'odisseu-release-v2-transport.service','odisseu-release-v2-transport.timer')
 # Explicit public source inventory, not directory wildcard input.
 CODE=('entry_v2.py','machine_v2.py','transport_v2.py','root_service_v2.py','node_runtime_v2.py',
-      'candidate_pipeline_v2.py','candidate_builder.py','node_patch.py','node_successor_v2.py',
+      'candidate_pipeline_v2.py','candidate_abandon_v2.py','recovery_code_v2.py','recovery_host_v2.py','prior_restore_activation_v2.py','prior_restore_reconciliation_v2.py','candidate_builder.py','node_patch.py','node_successor_v2.py',
       'node_proofs_v2.py','node_phases_v2.py','node_readmit_staged_v2.py','root_node_controls_v2.py','observation_window_v2.py',
       'stage_code_v2.py','claim_promotion_v2.py','local_release_phases.py','production_guard.py',
       'proof_operations.py','preparation_bridge.py','phase_journal.py','plan_contract.py',

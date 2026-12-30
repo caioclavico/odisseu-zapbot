@@ -55,6 +55,9 @@ class TrustedPipeline:
     # Verify a concrete root plan and terminal receipts, including the local
     # prepared candidate identity. No cleanup if the live runtime drifted.
     verify_consumed: Callable
+    # Required only after an explicit abandoned generation; fixed independent
+    # GitHub exact artifact/run reader, never ticket-selected.
+    verify_abandoned_successor: Callable = None
 
 class CandidatePipeline:
     def __init__(self,journal:Journal,profile:LocalProfile,adapter:TrustedPipeline,verify_site):
@@ -100,11 +103,13 @@ class CandidatePipeline:
             require(type(artifact) is bytes and len(artifact)==q['artifactSize'] and
                     sha(artifact)==q['artifactSha256'],'pipeline-artifact-pin')
             require(not os.path.lexists(j.path/ACTIVE),'pipeline-unresolved')
+            from candidate_abandon_v2 import abandoned_claims
+            abandoned=abandoned_claims(j,q,self.adapter.verify_abandoned_successor)
             # Check all former claims have an auditable corresponding history.
             for p in j.path.iterdir():
                 if re.fullmatch(r'candidate-ticket-[a-f0-9]{48}\.json',p.name):
                     old=j._checked(p.name)
-                    require((j.path/('candidate-consumed-'+old['ticket']+'.json')).exists(),
+                    require(old['ticket'] in abandoned or (j.path/('candidate-consumed-'+old['ticket']+'.json')).exists(),
                             'pipeline-orphan-claim')
             before=self._live()
             require(tuple(map(int,q['version'][1:].split('.'))) >

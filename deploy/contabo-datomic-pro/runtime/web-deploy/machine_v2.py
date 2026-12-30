@@ -3,11 +3,11 @@ import base64,secrets,re,time
 from plan_contract import canonical,decode,require,matches,TICKET,HEX64
 PREFIX='/api/contabo/v2/'
 PROTOCOL='odisseu-contabo-release-machine-v1'
-POLL={'prepare/poll':'prepare-poll','proofs/poll':'proof-poll','release/poll':'release-poll','prepare/artifact':'prepare-artifact'}
+POLL={'prepare/poll':'prepare-poll','proofs/poll':'proof-poll','release/poll':'release-poll','prepare/artifact':'prepare-artifact','release/abandon-poll':'abandon-poll'}
 ROOT={'prepare/progress':'root-prep-progress','prepare/receipt':'root-prep-receipt-v2',
       'proofs/progress':'root-proof-progress-v2','proofs/receipt':'root-proof-receipt-v2',
       'release/progress':'root-release-progress','release/receipt':'root-receipt',
-      'release/readiness':'root-readiness-v2','release/genesis':'root-genesis-v2','release/baseline':'root-baseline-rotation-v2','release/heartbeat':'root-v2-heartbeat'}
+      'release/readiness':'root-readiness-v2','release/genesis':'root-genesis-v2','release/recovered-genesis':'root-recovered-genesis-v2','release/prior-recovery-stage':'root-prior-recovery-stage-v2','release/prior-recovery-complete':'root-prior-recovery-complete-v2','release/baseline':'root-baseline-rotation-v2','release/heartbeat':'root-v2-heartbeat','release/abandon-complete':'root-candidate-abandoned-v2'}
 ALL={**POLL,**ROOT}
 MAX=131072
 ARTIFACT_MAX=16*1024*1024

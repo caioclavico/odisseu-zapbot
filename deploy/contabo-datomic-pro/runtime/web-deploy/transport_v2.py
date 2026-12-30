@@ -25,7 +25,7 @@ def send(route,body,token):
         return r.status,json.loads(raw)
 
 def atomic(directory,name,raw,owner,mode=0o600):
-    allowed={'prepare-ticket.json','proofs-ticket.json','release-ticket.json','prepare-artifact.zip','profile.json','proofs-receipt-ack.json'}
+    allowed={'prepare-ticket.json','proofs-ticket.json','release-ticket.json','prepare-artifact.zip','profile.json','proofs-receipt-ack.json','abandon-ticket.json'}
     require(name in allowed and type(raw) is bytes and 0<len(raw)<=(ARTIFACT_MAX if name.endswith('.zip') else MAX),'v2-inbox-name')
     st=directory.lstat();require(directory.resolve()==directory and stat.S_ISDIR(st.st_mode) and st.st_uid==owner and stat.S_IMODE(st.st_mode)==0o700,'v2-inbox-directory')
     fd,tmp=tempfile.mkstemp(prefix='.opaque-',dir=directory)
@@ -49,7 +49,7 @@ def cycle(key,token,profile_sha,out,inbox,*,clock=lambda:int(time.time()),http=s
     require(matches(HEX64,profile_sha),'v2-transport-profile')
     # Progress is optional. Terminal proof always precedes readiness. A stale
     # signed envelope cannot be refreshed by this unprivileged process.
-    ordered=('prepare/progress','prepare/receipt','proofs/progress','proofs/receipt','release/progress','release/receipt','release/readiness','release/genesis','release/heartbeat','release/baseline')
+    ordered=('prepare/progress','prepare/receipt','proofs/progress','proofs/receipt','release/progress','release/receipt','release/readiness','release/genesis','release/recovered-genesis','release/heartbeat','release/baseline','release/abandon-complete')
     for route in ordered:
         try:
             raw=read(out/filename(route),(root_uid,),(0o444,),MAX)
@@ -64,6 +64,19 @@ def cycle(key,token,profile_sha,out,inbox,*,clock=lambda:int(time.time()),http=s
         if route=='proofs/receipt' and status==200 and response=={'state':'receipt-recorded'}:
             e=decode(raw,MAX);d=decode(e['data'].encode('ascii'),MAX)
             if d['state']=='completed-no-release':atomic(inbox,'proofs-receipt-ack.json',canonical({'ticket':d['ticket'],'receiptSha256':d['receiptSha256'],'at':e['at']}),owner_uid)
+    route='release/abandon-poll'
+    status,r=http(route,envelope(route,{'kind':'abandon-poll','profileSha256':profile_sha},key,clock()),token)
+    if status!=503:
+        require(status==200 and fields(r,{'state','envelope'}) and r['state']=='abandon-poll','v2-abandon-poll')
+        if r['envelope'] is not None:
+            b=r['envelope'].encode('ascii');e=decode(b,16384)
+            require(fields(e,{'payload','signature'}) and type(e['signature']) is str and
+                re.fullmatch(r'[A-Za-z0-9+/]{86}==',e['signature']),'v2-abandon-opaque-envelope')
+            p=decode(e['payload'].encode('ascii'),8192)
+            require(p['action']=='abandon' and matches(TICKET,p['ticket']) and
+                p['profileSha256']==profile_sha and p['releaseAuthority'] is False and
+                type(p['expiresAt']) is int and clock()<p['expiresAt'],'v2-abandon-opaque-ticket')
+            atomic(inbox,'abandon-ticket.json',b,owner_uid)
     for kind,action,state in (('prepare','prepare','prepare-poll'),('proofs','prove','proof-poll'),('release','publish','sealed-poll')):
         route=kind+'/poll'
         status,r=http(route,envelope(route,{'kind':POLL[route],'profileSha256':profile_sha},key,clock()),token)
