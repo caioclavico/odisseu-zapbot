@@ -76,7 +76,7 @@ def review(source,site_spki,site_pin,token_envelope):
         require(not {p['independentRootKeySha256'],p['independentTransportKeySha256'],site_pin}&{old['siteKeySha256'],pub(root)[1],bpin},'bootstrap-separate-trust')
         n={**old,'recoveryProtocol':'v4-bootstrap','parentRootReceiptSha256':a['rootReceiptSha256'],'parentActivationCompleteSha256':a['activationCompleteSha256'],'bootstrapEvidenceSha256':sha(canonical({'physicalEvidenceSha256':st,'unitHashes':{k:sha(v) for k,v in units.items()},'reviewedSourceSha':source,'independentCodeManifestSha256':sha(im)})),'independentCodeManifestSha256':sha(im),'builderTreeSha':tree,'workflowSha256':sha(wf),'evidenceSha256':sha(ev)}
         nr=canonical(n);p['newProfileSha256']=sha(nr);nb=canonical(_signed(ENROLLMENT,{**b,'profileSha256':sha(nr)},key('baseline-signing.der').sign,bp,bpin));p['newBaselineSha256']=sha(nb)
-        p['newEvidenceSha256']=reenrollment_evidence(p,st,oldraw,nr,hc,hc,ob,nb,om,nm,ev,bp,bpin,lambda *x:True,slot_reader(h,live));verify_request(p)
+        p['newEvidenceSha256']=reenrollment_evidence(p,st,oldraw,nr,hc,hc,ob,nb,om,nm,ev,bp,bpin,lambda q,n,m:q['reviewedSourceSha']==source and n['builderTreeSha']==tree and m==nm,slot_reader(h,live));verify_request(p)
         request=sha(canonical(p));d=folder(request);nc=codefolder(request);require(not os.path.lexists(d) and not os.path.lexists(nc),'bootstrap-review-existing')
         d.mkdir(mode=0o700);sync(BASE);write_code(nc,normal,nm);write_code(d/'independent-code',indep,im);(d/'units').mkdir(mode=0o700)
         for k,v in units.items():exclusive(d/'units'/k,v,0o444)
@@ -92,13 +92,15 @@ def reviewed(q,p,s,h,oldraw,old,om,hc,a,bp,bpin):
     require(all(read(d/'units'/k,0o444,16384)==v for k,v in units.items()),'bootstrap-unit-reviewed-source')
     checked_token(IB,p,read(d/'token-envelope.bin',limit=4096));st,live=stable(h,a)
     require(nr['bootstrapEvidenceSha256']==sha(canonical({'physicalEvidenceSha256':st,'unitHashes':{k:sha(v) for k,v in units.items()},'reviewedSourceSha':p['reviewedSourceSha'],'independentCodeManifestSha256':sha(im)})),'bootstrap-unit-evidence')
-    return reenrollment_evidence(p,st,oldraw,s['new-profile.json'],hc,s['new-host-profile.json'],read(BASE/'public-baseline.json'),s['new-baseline.json'],om,nm,ev,bp,bpin,lambda *x:True,slot_reader(h,live)),units
+    return reenrollment_evidence(p,st,oldraw,s['new-profile.json'],hc,s['new-host-profile.json'],read(BASE/'public-baseline.json'),s['new-baseline.json'],om,nm,ev,bp,bpin,lambda q,n,m:q['reviewedSourceSha']==p['reviewedSourceSha'] and n['builderTreeSha']==tree and m==nm,slot_reader(h,live)),units
 def adjudicate(q,approval_sha):
     d=folder(q);raw=read(d/'owner-approval.json');require(sha(raw)==approval_sha,'bootstrap-approval-pin');oldraw,old,om,h,hc,a,vs,root,bp,bpin=current();p=approval(raw,vs,clock());s={n:read(d/n,limit=1024*1024) for n in STAGE_FIELDS}
     require(reviewed(q,p,s,h,oldraw,old,om,hc,a,bp,bpin)[0]==p['newEvidenceSha256'],'bootstrap-review-proven')
     # Only explicit owner approval authorizes stopping the otherwise healthy
     # normal deploy timers; never stop controller or runtime services.
-    with Journal(BASE/'journal').lock() as j:normal_empty(j)
+    with Journal(BASE/'journal').lock() as j:
+        normal_empty(j);claimed=clock();require(p['approvedAt']<=claimed<p['expiresAt'],'bootstrap-pause-expired')
+        exclusive(d/'bootstrap-pause.intent',canonical({'ticket':p['ticket'],'approvalSha256':sha(raw),'claimedAt':claimed,'oldProfileSha256':p['oldProfileSha256'],'priorIdentity':p['priorIdentity'],'normalTimers':list(TIMERS),'releaseAuthority':False}))
     subprocess.run(['/usr/bin/systemctl','stop',*TIMERS],check=True,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     for _ in range(60):
         try:require_idle(h);break
@@ -140,14 +142,21 @@ def resume(ticket,resume_raw):
     # Unit files are exact immutable reviewed bytes, not merely matching
     # service names. Normal service ExecStart/user remains bound to the
     # original fixed root and unprivileged transport executables.
-    from recovery_bootstrap_installer_v4 import UNITS
+    from recovery_bootstrap_installer_v4 import UNITS,IN as II,OUT as IO
     ap=signed(s['owner-approval.json'],PROTOCOL,vs);d=folder(sha(canonical({k:ap[k] for k in REQUEST})))
     for name in UNIT_NAMES:
         expected=read(d/'units'/name,0o444,16384)
         require(read(UNITS/name,0o644,16384)==expected,'bootstrap-resume-unit-bytes')
+        row=dict(x.split('=',1) for x in h.call(['/usr/bin/systemctl','show',name,'-p','FragmentPath','-p','DropInPaths','-p','ActiveState','-p','SubState','-p','MainPID','-p','ExecStart','-p','ExecStartPre','-p','ExecStartPost','-p','User','-p','Unit']).decode('ascii').splitlines())
+        require(row['FragmentPath']==str(UNITS/name) and row['DropInPaths']=='' and (row['ActiveState'],row['SubState']) in {('inactive','dead'),('failed','failed')},'bootstrap-independent-unit-state')
+        if name.endswith('.service'):
+            role='root' if name.endswith('-root.service') else 'transport'
+            require(row['MainPID']=='0' and row['ExecStartPre']==row['ExecStartPost']=='' and row['ExecStart'].count('argv[]=')==1 and re.search(r'argv\[\]=/usr/bin/python3 -I -B /opt/odisseu-independent-recovery-code-v1/independent_recovery_entry_v1.py '+role+r' ;',row['ExecStart']) and row['User']==('root' if role=='root' else 'odisseu-recovery-v1-transport'),'bootstrap-independent-unit-command')
+        else:require(row['ActiveState']=='inactive' and row['Unit']==name.removesuffix('.timer')+'.service','bootstrap-independent-timer-target')
+    require(not any(II.iterdir()) and not any(IO.iterdir()),'bootstrap-independent-mailbox')
     for name,role in zip(SERVICES,('root','transport')):
-        row=dict(x.split('=',1) for x in h.call(['/usr/bin/systemctl','show',name,'-p','ExecStart','-p','User']).decode('ascii').splitlines())
-        require(row['ExecStart'].count('argv[]=')==1 and re.search(r'argv\[\]=/usr/bin/python3 -I -B /opt/odisseu-contabo-release-code-v2/entry_v2.py '+role+r' ;',row['ExecStart']) and (row['User'] in ('','root') if role=='root' else row['User']=='odisseu-release-v2-transport'),'bootstrap-resume-normal-unit')
+        row=dict(x.split('=',1) for x in h.call(['/usr/bin/systemctl','show',name,'-p','ExecStart','-p','User','-p','DropInPaths','-p','ExecStartPre','-p','ExecStartPost']).decode('ascii').splitlines())
+        require(row['DropInPaths']==row['ExecStartPre']==row['ExecStartPost']=='' and row['ExecStart'].count('argv[]=')==1 and re.search(r'argv\[\]=/usr/bin/python3 -I -B /opt/odisseu-contabo-release-code-v2/entry_v2.py '+role+r' ;',row['ExecStart']) and (row['User'] in ('','root') if role=='root' else row['User']=='odisseu-release-v2-transport'),'bootstrap-resume-normal-unit')
     require(not any(IN.iterdir()) and not any(OUT.iterdir()),'bootstrap-resume-mailbox')
     with Journal(BASE/'journal').lock() as j:normal_empty(j)
     require(not os.path.lexists(t/'resume.intent'),'bootstrap-resume-existing')

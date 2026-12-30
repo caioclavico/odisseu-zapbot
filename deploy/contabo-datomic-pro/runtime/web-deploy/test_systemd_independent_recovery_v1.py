@@ -28,7 +28,7 @@ class IndependentSystemdRecovery(unittest.TestCase):
             out=run(['/usr/bin/systemd-run','--pipe','--wait','--collect','--unit='+name,
                 '--property=Type=exec','--property=User=root','--property=NoNewPrivileges=yes','--property=ProtectSystem=strict','--property=PrivateTmp=yes',
                 '/usr/bin/python3','-I','-B','-c',script,str(source)],timeout=120)
-            self.assertIn(b'Ran 15 tests',out);self.assertIn(b'OK',out)
+            self.assertIn(b'Ran 16 tests',out);self.assertIn(b'OK',out)
             self.assertEqual(state(normal+'.timer'),'inactive')
             print('ACTUAL_INDEPENDENT_RECOVERY_WITH_NORMAL_TIMER_STOPPED_PASS',flush=True)
         finally:

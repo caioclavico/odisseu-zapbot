@@ -52,8 +52,11 @@ def cycle(key,token,profile_sha,manifest_sha,outbox,inbox,*,clock,http=send,uid=
             d=parse(route,raw,clock())
         except (FileNotFoundError,ValueError):continue
         require(d.get('codeManifestSha256')==manifest_sha,'recovery-root-event-manifest')
-        if previous_profile is not None and d.get('profileSha256')==previous_profile:continue
-        require(d.get('profileSha256')==profile_sha,'recovery-root-event-profile')
+        # An immutable root-owned old epoch event may remain after multiple
+        # transitions; never forward it or let it block current heartbeat.
+        # Current-profile events must still satisfy all exact ACK checks.
+        require(matches(HEX64,d.get('profileSha256')),'recovery-root-event-profile')
+        if d['profileSha256']!=profile_sha:continue
         status,response=http(route,raw,token)
         require(status in (200,409,503),'recovery-forward-response')
         if route=='receipt' and status==200:

@@ -46,3 +46,15 @@ class TransportFixture(unittest.TestCase):
     self.root();self.transport(self.site);self.assertFalse(list(self.inbox.iterdir()))
     e=envelope('poll',{'kind':'recovery-poll-v1'},self.x.x.site,NOW)
     with self.assertRaises(Refused):parse('heartbeat-root',e,NOW,verify(self.x.x.root))
+
+ def test_multiple_previous_profile_root_events_never_forward(self):
+    from candidate_builder import exclusive
+    # Two generations old, not the immediate predecessor. Root owns the
+    # immutable event file; transport must not forward/delete or stall.
+    old=envelope('normal-advance',{'kind':'recovery-root-normal-advance-v1','profileSha256':H('0'),'codeManifestSha256':self.manifest,'releaseAuthority':False},self.x.x.root,NOW)
+    exclusive(self.out/'normal-advance.json',old,0o444)
+    self.site_ticket=None;calls=[]
+    def http(route,b,token):
+        calls.append(route);return self.site(route,b,token)
+    self.assertIsNone(transport_cycle(self.x.x.site,'a'*43,self.profile,self.manifest,self.out,self.inbox,clock=lambda:NOW,http=http,uid=self.u,root_uid=self.u,previous_profile=H('1')))
+    self.assertEqual(calls,['heartbeat-transport','poll']);self.assertEqual((self.out/'normal-advance.json').read_bytes(),old)
