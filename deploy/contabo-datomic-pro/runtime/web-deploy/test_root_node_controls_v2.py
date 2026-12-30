@@ -22,15 +22,53 @@ class RootControlsTest(unittest.TestCase):
   if mode=='enter':self.phase='quiescent'
   if mode=='freeze':self.phase='frozen'
   return {'phase':self.phase,'activeReads':0,'activeWrites':0,'failedWrites':0,'admittedWrites':5,'completedWrites':5}
- def service(self):return {'active':not (self.stage/'REVOKED').exists(),'pid':10,'stage':self.stage.name,'writerPid':20,'writerId':self.writer}
- def run_drain(self,source=None):
+ def service(self):
+  if not (self.stage/'REVOKED').exists():return self.svc('active',10,20)
+  return self.svc('inactive',0,0)
+ def svc(self,state,ctrl,pid,**other):
+  return {'state':state,'pid':ctrl,'stage':self.stage.name,'result':'success','writerPid':pid,'writerId':self.writer,'writerRunning':pid>0,**other}
+ def sequence(self,rows):
+  previous=self.service;queue=iter(rows);last=self.svc('inactive',0,0)
+  def observe():
+   if not (self.stage/'REVOKED').exists():return previous()
+   return next(queue,last)
+  self.service=observe
+ def run_drain(self,source=None,prepared=None):
   return drain_verified(self.p,self.pins,self.d/'archive',self.stage,lambda:copy.deepcopy(self.s),self.source,self.http,
-    self.service,lambda t:{'holdersStopped':roles(t),'frameAbsent':True,'topologyVerified':True,'writerFrozen':True,'nodeQuiescent':True},
+    self.service,prepared or (lambda t:{'holdersStopped':roles(t),'frameAbsent':True,'topologyVerified':True,'writerFrozen':True,'nodeQuiescent':True}),
     stop=lambda u:self.calls.append(u),source_observe=source or (lambda:copy.deepcopy(self.s['source'])),owner_uid=os.getuid(),pause=lambda n:None)
  def test_single_drain_and_revoke_exact(self):
   self.assertTrue(matches(HEX64,self.run_drain()));self.assertTrue((self.stage/'REVOKED').is_file())
   self.assertEqual(self.calls.count((20,'enter')),1);self.assertEqual(self.calls.count((20,'freeze')),1)
   with self.assertRaises(Refused):self.run_drain()
+ def test_intentional_writer_shutdown_while_controller_still_active(self):
+  self.sequence([self.svc('active',10,20),self.svc('active',10,0),self.svc('deactivating',10,0),self.svc('deactivating',0,0),self.svc('inactive',0,0)])
+  self.assertTrue(matches(HEX64,self.run_drain()))
+  self.assertEqual(self.calls.count((20,'enter')),1);self.assertEqual(self.calls.count((20,'freeze')),1)
+  self.assertTrue((self.d/'archive'/'drained.json').exists())
+ def test_failure_after_revocation_preserves_drain_and_refuses_receipt(self):
+  self.sequence([self.svc('active',10,0),self.svc('active',10,21)])
+  with self.assertRaises(Refused):self.run_drain()
+  self.assertTrue((self.stage/'REVOKED').exists());self.assertTrue((self.d/'archive'/'drain.json').exists())
+  self.assertFalse((self.d/'archive'/'drained.json').exists())
+  with self.assertRaises(Refused):self.run_drain()
+  self.assertEqual(self.calls.count((20,'enter')),1);self.assertEqual(self.calls.count((20,'freeze')),1)
+ def test_controller_restart_after_revocation_refuses(self):
+  self.sequence([self.svc('deactivating',10,0),self.svc('active',10,0)])
+  with self.assertRaises(Refused):self.run_drain()
+  self.assertFalse((self.d/'archive'/'drained.json').exists())
+ def test_inactive_controller_with_live_writer_refuses(self):
+  self.sequence([self.svc('inactive',0,20)])
+  with self.assertRaises(Refused):self.run_drain()
+  self.assertFalse((self.d/'archive'/'drained.json').exists())
+ def test_post_revocation_prepared_failure_not_completed(self):
+  with self.assertRaises(Refused):self.run_drain(prepared=lambda _: {'frameAbsent':False})
+  self.assertTrue((self.d/'archive'/'drain.json').exists());self.assertTrue((self.stage/'REVOKED').exists())
+  self.assertFalse((self.d/'archive'/'drained.json').exists())
+ def test_post_revocation_controller_drift_refuses(self):
+  self.sequence([self.svc('inactive',0,0),self.svc('active',11,21)])
+  with self.assertRaises(Refused):self.run_drain()
+  self.assertFalse((self.d/'archive'/'drained.json').exists())
  def test_foreign_holder_or_source_change_refuses(self):
   self.s['topology']['roles']['node']['id']=H('9')
   with self.assertRaises(Refused):self.run_drain()
@@ -38,6 +76,25 @@ class RootControlsTest(unittest.TestCase):
  def test_source_before_enter_refuses_without_enter(self):
   with self.assertRaises(Refused):self.run_drain(lambda:{**self.s['source'],'status':'RUNNING'})
   self.assertNotIn((20,'enter'),self.calls);self.assertFalse((self.stage/'REVOKED').exists())
+ def test_linux_adapter_admits_only_exact_stop_states(self):
+  from unittest.mock import patch
+  op=object.__new__(LinuxOps);op.pins=self.pins;op.writer_id=self.writer
+  path='/opt/odisseu-contabo-production/cutover/'+self.pins.stage+'/controller.py'
+  raw='{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -I -B '+path+' ; ignore_errors=no }'
+  body=b'fixture-controller';op.pins=HostPins(self.pins.host_sha,self.pins.enrollment,self.pins.claim,self.pins.topology,self.pins.stage,sha(body),self.pins.release_proof_sha,self.pins.exporter_sha,self.pins.schema_sha)
+  w={'Running':False,'Pid':0,'Status':'exited','Restarting':False,'Paused':False,'Dead':False,'OOMKilled':False}
+  def sample(state,ctrl,writer,result='success',execstart=raw):
+   op.run=lambda *args: ('ActiveState='+state+'\nMainPID='+str(ctrl)+'\nResult='+result+'\nExecStart='+execstart+'\n').encode()
+   op.inspect=lambda cid: {'Id':cid,'State':writer}
+   with patch('root_node_controls_v2.read_exact',return_value=body):return op.service()
+  self.assertEqual(sample('active',10,w),self.svc('active',10,0))
+  self.assertEqual(sample('deactivating',0,w),self.svc('deactivating',0,0))
+  self.assertEqual(sample('inactive',0,w),self.svc('inactive',0,0))
+  for bad in (dict(w,Restarting=True),dict(w,OOMKilled=True),dict(w,Paused=True),dict(w,Pid=22),dict(w,Status='created'),dict(w,Dead=True)):
+   with self.assertRaises(Refused):sample('deactivating',10,bad)
+  with self.assertRaises(Refused):sample('failed',0,w)
+  with self.assertRaises(Refused):sample('inactive',0,w,'exit-code')
+  with self.assertRaises(Refused):sample('inactive',0,w,execstart=raw.replace(path,path+'.other'))
  def test_systemd_execstart_suffix_and_extra_args_refused(self):
   path='/opt/odisseu-contabo-production/cutover/'+self.pins.stage+'/controller.py'
   raw='{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -I -B '+path+' ; ignore_errors=no ; start_time=fixture }'

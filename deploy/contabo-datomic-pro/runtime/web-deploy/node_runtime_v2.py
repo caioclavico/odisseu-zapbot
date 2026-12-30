@@ -82,7 +82,17 @@ class NodeRuntime:
         for p in (self.candidates,self.transactions):directory(p,owner_uid,0o700)
         self.pipeline=CandidatePipeline(journal,profile,TrustedPipeline(
             lambda q,a,b,p:matches(HEX64,self.e.verify_provenance(q,a,b,node_policy)),
-            self.observe,self.prepare,self.proofs,self.e.verify_consumed),verify_site)
+            self.observe,self.prepare,self.proofs,self.e.verify_consumed,self.verify_abandoned_successor),verify_site)
+    def recovery_host(self):
+        from recovery_host_v2 import RecoveryHost
+        require(os.path.lexists(self.root/'recovery-code'/'completed.json'),'v2-recovery-code-not-installed')
+        return RecoveryHost(self)
+    def verify_abandoned_successor(self,p):
+        return self.recovery_host().verify_successor(p)
+    def abandon(self,raw,clock):
+        from candidate_abandon_v2 import abandon
+        h=self.recovery_host()
+        return abandon(self.j,self.root,raw,self.verify,self.profile,self.observe,h.verify_incumbent,h.verify_successor,clock,owner_uid=self.uid)
     def observe_heartbeat(self):return self.e.heartbeat()
     def observe(self):
         return {k:v for k,v in self.e.observe().items() if k!='node'}

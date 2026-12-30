@@ -19,6 +19,7 @@ class TransportTest(unittest.TestCase):
     calls.append(route);e=decode(body,MAX)
     actual=base64.urlsafe_b64decode(e['signature']+'==')
     self.assertEqual(actual,SIGN('\n'.join((PROTOCOL,'POST '+PREFIX+route,str(e['at']),e['nonce'],e['data'],'')).encode()))
+    if route=='release/abandon-poll':return 200,{'state':'abandon-poll','envelope':None}
     if route=='prepare/poll':return 200,{'state':'prepare-poll','job':{'ticket':ticket,'envelope':raw}}
     if route=='prepare/artifact':return 200,blob
     if route=='proofs/poll':return 200,{'state':'proof-poll','envelope':None}
@@ -27,7 +28,7 @@ class TransportTest(unittest.TestCase):
    cycle(Key(),'x'*43,H('7'),out,inbox,clock=lambda:1000,http=http,owner_uid=os.getuid(),root_uid=os.getuid())
    self.assertEqual((inbox/'prepare-artifact.zip').read_bytes(),blob)
    self.assertEqual((inbox/'prepare-ticket.json').read_bytes(),raw.encode())
-   self.assertEqual(calls,['prepare/poll','prepare/artifact','proofs/poll','release/poll'])
+   self.assertEqual(calls,['release/abandon-poll','prepare/poll','prepare/artifact','proofs/poll','release/poll'])
  def test_inert_bundle_requires_exact_pins(self):
   with tempfile.TemporaryDirectory() as td:
    d=pathlib.Path(td).resolve();s=d/'src';s.mkdir(mode=0o700)
