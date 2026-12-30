@@ -75,6 +75,8 @@ class RootCoordinator:
     def allowed(self):
         with self.j.lock():
             require(not os.path.lexists(self.j.path/'active.json') and not os.path.lexists(self.j.path/ACTIVE),'v2-root-active')
+            from candidate_abandon_v2 import abandoned_claims
+            abandoned=abandoned_claims(self.j)
             release=[]
             for f in self.j.path.iterdir():
                 if re.fullmatch('[a-f0-9]{48}\\.json',f.name):
@@ -85,7 +87,9 @@ class RootCoordinator:
                       [x['phase'] for x in terminal['receipts']]==list(PHASES),'v2-root-unresolved-release')
                     release.append(terminal)
                 elif re.fullmatch('candidate-ticket-[a-f0-9]{48}\\.json',f.name):
-                    q=self.j._checked(f.name);c=self.j._checked('candidate-consumed-'+q['ticket']+'.json')
+                    q=self.j._checked(f.name)
+                    if q['ticket'] in abandoned:continue
+                    c=self.j._checked('candidate-consumed-'+q['ticket']+'.json')
                     require(c['state']=='consumed' and any(t['ticket']==q['ticket'] for t in
                       [{'ticket':c['prepared']['prepareTicket']},{'ticket':c['prepared']['proofTicket']}]),'v2-root-orphan-candidate')
                     # Full release binding and paired consumed markers required.
