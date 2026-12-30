@@ -48,14 +48,14 @@ class IndependentSystemdRecovery(unittest.TestCase):
         try:
             service.write_text('[Unit]\nDescription=Synthetic never-started service\n[Service]\nType=oneshot\nUser=root\nExecStart=/usr/bin/python3 -I -B /tmp/nonexistent-fixture.py root\n')
             timer.write_text('[Unit]\nDescription=Synthetic never-started timer\n[Timer]\nOnActiveSec=10m\nUnit='+service.name+'\n')
-            run('daemon-reload')
+            service.chmod(0o644);timer.chmod(0o644);run('daemon-reload')
             from systemd_executor_guard_v1 import static_unit
             s=static_unit(service.name,service)
             self.assertEqual(s['ExecStartPre'],s['ExecStartPost']);self.assertEqual(s['ExecStartPre'],'');self.assertEqual(s['DropInPaths'],'');self.assertEqual(s['User'],'root');self.assertEqual(s['ActiveState'],'inactive');self.assertEqual(s['MainPID'],'0')
             self.assertIn('argv[]=/usr/bin/python3 -I -B /tmp/nonexistent-fixture.py root ;',s['ExecStart'])
             t=static_unit(timer.name,timer);self.assertEqual(t['Unit'],service.name);self.assertEqual(t['DropInPaths'],'');self.assertEqual(t['ActiveState'],'inactive')
             from plan_contract import Refused
-            # Actual D-Bus evidence must reject a nonempty command and a
+            # Exact single loaded fragment must reject an extra command and a
             # loaded drop-in, not treat absent show properties as safe.
             with service.open('a') as f:f.write('ExecStartPre=/usr/bin/false\n')
             run('daemon-reload')
