@@ -154,6 +154,9 @@ def resume(ticket,resume_raw):
             require(row['MainPID']=='0' and row['ExecStartPre']==row['ExecStartPost']=='' and row['ExecStart'].count('argv[]=')==1 and re.search(r'argv\[\]=/usr/bin/python3 -I -B /opt/odisseu-independent-recovery-code-v1/independent_recovery_entry_v1.py '+role+r' ;',row['ExecStart']) and row['User']==('root' if role=='root' else 'odisseu-recovery-v1-transport'),'bootstrap-independent-unit-command')
         else:require(row['ActiveState']=='inactive' and row['Unit']==name.removesuffix('.timer')+'.service','bootstrap-independent-timer-target')
     require(not any(II.iterdir()) and not any(IO.iterdir()),'bootstrap-independent-mailbox')
+    for name,target in zip(TIMERS,SERVICES):
+        row=dict(x.split('=',1) for x in h.call(['/usr/bin/systemctl','show',name,'-p','Unit','-p','DropInPaths','-p','ActiveState']).decode('ascii').splitlines())
+        require(row=={'Unit':target,'DropInPaths':'','ActiveState':'inactive'},'bootstrap-resume-normal-timer')
     for name,role in zip(SERVICES,('root','transport')):
         row=dict(x.split('=',1) for x in h.call(['/usr/bin/systemctl','show',name,'-p','ExecStart','-p','User','-p','DropInPaths','-p','ExecStartPre','-p','ExecStartPost']).decode('ascii').splitlines())
         require(row['DropInPaths']==row['ExecStartPre']==row['ExecStartPost']=='' and row['ExecStart'].count('argv[]=')==1 and re.search(r'argv\[\]=/usr/bin/python3 -I -B /opt/odisseu-contabo-release-code-v2/entry_v2.py '+role+r' ;',row['ExecStart']) and (row['User'] in ('','root') if role=='root' else row['User']=='odisseu-release-v2-transport'),'bootstrap-resume-normal-unit')

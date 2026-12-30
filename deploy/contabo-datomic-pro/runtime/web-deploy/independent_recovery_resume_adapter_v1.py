@@ -17,7 +17,7 @@ SERVICES=('odisseu-release-v2-root.service','odisseu-release-v2-transport.servic
 def read(path,mode=0o400,limit=1024*1024):return read_exact(path,0,mode,limit)
 def unit(name):
     require(name in TIMERS+SERVICES,'independent-resume-unit')
-    b=subprocess.check_output(['/usr/bin/systemctl','show',name,'-p','ActiveState','-p','SubState','-p','MainPID','-p','ExecStart','-p','User'],stderr=subprocess.DEVNULL,timeout=20)
+    b=subprocess.check_output(['/usr/bin/systemctl','show',name,'-p','ActiveState','-p','SubState','-p','MainPID','-p','ExecStart','-p','User','-p','DropInPaths','-p','ExecStartPre','-p','ExecStartPost','-p','Unit'],stderr=subprocess.DEVNULL,timeout=20)
     return dict(x.split('=',1) for x in b.decode('ascii').splitlines())
 
 class ResumeAdapter:
@@ -39,9 +39,11 @@ class ResumeAdapter:
         return host
     def verify_current(self,p,rr,cc):
         h=self.current(p,rr,cc);require(require_idle(h) is True,'independent-resume-normal-idle')
+        for n,target in zip(TIMERS,SERVICES):
+            t=unit(n);require(t['Unit']==target and t['DropInPaths']=='' and t['ActiveState']=='inactive','independent-resume-timer-target')
         for n in SERVICES:
             s=unit(n);role='root' if n==SERVICES[0] else 'transport'
-            require(s['ActiveState'] in ('inactive','failed') and s['MainPID']=='0' and s['ExecStart'].count('argv[]=')==1 and re.search(r'argv\[\]=/usr/bin/python3 -I -B /opt/odisseu-contabo-release-code-v2/entry_v2.py '+role+r' ;',s['ExecStart']) and (s['User'] in ('','root') if role=='root' else s['User']=='odisseu-release-v2-transport'),'independent-resume-unit-pin')
+            require(s['DropInPaths']==s['ExecStartPre']==s['ExecStartPost']=='' and s['ActiveState'] in ('inactive','failed') and s['MainPID']=='0' and s['ExecStart'].count('argv[]=')==1 and re.search(r'argv\[\]=/usr/bin/python3 -I -B /opt/odisseu-contabo-release-code-v2/entry_v2.py '+role+r' ;',s['ExecStart']) and (s['User'] in ('','root') if role=='root' else s['User']=='odisseu-release-v2-transport'),'independent-resume-unit-pin')
         with Journal(NORMAL/'journal').lock():
             require(not any(os.path.lexists(NORMAL/'journal'/n) for n in ('active.json','candidate-pipeline-active.json')) and not any(NORMAL_IN.iterdir()) and not any(NORMAL_OUT.iterdir()),'independent-resume-no-pending')
         old=decode(read(BASE/'enrollment.json'));pub=decode(read(CONFIG/'transport-profile.json',0o444))
