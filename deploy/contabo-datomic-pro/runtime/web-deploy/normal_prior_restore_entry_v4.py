@@ -90,7 +90,7 @@ def verify_reviewed_manifest(p,old,new,om,nm,ev,api):
     a=decode(om);b=decode(nm)
     require(om==nm and sha(nm)==p['newCodeManifestSha256'] and tree_at(api,p['reviewedSourceSha'])==new['builderTreeSha']==p['newBuilderTreeSha']==p['oldBuilderTreeSha']==old['builderTreeSha'],'v4-routine-no-code-change')
     for k,d in a['files'].items():
-        require(sha(get_source(api,p['reviewedSourceSha'],'/'.join(BUILDER_PATH)+'/'+k))==d,'v4-reviewed-source')
+        require(sha(get_source(api,p['reviewedSourceSha'],('deploy/contabo-datomic-pro/runtime/' if k=='topology_guard_wiring.py' else '/'.join(BUILDER_PATH)+'/')+k))==d,'v4-reviewed-source')
     return sha(get_source(api,p['reviewedSourceSha'],'/'.join(BUILDER_PATH)+'/admitted_host_v2.py'))==sha(ev)==new['evidenceSha256'] and sha(get_source(api,p['reviewedSourceSha'],WORKFLOW))==new['workflowSha256']
 def normal_lineage(j,authority,old):
     bp,bpin=pub(key('baseline-signing.der'))
@@ -112,7 +112,7 @@ def review(source):
            'initialStatus':'NODE_SUCCESSOR_READMITTED_NO_RELEASE','initialExporterSha256':r['telemetry-complete']['exporterSha256']})
         ev=get_source(api,source,'/'.join(BUILDER_PATH)+'/admitted_host_v2.py')
         recovery_sha=recovery_digest(raw)
-        new={**{k:v for k,v in old.items() if k not in ('normalLineageSha256','normalPriorReleaseReceiptSha256','oldBaselineSeedSha256','bootstrapEvidenceSha256','coldEvidenceSha256','independentCodeManifestSha256','ancestorEvidenceSha256')},'recoveryProtocol':'v4','normalLineageSha256':lineage['normalLineageSha256'],'normalPriorReleaseReceiptSha256':lineage['normalPriorReleaseReceiptSha256'],'oldBaselineSeedSha256':sha(lineage['seedBaseline']),'parentRootReceiptSha256':authority['rootReceiptSha256'],'parentActivationCompleteSha256':authority['activationCompleteSha256'],'priorRestoreEvidenceSha256':recovery_sha,'evidenceSha256':sha(ev),'hostProfileSha256':sha(newhost),
+        new={**{k:v for k,v in old.items() if k not in ('normalLineageSha256','normalPriorReleaseReceiptSha256','oldBaselineSeedSha256','bootstrapEvidenceSha256','coldEvidenceSha256','incidentEvidenceSha256','runtimeFenceEvidenceSha256','independentCodeManifestSha256','ancestorEvidenceSha256')},'recoveryProtocol':'v4','normalLineageSha256':lineage['normalLineageSha256'],'normalPriorReleaseReceiptSha256':lineage['normalPriorReleaseReceiptSha256'],'oldBaselineSeedSha256':sha(lineage['seedBaseline']),'parentRootReceiptSha256':authority['rootReceiptSha256'],'parentActivationCompleteSha256':authority['activationCompleteSha256'],'priorRestoreEvidenceSha256':recovery_sha,'evidenceSha256':sha(ev),'hostProfileSha256':sha(newhost),
              'builderTreeSha':tree,'workflowSha256':sha(get_source(api,source,WORKFLOW))};nr=canonical(new)
         ob=lineage['seedBaseline'];baseline,policy=verify_enrollment(lineage['effectiveBaseline'],pubkey,pubpin)
         nb=canonical(_signed(ENROLLMENT,{**baseline,'profileSha256':sha(nr)},bkey.sign,pubkey,pubpin))

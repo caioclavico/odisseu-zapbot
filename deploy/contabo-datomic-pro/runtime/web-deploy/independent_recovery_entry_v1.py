@@ -38,6 +38,23 @@ def transition_lineage(receipt,domain):
         need(domain==V5 and b==receipt['parentRootReceiptSha256'] and receipt['oldBaselineSeedSha256']==receipt['oldBaselineSha256'])
         return None,None
     need(b!=receipt['parentRootReceiptSha256']);return a,b
+def reviewed_owner(record,normal_site):
+    # The complete lineage has already been independently verified by
+    # parent_chain. Extract provenance only from the exact signed owner body,
+    # including the new maintenance/code-only epochs that did not publish.
+    from healthy_checkpoint_v5 import PROTOCOL as V5
+    from repeated_recovery_v3 import PROTOCOL as V3
+    from normal_prior_restore_v4 import PROTOCOL as V4
+    from recovery_bootstrap_v4 import PROTOCOL as BOOT
+    from recovery_bootstrap_cold_v4 import PROTOCOL as COLD_BOOT
+    from runtime_incident_transition_v1 import PROTOCOL as INCIDENT
+    from executor_code_transition_v1 import PROTOCOL as CODE_ONLY
+    from executor_code_runtime_reconcile_v1 import PROTOCOL as RECONCILE_CODE
+    from prior_restore_reconciliation_v2 import PROTOCOL as V2,signed
+    from plan_contract import decode,require,matches,HEX40
+    approval_raw=record['approvalEnvelope'].encode('ascii');owner=decode(decode(approval_raw)['payload'].encode('ascii'))
+    require(owner['protocol'] in (V2,V3,V4,BOOT,COLD_BOOT,V5,INCIDENT,CODE_ONLY,RECONCILE_CODE) and signed(approval_raw,owner['protocol'],normal_site)==owner and matches(HEX40,owner.get('reviewedSourceSha')),'independent-reviewed-source')
+    return owner
 def main():
     need(sys.flags.isolated and sys.dont_write_bytecode and len(sys.argv)==2 and sys.argv[1] in ('root','transport') and pathlib.Path(__file__).resolve()==CODE/'independent_recovery_entry_v1.py')
     public=decode0(read0(CONFIG/'transport-profile.json',0,0o444,8192))
@@ -78,6 +95,15 @@ def main():
     bk=load_der_private_key(read0(NORMAL/'identity'/'baseline-signing.der',0,0o600,256),None);need(isinstance(bk,Ed25519PrivateKey))
     der=bk.public_key().public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo);bp=base64.b64encode(der).decode('ascii');bpin=sha(der)
     parent=parent_chain(NORMAL,NORMAL,normal_site,normal_root,full=False,installed_manifest=nm,baseline_public=bp,baseline_pin=bpin)
+    if not changed and np.get('recoveryProtocol')=='runtime-incident-v1':
+        from runtime_incident_resume_guard_v1 import require_resumed
+        require_resumed(NORMAL,np,normal_site,normal_root,p)
+    if not changed and np.get('recoveryProtocol')=='executor-code-runtime-reconcile-v1':
+        from executor_code_runtime_resume_guard_v1 import require_resumed
+        require_resumed(NORMAL,np,normal_site,normal_root,p)
+    if not changed and np.get('recoveryProtocol')=='executor-code-v1':
+        from executor_code_resume_guard_v1 import require_resumed
+        require_resumed(NORMAL,np,normal_site,normal_root,p)
     if not changed:
         require(parent['profileSha256']==p['profileSha256'] and parent['rootReceiptSha256']==p['parentRootReceiptSha256'],'independent-normal-parent')
     else:
@@ -152,15 +178,8 @@ def main():
     from independent_recovery_web_v1 import cycle as web_cycle
     from independent_recovery_v3_adapter import prior_review,stage,activate,recover_receipt
     from independent_recovery_resume_adapter_v1 import ResumeAdapter
-    from healthy_checkpoint_v5 import PROTOCOL as V5
-    from repeated_recovery_v3 import PROTOCOL as V3
-    from normal_prior_restore_v4 import PROTOCOL as V4
-    from recovery_bootstrap_v4 import PROTOCOL as BOOT
-    from recovery_bootstrap_cold_v4 import PROTOCOL as COLD_BOOT
-    from prior_restore_reconciliation_v2 import PROTOCOL as V2,signed
     record=decode(read0(NORMAL/'prior-recovery.json',0,0o400,131072),131072)
-    approval_raw=record['approvalEnvelope'].encode('ascii');owner=decode(decode(approval_raw)['payload'].encode('ascii'))
-    require(owner['protocol'] in (V2,V3,V4,BOOT,COLD_BOOT,V5) and signed(approval_raw,owner['protocol'],normal_site)==owner,'independent-reviewed-source')
+    owner=reviewed_owner(record,normal_site)
     pending_checkpoint=any(f.name.startswith(('checkpoint-stage-','checkpoint-complete-','checkpoint-resume-')) for f in IN.iterdir())
     if pending_checkpoint or checkpoint_transition or (not changed and active is None and (len(lineage['edges'])>=8 or parent['depth']>=7)):
         from independent_healthy_checkpoint_v5 import cycle as checkpoint_cycle

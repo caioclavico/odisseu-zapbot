@@ -11,7 +11,7 @@ import os,pathlib,ast,json,re,subprocess,base64
 from plan_contract import canonical,decode,sha,require,matches,HEX64,HEX40
 from candidate_builder import exclusive,sync,LocalDocker
 from preparation_bridge import directory,read_exact
-from admitted_host_v2 import Host,ROOT,CTRL,CUT,HOST_CODE,SCANNER,STAGE,code_bytes
+from admitted_host_v2 import Host,ROOT,CTRL,CUT,HOST_CODE,SCANNER,STAGE,code_bytes,valid_host_code
 from node_successor_v2 import NodePolicy,NodeDocker
 from pack_node_successor_v2 import read_tree
 from stage_service_v2 import stage as stage_service,CODE,UNITS,SETUP
@@ -36,7 +36,7 @@ def prepare(source,target,review,baseline,fixture,*,protected_observation=False)
               'reviewedHostCode','baselineFileHashes','startTemplateSha256','probeSha256','seccompSha256','witnessPublicSha256','exporterSha256','telemetrySchemaSha256'}
     require(set(review)==required and review['protocol']=='odisseu-v2-host-enrollment-review' and
             matches(HEX40,review['initialRevision']) and matches(HEX40,review['builderTreeSha']) and
-            set(review['reviewedHostCode'])==set(HOST_CODE) and set(review['nativeCode'])==set(SCANNER) and
+            valid_host_code(review['reviewedHostCode']) and set(review['nativeCode'])==set(SCANNER) and
             set(review['reviewedCode'])==set(CODE+UNITS+SETUP),'enroll-reviewed-input')
     terminal,prior_root,local_receipt=lineage(review['legacyReceiptSha256'])
     require((terminal['sourceSha'],terminal['version'])==(review['initialRevision'],review['initialVersion']),'enroll-legacy-version')
@@ -149,7 +149,7 @@ def precheck(source,review,baseline,fixture):
     require(os.geteuid()==0 and review['protocol']=='odisseu-v2-host-enrollment-review','enroll-precheck-root')
     source=pathlib.Path(source).resolve(strict=True)
     require(set(review['reviewedCode'])==set(CODE+UNITS+SETUP) and set(review['nativeCode'])==set(SCANNER) and
-        set(review['reviewedHostCode'])==set(HOST_CODE),'enroll-precheck-code-inventory')
+        valid_host_code(review['reviewedHostCode']),'enroll-precheck-code-inventory')
     for group,root in ((review['reviewedCode'],source),(review['nativeCode'],source),(review['reviewedHostCode'],CTRL)):
         for name,digest in group.items():
             require(matches(HEX64,digest) and code_bytes(root/name,digest),'enroll-precheck-code-pin')
@@ -183,7 +183,7 @@ def capture_live_baseline(review,baseline,target):
     A mismatch prevents enrollment and may require one canonical cutover.
     """
     require(os.geteuid()==0 and review['protocol']=='odisseu-v2-host-enrollment-review','enroll-capture-root')
-    require(set(review['reviewedHostCode'])==set(HOST_CODE),'enroll-capture-host-code')
+    require(valid_host_code(review['reviewedHostCode']),'enroll-capture-host-code')
     for n,h in review['reviewedHostCode'].items():code_bytes(CTRL/n,h)
     r=find_legacy_terminal(review['legacyReceiptSha256'])
     require((r['sourceSha'],r['version'])==(review['initialRevision'],review['initialVersion']),'enroll-capture-legacy')

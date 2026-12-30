@@ -20,6 +20,17 @@ UNIT='odisseu-contabo-host-controller-v1.service'
 STAGE=re.compile(r'ban-[0-9]{4}-v1|release-[a-f0-9]{64}')
 HOST_CODE=('host_controller.py','physical_claim.py','physical_topology.py','source_status.py','mtls_material.py','native_observation.py','witness_emission.py')
 SCANNER=('native_checkpoint_kernel.clj','native_checkpoint_observer.clj','native_checkpoint_source.clj')
+# Explicit reviewed production collector/guard pair. A separately signed
+# host profile must pin these exact bytes; arbitrary extra modules refuse.
+GUARD_MODULE="topology_cycle_guard.py"
+GUARDED_TOPOLOGY_SHA="e9e1cee6bf00f2d05af90fb4cd2cca39d920495e2918ef223fec6f67da9422c8"
+GUARD_SHA="0c5d4bcc5abacc9faf2691af033d784e876f47aa0e7e41b59c068fd79bbb8445"
+DEPLOYED_WITNESS_19S_SHA="5b77f26705dc4b30e13e3abc2a4a44f43069051dfda13d3722a83459fd086b30"
+def valid_host_code(code):
+    if type(code) is not dict or not all(matches(HEX64,v) for v in code.values()):return False
+    if set(code)==set(HOST_CODE):return code["physical_topology.py"]!=GUARDED_TOPOLOGY_SHA
+    return (set(code)==set(HOST_CODE)|{GUARD_MODULE} and code["physical_topology.py"]==GUARDED_TOPOLOGY_SHA
+            and code[GUARD_MODULE]==GUARD_SHA and code["witness_emission.py"]==DEPLOYED_WITNESS_19S_SHA)
 
 def code_bytes(path,digest,limit=1024*1024):
     st=path.lstat();require(path.resolve()==path and stat.S_ISREG(st.st_mode) and st.st_uid==0 and st.st_nlink==1 and
@@ -73,7 +84,7 @@ class Host:
     def __init__(self,base,profile,cfg):
         self.base=pathlib.Path(base);self.profile=profile;self.cfg=cfg;self.docker=LocalDocker()
         require(os.geteuid()==0 and sha(os.uname().nodename.encode())==cfg['hostSha256'],'admitted-host-id')
-        require(set(cfg['hostCode'])==set(HOST_CODE) and all(matches(HEX64,v) for v in cfg['hostCode'].values()),'admitted-host-code-list')
+        require(valid_host_code(cfg['hostCode']),'admitted-host-code-list')
         self.check_code();sys.path.insert(0,str(CTRL))
         import host_controller,physical_claim,physical_topology,source_status,native_observation
         self.h=host_controller;self.c=physical_claim;self.t=physical_topology;self.g=source_status;self.no=native_observation
