@@ -75,6 +75,15 @@ VOLUME_ROOT = PurePosixPath("/var/lib/docker/volumes")
 class TopologyRefused(RuntimeError):
     pass
 
+class NetworkMembershipOmission(TopologyRefused):
+    # Raised only after every other topology predicate passed. No ID or
+    # endpoint data in the exception; continuity digest remains root-local.
+    def __init__(self, kinds):
+        super().__init__("expected-network-membership-omission")
+        self.kinds=tuple(kinds)
+        self.continuity=None
+
+
 
 def need(ok):
     if not ok:
@@ -398,6 +407,7 @@ def verify_topology(plan, receipt, snapshot, phase):
         network_names = {net_id: n["Name"] for net_id, n in actual_nets.items()}
         need(all(isinstance(name, str) and name for name in network_names.values()) and
              len(set(network_names.values())) == len(network_names))
+        omissions=[]
         for kind, net_id in plan["networks"].items():
             n = actual_nets[net_id]
             need(n["Internal"] is (kind != "egress") and n["Driver"] == "bridge" and n["Scope"] == "local"
@@ -407,12 +417,20 @@ def verify_topology(plan, receipt, snapshot, phase):
             required = {role_ids[r] for r in roles if kind in _role_nets(r,plan)
                         and by_id[role_ids[r]]["State"]["Running"]}
             entries = n["Containers"] or {}
-            need(set(entries) == required)
+            # Never resample an unexpected member. For missing entries, keep
+            # validating all role/foreign/network/kernel-side predicates.
+            extra=set(entries)-required
+            if extra:raise TopologyRefused("unexpected-protected-network-member")
+            missing=required-set(entries)
+            if missing:
+                need(phase=="active")
+                omissions.append((kind,len(missing)))
             endpoint_ids = []
             for cid in required:
                 matches = [x for x in by_id[cid]["NetworkSettings"]["Networks"].values() if x["NetworkID"] == net_id]
-                need(len(matches) == 1 and sha(matches[0]["EndpointID"])
-                     and entries[cid]["EndpointID"] == matches[0]["EndpointID"])
+                need(len(matches) == 1 and sha(matches[0]["EndpointID"]))
+                if cid in entries:
+                    need(entries[cid]["EndpointID"] == matches[0]["EndpointID"])
                 endpoint_ids.append(matches[0]["EndpointID"])
             need(len(set(endpoint_ids)) == len(endpoint_ids))
         for role, cid in role_ids.items():
@@ -420,6 +438,7 @@ def verify_topology(plan, receipt, snapshot, phase):
         for cid, c in by_id.items():
             if cid not in role_ids.values():
                 _foreign(c, protected_networks, plan["storage_id"], volumes, set(network_names.values()))
+        if omissions:raise NetworkMembershipOmission(omissions)
         return {"status": "TOPOLOGY_VERIFIED_NO_AUTHORITY", "phase": phase,
                 "topology_sha256": digest(plan), "claim_sha256": pins["claim-sha256"]}
     except (KeyError, TypeError, ValueError, AttributeError, ClaimRefused):
@@ -506,7 +525,7 @@ def _inspect_one_container(cid, deadline):
         conn.close()
 
 
-def _inspect_containers_local(ids):
+def _inspect_containers_local(ids, absolute_deadline=None):
     # Preserve the exact full inventory and aggregate bound; do not cache
     # configuration, skip stopped containers, or trust name/label filters.
     need(os.geteuid() == 0 and 1 <= len(ids) <= 128 and len(set(ids)) == len(ids)
@@ -514,7 +533,7 @@ def _inspect_containers_local(ids):
     st=os.stat(SOCKET)
     need(stat.S_ISSOCK(st.st_mode) and st.st_uid == 0 and not (st.st_mode & 0o007))
     need(not any(k.startswith(("DOCKER_", "COMPOSE_")) for k in os.environ))
-    deadline = time.monotonic()+10
+    deadline = min(time.monotonic()+10, absolute_deadline) if absolute_deadline is not None else time.monotonic()+10
     rows=[]; total=0
     with ThreadPoolExecutor(max_workers=6) as pool:
         for row,size in pool.map(lambda cid: _inspect_one_container(cid,deadline),ids):
@@ -563,7 +582,7 @@ def _unix_exact_inspects(prefix,ids,key,deadline,predicate):
     need(len(out)==len(ids))
     return out
 
-def collect_local_inventory(plan):
+def collect_local_inventory(plan, absolute_deadline=None):
     """Future root-only collector, exactly list/inspect; not invoked by tests or CLI.
 
     Inspect data may contain private config; it stays in memory, never emitted,
@@ -572,30 +591,31 @@ def collect_local_inventory(plan):
     need(isinstance(plan, dict))
     expected=APPLICATION_NETWORKS if _app(plan) else {"storage", "client"}
     need(set(plan.get("networks", {})) == expected)
+    def deadline():return min(time.monotonic()+10,absolute_deadline) if absolute_deadline is not None else time.monotonic()+10
     network_ids = list(plan["networks"].values())
     need(len(set(network_ids)) == len(expected) and all(sha(x) for x in network_ids))
     try:
         # These read-only channels are independent; bound each subprocess
         # unchanged, and still require both complete snapshots to match.
         def read_containers():
-            rows,_=_unix_get_json("/containers/json?all=1",time.monotonic()+10)
+            rows,_=_unix_get_json("/containers/json?all=1",deadline())
             need(isinstance(rows,list))
             ids=[row["Id"] for row in rows]
             need(1<=len(ids)<=128 and len(set(ids))==len(ids) and all(sha(x) for x in ids))
-            result=_inspect_containers_local(ids)
+            result=_inspect_containers_local(ids,absolute_deadline)
             need(isinstance(result,list) and {x["Id"] for x in result}==set(ids))
             return result
         def read_volumes():
-            deadline=time.monotonic()+10
-            payload,_=_unix_get_json("/volumes",deadline)
+            end=deadline()
+            payload,_=_unix_get_json("/volumes",end)
             need(isinstance(payload,dict) and isinstance(payload.get("Volumes"),list) and not payload.get("Warnings"))
             names=[v["Name"] for v in payload["Volumes"]]
             need(1<=len(names)<=128 and len(set(names))==len(names) and all(volume_name(x) for x in names))
-            return names,_unix_exact_inspects("/volumes/",names,"Name",deadline,volume_name)
+            return names,_unix_exact_inspects("/volumes/",names,"Name",end,volume_name)
         def read_networks():
-            return _unix_exact_inspects("/networks/",network_ids,"Id",time.monotonic()+10,sha)
+            return _unix_exact_inspects("/networks/",network_ids,"Id",deadline(),sha)
         def read_root():
-            d,_=_unix_get_json("/info",time.monotonic()+10)
+            d,_=_unix_get_json("/info",deadline())
             need(isinstance(d,dict))
             return d["DockerRootDir"]
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -627,7 +647,7 @@ def collect_local_inventory(plan):
         raise TopologyRefused("physical_topology_refused") from None
 
 
-def verify_local_preflight(plan, phase):
+def verify_local_preflight(plan, phase, *, prior_continuity=None, absolute_deadline=None, consume_resample=None):
     """Root-only actual read-only inventory composition, intentionally no grant.
 
     Trusted root may invoke this only with the independently reviewed exact
@@ -638,7 +658,7 @@ def verify_local_preflight(plan, phase):
         receipt = read_root_claim()
         pins = witness_pins(receipt)
         need(digest(plan) == pins["topology-sha256"])
-        def continuity(snapshot):
+        def continuity(snapshot, holders_only=False):
             # Bind actual process incarnation and endpoint IDs, not merely a
             # static plan digest; conservative refusal on any inventory drift.
             return digest(sorted(({"id": c["Id"], "running": c["State"]["Running"],
@@ -646,7 +666,7 @@ def verify_local_preflight(plan, phase):
                                    "finished": c["State"]["FinishedAt"], "restarts": c["RestartCount"],
                                    "networks": sorted((n["NetworkID"], n["EndpointID"])
                                                       for n in c["NetworkSettings"]["Networks"].values())}
-                                  for c in snapshot["containers"]), key=lambda x: x["id"]))
+                                  for c in snapshot["containers"] if not holders_only or c["Id"] in {x["id"] for x in plan["roles"].values()}), key=lambda x: x["id"]))
         from mtls_material import verify_material, verify_kernel
         def observation():
             # Verify transport material independently of Docker inventory,
@@ -654,7 +674,7 @@ def verify_local_preflight(plan, phase):
             if plan["version"] == 2:
                 with ThreadPoolExecutor(max_workers=2) as pool:
                     material_future = pool.submit(verify_material, PRODUCTION_ROOT)
-                    snapshot = collect_local_inventory(plan)
+                    snapshot = collect_local_inventory(plan,absolute_deadline)
                     material = material_future.result()
                 need(material == plan["transport_material_sha256"])
                 app_marker = Path(PRODUCTION_ROOT)/"witness-public/application-bridge.txt"
@@ -664,12 +684,42 @@ def verify_local_preflight(plan, phase):
                 if phase == "active":
                     verify_kernel(snapshot, plan)
             else:
-                snapshot = collect_local_inventory(plan)
-            return snapshot, verify_topology(plan, receipt, snapshot, phase)
-        first_snapshot, first = observation()
-        second_snapshot, second = observation()
-        witness = continuity(first_snapshot)
-        need(first == second and witness == continuity(second_snapshot) and read_root_claim() == receipt)
-        return dict(first, observed_twice=True, continuity_sha256=witness)
+                snapshot = collect_local_inventory(plan,absolute_deadline)
+            try:
+                result=verify_topology(plan, receipt, snapshot, phase)
+            except NetworkMembershipOmission as exc:
+                exc.continuity=continuity(snapshot,True)
+                raise
+            return snapshot,result
+        def budget():
+            need(absolute_deadline is None or time.monotonic()<absolute_deadline)
+        def fresh_pair(known=None):
+            budget();first_snapshot,first=observation()
+            first_digest=continuity(first_snapshot)
+            if known is not None:need(continuity(first_snapshot,True)==known)
+            budget();second_snapshot,second=observation()
+            witness=continuity(second_snapshot)
+            budget();need(first==second and first_digest==witness and read_root_claim()==receipt)
+            return dict(first,observed_twice=True,continuity_sha256=witness,holder_continuity_sha256=continuity(second_snapshot,True))
+        # A single controlled reread only when the incomplete Docker network
+        # view contradicts no other predicate, the complete container-side
+        # continuity is byte-identical to the previous signed witness, and no
+        # prior partial observation was allowed to drift. An extra member,
+        # changed PID/endpoint/config, hard mismatch or expired budget refuses.
+        try:
+            # Once previous continuity is available, do not carry any changed
+            # incarnation into a retry path. Existing strict observations still
+            # run twice on the first attempt.
+            return fresh_pair(prior_continuity)
+        except NetworkMembershipOmission as exc:
+            if not (phase=="active" and sha(prior_continuity) and exc.continuity==prior_continuity
+                    and absolute_deadline is not None and time.monotonic()<absolute_deadline
+                    and read_root_claim()==receipt and callable(consume_resample) and consume_resample() is True):
+                raise
+            print("TOPOLOGY_EXPECTED_MEMBERSHIP_OMISSION",tuple(exc.kinds),flush=True)
+            # Discard all previous observations; no cache/partial authority.
+            result=fresh_pair(prior_continuity)
+            print("TOPOLOGY_EXPECTED_MEMBERSHIP_RESAMPLED_EXACT",flush=True)
+            return result
     except (ClaimRefused, OSError, TypeError, ValueError, KeyError, AttributeError):
         raise TopologyRefused("physical_topology_refused") from None
