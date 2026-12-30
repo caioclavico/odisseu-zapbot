@@ -62,7 +62,7 @@ def main():
     p=decode(profile_raw,32768)
     fields0={'protocol','capabilities','slots','fixtureSha256','evidenceSha256','priorLegacyReceiptSha256','siteSPKI','siteKeySha256','workflowSha256','builderTreeSha','hostProfileSha256'}
     recovered='priorRestoreEvidenceSha256' in p
-    require0(set(p)==fields0|({'priorRestoreEvidenceSha256'} if recovered else set()) and
+    require0(set(p)==fields0|({'priorRestoreEvidenceSha256'} if recovered else set())|({'recoveryProtocol','parentRootReceiptSha256','parentActivationCompleteSha256'} if p.get('recoveryProtocol')=='v3' else set()) and
         p['protocol']=='odisseu-contabo-local-node-service-v2' and p['capabilities']==['node'] and
         re.fullmatch('[a-f0-9]{40}',p['builderTreeSha']) and re.fullmatch('[a-f0-9]{64}',p['workflowSha256']))
     # Local evidence module is separately owner-enrolled after independent
@@ -91,11 +91,24 @@ def main():
         def root_verify(b,s):
             try:key.public_key().verify(s,b);return True
             except Exception:return False
-        g=activated_receipt(BASE,p,profile.sha256,verify,root_verify,code_manifest_sha=public['codeManifestSha256'])
+        def recovered_genesis():
+            if p.get('recoveryProtocol')=='v3':
+                from repeated_recovery_archive_v3 import parent_chain
+                from prior_restore_activation_v2 import exact
+                from plan_contract import sha,require
+                parents=parent_chain(BASE,BASE,verify,root_verify,full=False)
+                require(parents['profileSha256']==profile.sha256 and parents['depth']>=2,'v3-epoch-profile')
+                record=decode(exact(BASE/'prior-recovery.json',0,0o400))
+                from repeated_recovery_v3 import ROOT_PROTOCOL,signed
+                r=signed(record['rootReceiptEnvelope'].encode('ascii'),ROOT_PROTOCOL,root_verify)
+                require(p['parentRootReceiptSha256']==r['parentRootReceiptSha256'] and p['parentActivationCompleteSha256']==r['parentActivationCompleteSha256'] and r['newCodeManifestSha256']==public['codeManifestSha256'],'v3-epoch-pins')
+                return {'kind':'root-recovered-genesis-v3','profileSha256':profile.sha256,'rootReceiptSha256':parents['rootReceiptSha256'],'activationCompleteSha256':parents['activationCompleteSha256'],'parentRootReceiptSha256':r['parentRootReceiptSha256'],'current':parents['current'],'releaseAuthority':False}
+            return activated_receipt(BASE,p,profile.sha256,verify,root_verify,code_manifest_sha=public['codeManifestSha256'])
+        g=recovered_genesis()
         prior=g['rootReceiptSha256'];genesis_fn=lambda:g
         original=evidence
         def restored_prior(digest,state):
-            current=activated_receipt(BASE,p,profile.sha256,verify,root_verify,code_manifest_sha=public['codeManifestSha256'])
+            current=recovered_genesis()
             return (current==g and digest==prior and state['identity']==g['current']
                 and state['ready'] is True and state['writerOpen'] is True and state['sourceRetired'] is True)
         evidence=replace(original,verify_legacy_terminal=restored_prior)

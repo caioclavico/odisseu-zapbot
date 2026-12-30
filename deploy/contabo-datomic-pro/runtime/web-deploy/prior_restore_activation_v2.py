@@ -66,7 +66,7 @@ def replace(path,raw,mode,uid,ticket):
     require(exact(path,uid,mode,1024*1024)==raw,'prior-activate-readback')
 
 def activate(stage,journal,*,base,code,config,new_code,inbox,outbox,transport_uid,ack_raw,
-             verify_site,verify_root,sign_root,verify_staged,verify_authority,verify_new,quiescent,clock,owner_uid=0):
+             verify_site,verify_root,sign_root,verify_staged,verify_authority,verify_new,quiescent,clock,owner_uid=0,repeat=False):
     """One explicit local archive + switch after owner ACK. Fail preserved.
     verify_staged: root independent provenance/old and new signed baselines,
     new host profile/evidence code and current native runtime. verify_authority:
@@ -80,9 +80,14 @@ def activate(stage,journal,*,base,code,config,new_code,inbox,outbox,transport_ui
                         (config,owner_uid,0o755),(inbox,transport_uid,0o700),(outbox,owner_uid,0o755)):
         directory(p,uid,mode)
     s=stage_files(stage,owner_uid);now=clock()
-    a=verify_activation_ack(ack_raw,verify_site,s['root-receipt.json'],verify_root,s['owner-approval.json'],now,s['new-baseline.json'],s['new-manifest.json'])
+    ackcheck=verify_activation_ack;root_domain=ROOT_PROTOCOL;owner_domain=PROTOCOL;complete_domain=COMPLETE_PROTOCOL
+    epoch_files=EPOCH_FILES;terminal_prefix='prior-reconcile-';complete_kind='root-prior-recovery-activated-no-release'
+    if repeat:
+        from repeated_recovery_v3 import verify_activation_ack as ackcheck,ROOT_PROTOCOL as root_domain,PROTOCOL as owner_domain,COMPLETE_PROTOCOL as complete_domain
+        epoch_files=EPOCH_FILES+('prior-recovery.json',);terminal_prefix='repeat-reconcile-';complete_kind+='-v3'
+    a=ackcheck(ack_raw,verify_site,s['root-receipt.json'],verify_root,s['owner-approval.json'],now,s['new-baseline.json'],s['new-manifest.json'])
     require(stage==base/('prior-recovery-stage-'+a['ticket']),'prior-activate-stage-path')
-    root=signed(s['root-receipt.json'],ROOT_PROTOCOL,verify_root);p=signed(s['owner-approval.json'],PROTOCOL,verify_site)
+    root=signed(s['root-receipt.json'],root_domain,verify_root);p=signed(s['owner-approval.json'],owner_domain,verify_site)
     require(root['newProfileSha256']==sha(s['new-profile.json']) and decode(s['new-profile.json'],32768)['hostProfileSha256']==sha(s['new-host-profile.json'])
         and decode(s['new-profile.json'],32768)['evidenceSha256']==sha(s['new-evidence.py']),'prior-activate-stage-profile')
     oldtransport=canonical({'protocol':'odisseu-contabo-service-v2','profileSha256':a['oldProfileSha256'],'codeManifestSha256':sha(s['old-manifest.json'])})
@@ -95,17 +100,18 @@ def activate(stage,journal,*,base,code,config,new_code,inbox,outbox,transport_ui
         require(quiescent() is True and sha(canonical(j._checked('active.json')))==p['failedReleaseSha256']
             and sha(canonical(j._checked('candidate-pipeline-active.json')))==p['candidateProofSha256']
             and not os.path.lexists(j.path/(p['failedReleaseTicket']+'-complete.json')),'prior-activate-failure-pin')
-        terminal=j._checked('prior-reconcile-'+a['ticket']+'-terminal.json')
+        terminal=j._checked(terminal_prefix+a['ticket']+'-terminal.json')
         require(terminal['envelope'].encode('ascii')==s['root-receipt.json'] and terminal['envelopeSha256']==a['rootReceiptSha256'],'prior-activate-root-terminal')
         require(sha(exact(base/'profile.json',owner_uid,0o400))==a['oldProfileSha256']
             and sha(exact(base/'public-baseline.json',owner_uid,0o400))==p['oldBaselineSha256']
             and exact(config/'transport-profile.json',owner_uid,0o444)==oldtransport and
             manifest(s['old-manifest.json'],code,owner_uid) and manifest(s['new-manifest.json'],new_code,owner_uid),'prior-activate-old-pins')
         old_inventory={}
-        for n in EPOCH_DIRS:
+        epoch_dirs=tuple(n for n in EPOCH_DIRS if not (repeat and n=='recovery-code' and not os.path.lexists(base/n)))
+        for n in epoch_dirs:
             directory(base/n,owner_uid,0o700);old_inventory[n]=inventory(base/n,owner_uid)
         old_inventory['code']=inventory(code,owner_uid)
-        for n in EPOCH_FILES:exact(base/n,owner_uid,0o400,1024*1024)
+        for n in epoch_files:exact(base/n,owner_uid,0o400,1024*1024)
         require(verify_staged(p,s,root) is True and verify_authority()==root['physicalEvidenceSha256'] and quiescent() is True,'prior-activate-independent-proof')
         claimed=clock();require(now<=claimed<a['expiresAt'],'prior-activate-expired-before-intent')
         exclusive(stage/'activation.intent',canonical({'ticket':a['ticket'],'claimedAt':claimed,
@@ -116,7 +122,7 @@ def activate(stage,journal,*,base,code,config,new_code,inbox,outbox,transport_ui
         # Preserve entire old epoch, including original failed active and
         # candidate, proofs/backup, abandoned history, and old code. No fake
         # terminal, no deletion. Lock remains held on old journal inode.
-        for n in EPOCH_FILES+EPOCH_DIRS:
+        for n in epoch_files+epoch_dirs:
             os.rename(base/n,archive/n);sync(base);sync(archive)
         os.rename(code,archive/'code');sync(code.parent);sync(archive)
         exclusive(archive/'transport-profile.json',oldtransport)
@@ -140,7 +146,7 @@ def activate(stage,journal,*,base,code,config,new_code,inbox,outbox,transport_ui
         require(sha(exact(archive/'journal'/'active.json',owner_uid,0o600))==p['failedReleaseSha256']
             and sha(exact(archive/'journal'/'candidate-pipeline-active.json',owner_uid,0o600))==p['candidateProofSha256'],
             'prior-activate-archive-failure')
-        r={'protocol':COMPLETE_PROTOCOL,'kind':'root-prior-recovery-activated-no-release','ticket':a['ticket'],
+        r={'protocol':complete_domain,'kind':complete_kind,'ticket':a['ticket'],
            'ackSha256':sha(ack_raw),'rootReceiptSha256':a['rootReceiptSha256'],'oldProfileSha256':a['oldProfileSha256'],
            'newProfileSha256':a['newProfileSha256'],'newBaselineSha256':a['newBaselineSha256'],
            'newCodeManifestSha256':a['newCodeManifestSha256'],'oldEpochArchiveSha256':archive_sha,'claimedAt':claimed,'releaseAuthority':False}
@@ -149,9 +155,10 @@ def activate(stage,journal,*,base,code,config,new_code,inbox,outbox,transport_ui
         # without starting it and independently check real prior authority.
         require(quiescent() is True and verify_new(s,root,archive)==root['physicalEvidenceSha256']
             and manifest(s['new-manifest.json'],code,owner_uid),'prior-activate-post-switch-proof')
-        b=canonical(r);sig=sign_root(COMPLETE_PROTOCOL.encode()+b'\n'+b)
+        if repeat:r.update(parentRootReceiptSha256=root['parentRootReceiptSha256'],parentActivationCompleteSha256=root['parentActivationCompleteSha256'])
+        b=canonical(r);sig=sign_root(complete_domain.encode()+b'\n'+b)
         env=canonical({'payload':b.decode('ascii'),'signature':base64.b64encode(sig).decode('ascii')})
-        require(signed(env,COMPLETE_PROTOCOL,verify_root)==r,'prior-activate-complete-signature')
+        require(signed(env,complete_domain,verify_root)==r,'prior-activate-complete-signature')
         # Fixed file containing signed historical evidence, never a release.
         exclusive(base/'prior-recovery.json',canonical({'approvalEnvelope':s['owner-approval.json'].decode('ascii'),
             'rootReceiptEnvelope':s['root-receipt.json'].decode('ascii'),'ackEnvelope':ack_raw.decode('ascii'),
