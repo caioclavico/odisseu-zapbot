@@ -40,6 +40,8 @@ class TopologyCycleGuard:
         digest=result.get("holder_continuity_sha256")
         if not sha(digest):
             raise TopologyRefused("topology-cycle-continuity")
+        if self.pending and digest!=self.pending[0]:
+            raise TopologyRefused("topology-cycle-not-exact")
         self.pending.append(digest)
         return result
 

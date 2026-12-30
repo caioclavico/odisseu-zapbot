@@ -19,6 +19,8 @@ class Guard(unittest.TestCase):
         for results in (["a"*64],["a"*64,"b"*64]):
             it=iter(results);g=TopologyCycleGuard(lambda **_:{"holder_continuity_sha256":next(it)})
             g.begin()
-            for _ in results:g.observe()
+            g.observe()
+            if len(results)>1:
+                with self.assertRaises(TopologyRefused):g.observe()
             with self.assertRaises(TopologyRefused):g.finish(True)
             self.assertIsNone(g.previous)

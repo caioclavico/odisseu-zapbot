@@ -23,3 +23,36 @@ The deployed 19s witness emitter has an independent 17s renewal-gap guard; neith
 ## Safe activation
 
 Read-only shadow validation of reviewed code against exact current live topology without signing or changing authority can precede activation. No in-place edit of sealed live code. An owner-approved protected maintenance transition must independently verify the existing runtime and original failure history, drain/freeze the writer, capture fresh native checkpoint, fence old authority, archive its markers, verify the new immutable manifest, rotate to a fresh claim over the same containers/session, perform frozen witness and release proofs, then repin telemetry. The V2 release executor remains paused until separately verified signed recovery/enrollment is complete. This review is not authorization to deploy or a promise of zero downtime.
+
+## Exact three-template integration and admission
+
+The source-only `topology_guard_wiring.wire_templates` accepts three exact
+pre-authorized source hashes and returns the revised controller, proof and
+frozen-start templates without I/O. It refuses unknown callback shapes,
+old collector mismatches, non-19s witness emission, duplicate/changed input
+pins, or malformed loop wiring. A second observation with a distinct holder
+continuity fails inside the callback before the original witness emitter can
+publish. The emitter itself remains byte-identical; its historical deployed
+copy is a test fixture (not installed or selected by a production path).
+
+The host evidence module and enrollment parser accept the new dependency
+only as the exact reviewed collector+guard+unchanged 19s witness SHA tuple.
+The old seven-file manifest remains supported; the new collector without
+its exact guard is rejected, as is an arbitrary added module. This is not an
+authorization for an unsigned host profile or code install.
+
+Operational activation requires an independent signed transition from the
+actual recovered, healthy prior runtime. It must preserve the old ordinary
+and independent epoch journals, previous bootstrap and release receipts,
+all volumes and holders, source retirement, native identity and bases; stage
+the exact new collector/guard and three templates as reviewed immutable bytes;
+then pause both executors, freeze/drain without a candidate, and use a fresh
+native checkpoint and claim over the same holders. The new controller seal,
+template hashes, host-code pins, host profile and normal/independent manifests
+must be explicitly approved and bound to the new signed baseline/profile.
+Verify the independent web keys remain the same, and never relabel a runtime
+fence as a candidate publication failure. Resume web executors only after
+verified same-holder READY, telemetry and independent signed reconciliation.
+Do not repeat an ambiguous operation or treat the old profile as current
+after a physical readmission. No automatic deployment is authorized by this
+source change.
