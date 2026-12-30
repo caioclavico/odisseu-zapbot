@@ -36,6 +36,13 @@ def approval(raw,verify,now):
         and p['approvedAt']<=now<p['expiresAt']<=p['approvedAt']+1800,'prior-reconcile-approval')
     return p
 
+def physical_claim_digest(claim):
+    # The physical first-holder receipt hashes the canonical ASCII JSON
+    # record INCLUDING its required terminating LF. The release-plan JSON
+    # canonicalization intentionally excludes LF. These are distinct domains.
+    return sha(canonical(claim)+b'\n')
+
+
 def evidence(p,failed,plan,candidate,raw,live):
     """Validate exact evidence already read securely by independent root adapter."""
     require(set(raw)==set(RECOVERY_FILES) and all(type(x) is bytes for x in raw.values()),'prior-reconcile-evidence-files')
@@ -65,9 +72,10 @@ def evidence(p,failed,plan,candidate,raw,live):
         and a['releaseAuthority'] is False and a['checkpoint']==n['checkpoint'] and n['releaseAuthority'] is False
         and covers(a['checkpoint'],plan['checkpoint']) and matches(HEX64,n['receiptSha256']),'prior-reconcile-readmission')
     new={**old,'claimSha256':a['newClaimSha256'],'enrollmentSha256':a['enrollmentSha256']};_identity(new,current=True)
-    require(r['old-claim']['sha256']==old['claimSha256'] and r['new-claim']['sha256']==new['claimSha256']
-        and sha(canonical(r['old-claim']['claim']))==old['claimSha256']
-        and sha(canonical(r['new-claim']['claim']))==new['claimSha256']
+    require(r['old-claim']['status']==r['new-claim']['status']=='CLAIMED_NO_AUTHORITY'
+        and r['old-claim']['sha256']==old['claimSha256'] and r['new-claim']['sha256']==new['claimSha256']
+        and physical_claim_digest(r['old-claim']['claim'])==old['claimSha256']
+        and physical_claim_digest(r['new-claim']['claim'])==new['claimSha256']
         and all(r['old-claim']['claim'][k]==r['new-claim']['claim'][k] for k in r['old-claim']['claim'] if k not in ('instance_id','lease_id'))
         and set(r['old-claim']['claim'])==set(r['new-claim']['claim'])
         and sha(canonical(r['old-topology']))==old['topologySha256'],'prior-reconcile-same-holders')

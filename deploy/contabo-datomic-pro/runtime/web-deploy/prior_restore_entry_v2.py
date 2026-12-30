@@ -12,7 +12,7 @@ from candidate_builder import exclusive,sync
 from preparation_bridge import read_exact,directory
 from phase_journal import Journal
 from prior_restore_activation_v2 import activate,manifest,verify_reviewed_manifest,CHANGED_CODE,ADDED_CODE,stage_files
-from prior_restore_reconciliation_v2 import approval,stage,reenrollment_evidence,signed,PROTOCOL
+from prior_restore_reconciliation_v2 import approval,stage,evidence as verify_recovery_contract,reenrollment_evidence,signed,PROTOCOL
 from prior_restore_host_v2 import evidence,require_idle,module_from
 from github_node_pack_v2 import ENROLLMENT,verify_enrollment
 from github_node_provenance_v2 import BASE as GH,BUILDER_PATH,WORKFLOW,repository
@@ -99,6 +99,18 @@ def review(source):
           'priorReleaseReceiptSha256':old['priorLegacyReceiptSha256'],'recoveryEvidenceSha256':recovery_sha,
           'oldBaselineSha256':sha(ob),'newProfileSha256':sha(nr),'newCodeManifestSha256':sha(nm),
           'newBaselineSha256':sha(nb),'oldBuilderTreeSha':old['builderTreeSha'],'newBuilderTreeSha':tree,'reviewedSourceSha':source,'releaseAuthority':False}
+        # Run the exact pure stage contract during owner review, not only
+        # after owner signs; any protocol encoding/claim mismatch fails before
+        # a new approval is issued.
+        require(verify_recovery_contract(public,failed,plan,candidate,raw,live)==live['identity'],'prior-entry-reviewed-contract')
+        release_claim=j._checked(failed['ticket']+'.json')
+        require(release_claim['ticket']==failed['ticket'] and release_claim['planSha256']==failed['planSha256']
+            and release_claim['claimedAt']==failed['claimedAt'] and release_claim['sourceSha']==failed['sourceSha']
+            and release_claim['phase']=='claimed' and release_claim['receipts']==[]
+            and j._checked('candidate-proved-'+candidate['proofTicket']+'.json')==candidate
+            and not any(os.path.lexists(j.path/('candidate-consumed-'+t+'.json')) for t in (candidate['prepareTicket'],candidate['proofTicket']))
+            and not os.path.lexists(j.path/(failed['ticket']+'-complete.json')) and not any(j.path.glob('prior-reconcile-*-intent.json')),
+            'prior-entry-reviewed-journal')
         new_evidence=reenrollment_evidence(public,live['identity'],stable,oldraw,nr,oldhost,newhost,ob,nb,nm,raw,pubkey,pubpin,
           lambda p,n,m:verify_reviewed_manifest(p,old,n,oldm,m,ev,api),slot_reader(h,live))
         public['newEvidenceSha256']=new_evidence

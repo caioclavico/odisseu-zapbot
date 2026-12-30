@@ -18,17 +18,27 @@ class PriorRestoreTest(unittest.TestCase):
     self.j=Journal(Path(self.tmp.name).resolve(),os.getuid())
     self.site=Ed25519PrivateKey.generate();self.root=Ed25519PrivateKey.generate()
     self.l=live();old=self.l['identity']
-    c1={'instance_id':'old','lease_id':'old','db':'same'};c2={**c1,'instance_id':'new','lease_id':'new'}
-    old['claimSha256']=sha(canonical(c1));top={'roles':{'node':{'id':H('a')}}};old['topologySha256']=sha(canonical(top))
+    # Real physical_claim._canonical, not the release-plan serializer.
+    import importlib.util
+    spec=importlib.util.spec_from_file_location('physical_claim_fixture',Path(__file__).resolve().parent.parent/'physical_claim.py')
+    physical=importlib.util.module_from_spec(spec);spec.loader.exec_module(physical)
+    top={'roles':{'node':{'id':H('a')}}};old['topologySha256']=sha(canonical(top))
+    c1=dict(version=2,generation=1,host_id='synthetic-host',host_boot_id='10000000-0000-0000-0000-000000000001',
+        storage_id='synthetic-storage',source_fence_sha256=H('a'),import_proof_sha256=H('b'),topology_sha256=old['topologySha256'],
+        instance_id='10000000-0000-0000-0000-000000000002',lease_id='10000000-0000-0000-0000-000000000003',
+        writer_container_id=H('d'),peer_container_id=H('e'),pokemon_db_id='odisseu-pokemon-synthetic',platform_db_id='odisseu-platform-synthetic')
+    c2={**c1,'instance_id':'10000000-0000-0000-0000-000000000004','lease_id':'10000000-0000-0000-0000-000000000005'}
+    self.physical=physical
+    old['claimSha256']=sha(physical._canonical(c1))
     self.l['node']=H('a');self.p=plan(self.l,candidate(live('v0.24.5','9','9')))
     self.failed={'ticket':'1'*48,'planSha256':sha(canonical(self.p)),'sourceSha':self.p['sourceSha'],'version':self.p['version'],'announcement':'none','claimedAt':NOW-10,'phase':'writer_drained','state':'failed-preserved','reason':'manual-reconciliation-required','receipts':[{'phase':k,'sha256':H('a')} for k in PHASES]}
     self.c={k:self.p[k] for k in ('current','candidate','sourceSha','version','profileSha256','checkpoint')}
     self.c.update(stage='proved',releaseAuthority=False,proofsSha256=sha(canonical(self.p['proofs'])),proofTicket='2'*48,prepareTicket='3'*48)
-    f=sha(canonical(self.failed));self.new={**old,'claimSha256':sha(canonical(c2)),'enrollmentSha256':H('8')}
+    f=sha(canonical(self.failed));self.new={**old,'claimSha256':sha(physical._canonical(c2)),'enrollmentSha256':H('8')}
     self.r={'failed-active':self.failed,'failed-plan':self.p,
       'intent':{'status':'PRIOR_0245_DRAIN_RECOVERY_INTENT_NO_RELEASE','oldIdentity':old,'planSha256':self.failed['planSha256'],'oldClaimSha256':old['claimSha256'],'failedReleaseSha256':f,'releaseAuthority':False},
       'readmitted':{'status':'PRIOR_0245_SAME_HOLDERS_READMITTED_NO_RELEASE','failedReleaseSha256':f,'oldClaimSha256':old['claimSha256'],'newClaimSha256':self.new['claimSha256'],'enrollmentSha256':self.new['enrollmentSha256'],'topologySha256':old['topologySha256'],'checkpoint':self.p['checkpoint'],'releaseAuthority':False},
-      'old-topology':top,'old-claim':{'sha256':old['claimSha256'],'claim':c1},'new-claim':{'sha256':self.new['claimSha256'],'claim':c2},
+      'old-topology':top,'old-claim':{'status':'CLAIMED_NO_AUTHORITY','sha256':old['claimSha256'],'claim':c1},'new-claim':{'status':'CLAIMED_NO_AUTHORITY','sha256':self.new['claimSha256'],'claim':c2},
       'native-checkpoint':{'checkpoint':self.p['checkpoint'],'receiptSha256':H('f'),'releaseAuthority':False},
       'release.complete':{'status':'PRIOR_0245_WHATSAPP_READY_NO_CANDIDATE','failedReleaseSha256':f,'enrollmentSha256':self.new['enrollmentSha256'],'releaseLogSha256':H('a'),'freshProofSha256':H('b'),'releaseAuthority':False},
       'telemetry-complete':{'status':'PRIOR_0245_TELEMETRY_RECOVERED','failedReleaseSha256':f,'releaseAuthority':False,'timerActive':True,'new':{'enrollmentSha256':self.new['enrollmentSha256'],'claimSha256':self.new['claimSha256'],'topologySha256':old['topologySha256'],'node':H('a'),'nodeImage':old['images']['node']},'exporterSha256':H('b'),'schemaSha256':H('c')}}
@@ -47,6 +57,23 @@ class PriorRestoreTest(unittest.TestCase):
     self.assertEqual((self.j.path/'active.json').read_bytes(),before);self.assertEqual((self.j.path/'candidate-pipeline-active.json').read_bytes(),c)
     self.assertFalse(list(self.j.path.glob('*-complete.json')))
     with self.assertRaises(Refused):self.run_stage()
+ def test_actual_physical_digest_and_no_lf_rejection(self):
+    for k in ('old-claim','new-claim'):
+      c=self.r[k]
+      self.assertEqual(physical_claim_digest(c['claim']),sha(self.physical._canonical(c['claim'])))
+      self.assertNotEqual(physical_claim_digest(c['claim']),sha(canonical(c['claim'])))
+      self.assertEqual(c['sha256'],physical_claim_digest(c['claim']))
+    self.r['new-claim']['sha256']=sha(canonical(self.r['new-claim']['claim']));self.repin()
+    with self.assertRaises(Refused):self.run_stage()
+ def test_physical_claim_holder_drift_refuses_even_with_correct_digest(self):
+    c=self.r['new-claim']['claim'];c['writer_container_id']=H('f')
+    digest=physical_claim_digest(c)
+    self.r['new-claim']['sha256']=digest
+    self.r['readmitted']['newClaimSha256']=digest
+    self.r['telemetry-complete']['new']['claimSha256']=digest
+    self.l['identity']['claimSha256']=digest
+    self.repin()
+    with self.assertRaisesRegex(Refused,'prior-reconcile-same-holders'):self.run_stage()
  def test_wrong_candidate_or_new_image_refuses(self):
     self.l['identity']={**self.new,'images':self.p['candidate']['images']}
     with self.assertRaises(Refused):self.run_stage()
