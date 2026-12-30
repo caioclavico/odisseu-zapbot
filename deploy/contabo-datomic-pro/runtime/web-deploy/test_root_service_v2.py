@@ -62,6 +62,16 @@ class RootServiceTest(unittest.TestCase):
   self.put('release-ticket.json',release_ticket(p,'9',now=self.now+1));self.now+=1
   self.assertEqual(self.c.cycle(),'V2_RELEASE_EXECUTED_AWAITING_TERMINAL_CONSUME')
   n=len(calls);self.c.cycle();self.assertEqual(len(calls),n)
+ def test_incident_and_code_only_genesis_reach_positive_real_coordinator(self):
+  for kind,route in (('root-runtime-incident-genesis-v1','release/runtime-incident-genesis-v1'),('root-executor-code-genesis-v1','release/executor-code-v1-genesis')):
+   g={'kind':kind,'profileSha256':self.rt.profile.sha256,'rootReceiptSha256':H('a'),'activationCompleteSha256':H('b'),'previousRootReceiptSha256':H('c'),'current':self.rt.h.live['identity'],'releaseAuthority':False}
+   self.c.genesis=lambda:g
+   self.assertEqual(self.c.cycle(),'V2_IDLE')
+   self.assertEqual(self.out(route),g)
+   self.assertTrue(self.out('release/heartbeat')['prepareAllowed'])
+   self.assertEqual(forwardable(route,(self.root/'outbox'/filename(route)).read_bytes(),self.now),(self.root/'outbox'/filename(route)).read_bytes())
+  self.c.genesis=lambda:{'kind':'arbitrary'}
+  with self.assertRaisesRegex(Refused,'v2-genesis-kind'):self.c.cycle()
  def test_full_pipeline_publish_and_consumed_heartbeat(self):
   ready=self.prepare_and_prove();p=decode(ready['plan'].encode(),MAX)
   self.put('release-ticket.json',release_ticket(p,'9',now=self.now+1));self.now+=1

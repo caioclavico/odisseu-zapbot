@@ -7,6 +7,8 @@ from phase_journal import Journal
 from prior_restore_activation_v2 import exact,manifest,inventory,replace,EPOCH_DIRS,EPOCH_FILES,stage_files
 from healthy_checkpoint_v5 import verify_ack,signed,PROTOCOL,ROOT_PROTOCOL,COMPLETE_PROTOCOL,history_digest
 
+from machine_v2 import NORMAL_OUTBOX_FILES
+
 def activate(stage,journal,*,base,code,config,new_code,inbox,outbox,transport_uid,ack_raw,verify_site,verify_root,sign_root,verify_staged,verify_authority,verify_new,history,quiescent,clock,owner_uid=0):
     stage,base,code,config,new_code,inbox,outbox=map(pathlib.Path,(stage,base,code,config,new_code,inbox,outbox))
     require(type(journal) is Journal and journal.path==base/'journal','checkpoint-activate-journal')
@@ -31,7 +33,7 @@ def activate(stage,journal,*,base,code,config,new_code,inbox,outbox,transport_ui
         old_inventory['code']=inventory(code,owner_uid)
         files=EPOCH_FILES+('prior-recovery.json',)
         for n in files:exact(base/n,owner_uid,0o400,1024*1024)
-        require(not any(inbox.iterdir()) and all(f.name in ('release-heartbeat.json','release-recovered-genesis-v2.json','release-recovered-genesis-v3.json','release-recovered-genesis-v4.json','release-recovery-bootstrap-genesis-v4.json','release-recovery-bootstrap-genesis-v4-cold.json','release-recovered-genesis-v5.json','release-runtime-incident-genesis-v1.json','release-baseline.json','release-receipt.json','release-progress.json','release-readiness.json','prepare-receipt.json','prepare-progress.json','proofs-progress.json','proofs-receipt.json') and f.is_file() and not f.is_symlink() for f in outbox.iterdir()) and verify_staged(p,s,r) is True and verify_authority()==r['physicalEvidenceSha256'] and quiescent() is True,'checkpoint-activate-proof')
+        require(not any(inbox.iterdir()) and all(f.name in NORMAL_OUTBOX_FILES and f.is_file() and not f.is_symlink() for f in outbox.iterdir()) and verify_staged(p,s,r) is True and verify_authority()==r['physicalEvidenceSha256'] and quiescent() is True,'checkpoint-activate-proof')
         claimed=clock();require(now<=claimed<a['expiresAt'],'checkpoint-activate-expired')
         exclusive(stage/'activation.intent',canonical({'ticket':a['ticket'],'claimedAt':claimed,'rootReceiptSha256':a['rootReceiptSha256'],'ackSha256':sha(ack_raw),'releaseAuthority':False}))
         exclusive(stage/'site-activation-ack.json',ack_raw)

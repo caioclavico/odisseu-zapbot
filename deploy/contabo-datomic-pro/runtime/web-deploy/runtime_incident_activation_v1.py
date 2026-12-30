@@ -13,7 +13,7 @@ from runtime_incident_transition_v1 import ack,root_receipt,sign,COMPLETE,PINS
 from runtime_incident_evidence_v1 import validate,PROTOCOL as EV_DOMAIN
 from prior_restore_reconciliation_v2 import signed
 
-NORMAL_OUT={'release-heartbeat.json','release-recovered-genesis-v2.json','release-recovered-genesis-v3.json','release-recovered-genesis-v4.json','release-recovery-bootstrap-genesis-v4.json','release-recovery-bootstrap-genesis-v4-cold.json','release-recovered-genesis-v5.json','release-runtime-incident-genesis-v1.json','release-baseline.json','release-receipt.json','release-progress.json','release-readiness.json','prepare-receipt.json','prepare-progress.json','proofs-progress.json','proofs-receipt.json'}
+from machine_v2 import NORMAL_OUTBOX_FILES as NORMAL_OUT
 
 def activate(stage,j,ij,*,base,code,config,new_code,inbox,outbox,transport_uid,ibase,icode,iconfig,new_icode,ii,io,independent_uid,ack_raw,verify_site,verify_root,sign_root,verify_current,verify_staged,verify_new,quiet,key_digest,clock,uid=0):
     stage,base,code,config,new_code,inbox,outbox,ibase,icode,iconfig,new_icode,ii,io=map(pathlib.Path,(stage,base,code,config,new_code,inbox,outbox,ibase,icode,iconfig,new_icode,ii,io));s=stage_files(stage,uid);evraw=exact(stage/'incident-evidence.json',uid,0o400);ev=validate(signed(evraw,EV_DOMAIN,verify_root));r=root_receipt(s['root-receipt.json'],verify_root,s['owner-approval.json'],verify_site,ev,sha(evraw));now=clock();a=ack(ack_raw,verify_site,s['root-receipt.json'],verify_root,s['owner-approval.json'],ev,sha(evraw),now)
