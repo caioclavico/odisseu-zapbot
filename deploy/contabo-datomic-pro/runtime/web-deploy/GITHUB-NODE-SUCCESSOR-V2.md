@@ -5,7 +5,7 @@ credentials, a self-hosted runner, a database, session or host data. PR/dev runs
 execute synthetic tests only. A master **push** may generate the artifact, but
 only after the owner has independently established a reproducible public
 baseline and an enrolled root-controlled policy. The workflow deliberately
-fails when that baseline does not exist or the previous build does not match.
+fails when that baseline or its immutable public predecessor artifact does not exist or does not match the signed hashes.
 
 ## Baseline enrollment (not provisioned by this PR)
 
@@ -100,3 +100,41 @@ or release authorization.
 No actual baseline or credentials are configured by this PR. Real
 artifact/proof/publication availability remains blocked until independently
 enrolled prerequisites are verified; synthetic CI cannot unblock publication.
+
+
+## Exact immutable predecessor, not a rebuilt historical binary
+
+The 0.24.5 canonical publication used the public-only artifact with run
+52564886437, artifact 18164235185, source a600aa92728857cc0f7a9b04bddc6e607ca7ece2,
+SHA256 46976827e575d6acc2e76007007a22b7a1d9b8f39e170cd9bc76af2b7f4b7fc4.
+Its corrected master baseline is 7529fe2aa9ca20906ae59d421015230072454eb0.
+The verifier independently pins that source/tree lineage and the three exact
+reviewed non-runtime changed blobs. Canonical artifact manifest and all
+83 public files are authenticated; materialize only the seven (or exact
+enrolled inventory of) public source slots and require each byte hash to
+match the root-signed baseline. Never use the installed runtime as a source,
+a rebuilt historical JS file with a different hash, or a mutable branch
+archive as authority.
+
+After successful Node publication and signed baseline rotation, select
+the predecessor artifact from the exact successful original master-push
+workflow/run/source, verify GitHub artifact ID, repo, digest and non-expiry,
+and use the manifest's base64 public candidate bytes as the next
+predecessor. Every slot must be present, the new hash must equal the byte
+hash, and all hashes must exactly match the new signed baseline. The
+existing root independently verifies current candidate artifact provenance,
+live predecessor file hashes and inverse compatibility; these controls are
+unchanged. Only candidate is compiled. GitHub Actions token has Contents
+and Actions read, is unset before candidate build. No production key.
+
+Previous artifacts can expire. Future candidate artifacts request 90-day
+retention, but expiration is not a reason to relax the exact baseline
+check. Until an owner-authorized durable public artifact archive is enrolled,
+a missing/expired prior artifact or different enrolled profile fails closed.
+The canonical initial artifact has the original 14-day retention; preserve
+it separately before expiry if required. No storage migration or release
+asset publication is performed by this change. A reviewed new workflow SHA
+and builder tree require explicit root profile admission and corresponding
+Site baseline profile/genesis binding before this workflow can publish
+anything; do not simply replace the GitHub variable or accept a changed
+builder without the independent root trust update.
