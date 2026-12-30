@@ -78,6 +78,9 @@ def main():
     bk=load_der_private_key(read0(NORMAL/'identity'/'baseline-signing.der',0,0o600,256),None);need(isinstance(bk,Ed25519PrivateKey))
     der=bk.public_key().public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo);bp=base64.b64encode(der).decode('ascii');bpin=sha(der)
     parent=parent_chain(NORMAL,NORMAL,normal_site,normal_root,full=False,installed_manifest=nm,baseline_public=bp,baseline_pin=bpin)
+    if not changed and np.get('recoveryProtocol')=='runtime-incident-v1':
+        from runtime_incident_resume_guard_v1 import require_resumed
+        require_resumed(NORMAL,np,normal_site,normal_root,p)
     if not changed:
         require(parent['profileSha256']==p['profileSha256'] and parent['rootReceiptSha256']==p['parentRootReceiptSha256'],'independent-normal-parent')
     else:
