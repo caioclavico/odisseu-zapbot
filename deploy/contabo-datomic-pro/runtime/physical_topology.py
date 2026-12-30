@@ -30,6 +30,7 @@ APPLICATION_NETWORKS = {"storage", "client", "app", "egress"}
 MTLS_NAMESPACE = {"peer-tunnel": "peer", "writer-tunnel": "writer"}
 ROLE_NETS = {"postgres": {"storage"}, "transactor": {"storage"}, "peer": {"storage", "client"},
              "writer": {"client"}, "native-reader": {"storage"}, "peer-tunnel": set(), "writer-tunnel": set(), "node": {"app", "egress"}}
+AI_PROVIDER_FILES = {"GEMINI_API_KEY_FILE": "gemini_api_key", "GROQ_API_KEY_FILE": "groq_api_key", "TMDB_API_KEY_FILE": "tmdb_api_key", "SPOTIFY_CLIENT_ID_FILE": "spotify_client_id", "SPOTIFY_CLIENT_SECRET_FILE": "spotify_client_secret", "ODISSEU_TELEMETRY_HMAC_KEY_FILE": "telemetry_hmac_key", "ODISSEU_DASHBOARD_ADMIN_TOKEN_FILE": "dashboard_admin_token"}
 ROLE_SECRETS = {
     "postgres": {"pg_admin", "pg_cert", "pg_key", "datomic_password"},
     "transactor": {"datomic_password", "pg_ca"},
@@ -138,6 +139,25 @@ def _extra_binds(role, version):
         return {"/proof-input": ("native-requests", False), "/proof-output": ("native-proof", True)}
     return ROLE_EXTRA_BINDS[role]
 
+def _ai_secrets(env, role):
+    entries=dict(x.split("=",1) for x in env)
+    need(not {k.removesuffix("_FILE") for k in AI_PROVIDER_FILES}.intersection(entries))
+    configured=set(entries).intersection(AI_PROVIDER_FILES)
+    if configured:
+        need(role=="node" and (("SPOTIFY_CLIENT_ID_FILE" in configured)==("SPOTIFY_CLIENT_SECRET_FILE" in configured)))
+        need(all(entries[k]=="/run/secrets/"+AI_PROVIDER_FILES[k] for k in configured))
+    dashboard = "ODISSEU_TELEMETRY_HMAC_KEY_FILE" in configured
+    need(dashboard == ("ODISSEU_DASHBOARD_ADMIN_TOKEN_FILE" in configured))
+    if role == "node":
+        if dashboard:
+            need(entries.get("ODISSEU_TELEMETRY_ENABLED")=="true" and entries.get("ODISSEU_DASHBOARD_ENABLED")=="true"
+                 and entries.get("ODISSEU_DASHBOARD_ADMIN_ONLY")=="true" and entries.get("ODISSEU_TELEMETRY_FILE")=="/app/data/dashboard-telemetry/aggregates.json"
+                 and entries.get("ODISSEU_DASHBOARD_BIND","127.0.0.1")=="127.0.0.1" and not entries.get("ODISSEU_POKEMOMETRO_URL"))
+        else:
+            need(entries.get("ODISSEU_TELEMETRY_ENABLED")!="true" and entries.get("ODISSEU_DASHBOARD_ENABLED")!="true")
+    return {AI_PROVIDER_FILES[k] for k in configured}
+
+
 def _env_keys(env, role, version=1):
     need(isinstance(env, list) and all(isinstance(e, str) and "=" in e for e in env))
     keys = [e.split("=", 1)[0] for e in env]
@@ -147,6 +167,7 @@ def _env_keys(env, role, version=1):
     forbidden = {k for k in keys if (re.search(r"(TOKEN|PASSWORD|SECRET|ACCESS_KEY)", k)
                                       and not k.endswith("_FILE")) or k.startswith("DOCKER_")}
     need(not forbidden)
+    ai_secrets = _ai_secrets(env, role)
     if role == "node":
         entries=dict(e.split("=",1) for e in env)
         need(entries.get("POKEMON_JVM_URL")=="http://odisseu-a6-jvm:18090" and entries.get("PLATFORM_JVM_URL")==entries["POKEMON_JVM_URL"]
@@ -166,10 +187,12 @@ def _env_keys(env, role, version=1):
         if k.endswith("_FILE"):
             # The durable maintenance marker is data, not a credential.
             # Admit only the exact Node path already inside its pinned mount.
-            if role == "node" and k == "ODISSEU_NODE_MAINTENANCE_FILE":
+            if role == "node" and k == "ODISSEU_TELEMETRY_FILE":
+                need(val == "/app/data/dashboard-telemetry/aggregates.json")
+            elif role == "node" and k == "ODISSEU_NODE_MAINTENANCE_FILE":
                 need(val == "/app/data/a6-maintenance.json")
             else:
-                need(val in {"/run/secrets/" + name for name in _role_secrets(role, version)})
+                need(val in {"/run/secrets/" + name for name in _role_secrets(role, version) | ai_secrets})
         if k in {"ODISSEU_WHATSAPP_ENABLED", "WHATSAPP_ENABLED", "WA_ENABLED"}:
             need(val in {"0", "false", "off"})
     return sorted(keys)
@@ -179,7 +202,7 @@ def _normalized_mounts(container, role, storage_id, version=1):
     mounts = container["Mounts"]
     need(isinstance(mounts, list))
     result = []
-    expected_secrets = _role_secrets(role, version)
+    expected_secrets = _role_secrets(role, version) | _ai_secrets(container.get("Config",{}).get("Env",[]), role)
     seen_secrets = set()
     seen_dest = set()
     pg_volume = False
@@ -502,6 +525,44 @@ def _inspect_containers_local(ids):
     return rows
 
 
+def _allowed_unix_get(path):
+    # All routes fixed, read-only, unversioned local Engine API; no redirects,
+    # arbitrary query strings, host addresses, or user-controlled path segments.
+    if path in ("/info", "/containers/json?all=1", "/volumes"):
+        return True
+    for prefix, validate in (("/networks/", sha), ("/volumes/", volume_name)):
+        if path.startswith(prefix):
+            return validate(path.removeprefix(prefix))
+    return False
+
+def _unix_get_json(path, deadline):
+    need(_allowed_unix_get(path) and time.monotonic() < deadline)
+    need(os.geteuid() == 0)
+    st=os.stat(SOCKET)
+    need(stat.S_ISSOCK(st.st_mode) and st.st_uid == 0 and not (st.st_mode & 0o007))
+    need(not any(k.startswith(("DOCKER_", "COMPOSE_")) for k in os.environ))
+    conn=_LocalDockerInspect("localhost",timeout=min(3,deadline-time.monotonic()))
+    try:
+        conn.request("GET",path,headers={"Connection":"close"})
+        response=conn.getresponse()
+        need(response.status==200)
+        raw=response.read(INSPECT_MAX+1)
+        need(0<len(raw)<=INSPECT_MAX and time.monotonic()<deadline)
+        return json.loads(raw,object_pairs_hook=_json_unique),len(raw)
+    finally:
+        conn.close()
+
+def _unix_exact_inspects(prefix,ids,key,deadline,predicate):
+    need(1<=len(ids)<=128 and len(set(ids))==len(ids) and all(predicate(x) for x in ids))
+    total=0;out=[]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for wanted,(row,size) in zip(ids,pool.map(lambda cid:_unix_get_json(prefix+cid,deadline),ids)):
+            need(isinstance(row,dict) and row.get(key)==wanted)
+            total+=size;need(total<=INSPECT_MAX and time.monotonic()<deadline)
+            out.append(row)
+    need(len(out)==len(ids))
+    return out
+
 def collect_local_inventory(plan):
     """Future root-only collector, exactly list/inspect; not invoked by tests or CLI.
 
@@ -517,25 +578,36 @@ def collect_local_inventory(plan):
         # These read-only channels are independent; bound each subprocess
         # unchanged, and still require both complete snapshots to match.
         def read_containers():
-            ids = _docker_read(["container", "ls", "-a", "-q", "--no-trunc"]).decode("ascii").splitlines()
-            need(1 <= len(ids) <= 128 and len(set(ids)) == len(ids) and all(sha(x) for x in ids))
-            rows = _inspect_containers_local(ids)
-            need(isinstance(rows, list) and {x["Id"] for x in rows} == set(ids))
-            return rows
+            rows,_=_unix_get_json("/containers/json?all=1",time.monotonic()+10)
+            need(isinstance(rows,list))
+            ids=[row["Id"] for row in rows]
+            need(1<=len(ids)<=128 and len(set(ids))==len(ids) and all(sha(x) for x in ids))
+            result=_inspect_containers_local(ids)
+            need(isinstance(result,list) and {x["Id"] for x in result}==set(ids))
+            return result
         def read_volumes():
-            names = _docker_read(["volume", "ls", "-q"]).decode("ascii").splitlines()
-            need(1 <= len(names) <= 128 and len(set(names)) == len(names) and all(volume_name(x) for x in names))
-            return names, json.loads(_docker_read(["volume", "inspect", *names]), object_pairs_hook=_json_unique)
+            deadline=time.monotonic()+10
+            payload,_=_unix_get_json("/volumes",deadline)
+            need(isinstance(payload,dict) and isinstance(payload.get("Volumes"),list) and not payload.get("Warnings"))
+            names=[v["Name"] for v in payload["Volumes"]]
+            need(1<=len(names)<=128 and len(set(names))==len(names) and all(volume_name(x) for x in names))
+            return names,_unix_exact_inspects("/volumes/",names,"Name",deadline,volume_name)
+        def read_networks():
+            return _unix_exact_inspects("/networks/",network_ids,"Id",time.monotonic()+10,sha)
+        def read_root():
+            d,_=_unix_get_json("/info",time.monotonic()+10)
+            need(isinstance(d,dict))
+            return d["DockerRootDir"]
         with ThreadPoolExecutor(max_workers=4) as pool:
-            root_future = pool.submit(_docker_read, ["info", "--format", "{{.DockerRootDir}}"])
-            containers_future = pool.submit(read_containers)
-            networks_future = pool.submit(_docker_read, ["network", "inspect", *network_ids])
-            volumes_future = pool.submit(read_volumes)
-            docker_root = root_future.result().decode("ascii").strip()
-            need(docker_root == "/var/lib/docker")
-            containers = containers_future.result()
-            networks = json.loads(networks_future.result(), object_pairs_hook=_json_unique)
-            names, volumes = volumes_future.result()
+            root_future=pool.submit(read_root)
+            containers_future=pool.submit(read_containers)
+            networks_future=pool.submit(read_networks)
+            volumes_future=pool.submit(read_volumes)
+            docker_root=root_future.result()
+            need(docker_root=="/var/lib/docker")
+            containers=containers_future.result()
+            networks=networks_future.result()
+            names,volumes=volumes_future.result()
         need(isinstance(networks, list) and {x["Id"] for x in networks} == set(network_ids))
         need(isinstance(volumes, list) and {v["Name"] for v in volumes} == set(names))
         for v in volumes:
