@@ -1,7 +1,7 @@
 """Full synthetic V3 history -> a cold same-holder boot -> signed distinct
 cold bootstrap -> immutable new epoch, with historical failure preserved.
 No production, Docker, or live release authority."""
-import os,unittest,base64
+import os,unittest,base64,subprocess,tempfile,pathlib,shutil,json
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.rsa import generate_private_key
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
@@ -16,7 +16,7 @@ from prior_restore_reconciliation_v2 import signed
 from github_node_pack_v2 import ENROLLMENT
 from repeated_recovery_archive_v3 import parent_chain
 from cold_bootstrap_evidence_v4 import PROTOCOL as EVIDENCE,KIND,topology_transition,verify_envelope
-from cold_bootstrap_host_v4 import validate_receipts
+from cold_bootstrap_host_v4 import validate_receipts,archived_node_marker,decode_receipt
 import recovery_bootstrap_cold_v4 as b
 from recovery_bootstrap_cold_activation_v4 import activate
 
@@ -79,6 +79,29 @@ class ColdBootstrap(unittest.TestCase):
     q.update(protocol=b.RESUME_PROTOCOL,action='resume-bootstrap-executors',activationCompleteSha256=sha(done),approvedAt=NOW,expiresAt=NOW+60)
     self.assertEqual(b.verify_resume(envelope(x.site,b.RESUME_PROTOCOL,q),verify(x.site),done,verify(x.root),ack,root,ap,self.nb,self.nm,NOW),q)
     self.assertFalse((t/'old-epoch'/'journal'/'active.json').exists())
+ def test_actual_node_marker_producer_insertion_order_and_exact_archive(self):
+    # Exercise the actual deployed historical producer, not a reconstructed
+    # Python object. Node is available in the Linux CI and local runtime.
+    node=shutil.which("node")
+    self.assertIsNotNone(node,"Node must be available for the historical marker fixture")
+    root=pathlib.Path(__file__).resolve().parents[4]
+    source=root/"scripts/lib/a6-maintenance.cjs"
+    with tempfile.TemporaryDirectory() as folder:
+        marker=pathlib.Path(folder)/"a6-maintenance.json"
+        code="const {create}=require(process.argv[1]);create({file:process.argv[2]}).enter().catch(e=>{console.error(e.name);process.exitCode=1;});"
+        subprocess.run([node,"-e",code,str(source),str(marker)],check=True,timeout=10,capture_output=True)
+        raw=marker.read_bytes()
+        with self.assertRaisesRegex(Refused,"not-canonical"):decode(raw)
+        doc=archived_node_marker(raw)
+        self.assertEqual(list(doc),["phase","startedAt","quiescentAt"])
+        self.assertEqual(doc["phase"],"quiescent")
+        before=sha(raw)
+        d,_=validate_receipts({**self.receipts,"original-before":raw},self.old,self.new,self.top,self.nt,self.parent["rootReceiptSha256"])
+        self.assertEqual(d["original-before"],doc)
+        self.assertEqual(marker.read_bytes(),raw);self.assertEqual(sha(marker.read_bytes()),before)
+        for bad in (canonical(doc),raw+b"\n",raw.replace(b"quiescent\"",b"open\"",1),raw.replace(b"startedAt\"",b"extra\"",1),raw.replace(b"{",b"{\"phase\":\"quiescent\",",1),raw.replace(b":\"",b": \"",1),raw.replace(doc["startedAt"].encode(),b"2026-13-40T00:00:00.000Z")):
+            with self.assertRaisesRegex(Refused,"cold-receipt-decode-original-before"):decode_receipt("original-before",bad)
+        with self.assertRaisesRegex(Refused,"cold-receipt-decode-storage-complete"):decode_receipt("storage.complete",self.receipts["storage.complete"]+b"\n")
  def test_cold_receipt_and_owner_tamper_refused(self):
     x=self.x
     for name,change in (('storage.complete',{'sameBoot':True}),('native-floors.json',{'basis':{'pokemon':10**12,'platform':10**12}}),('release.complete',{'status':'not-ready'}),('telemetry-repin/complete.json',{'releaseAuthority':True})):
