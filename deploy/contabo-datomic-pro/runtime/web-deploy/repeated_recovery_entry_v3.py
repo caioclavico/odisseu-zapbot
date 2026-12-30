@@ -81,7 +81,8 @@ def stage_path(ticket):
 
 def parent(h):
     p=h.profile
-    return parent_chain(BASE,BASE,pinned_ed25519_verifier(p['siteSPKI'],p['siteKeySha256']),verifier(key('root-signing.der')),installed_manifest=read(CODE/'manifest.json',0o444))
+    bp,bpin=pub(key('baseline-signing.der'))
+    return parent_chain(BASE,BASE,pinned_ed25519_verifier(p['siteSPKI'],p['siteKeySha256']),verifier(key('root-signing.der')),installed_manifest=read(CODE/'manifest.json',0o444),baseline_public=bp,baseline_pin=bpin)
 def evidence(h,epoch=BASE,verified=None):
     return host_evidence(h,verified if verified is not None else parent(h),epoch)
 def verify_reviewed_manifest(p,old,new,om,nm,ev,api):
@@ -106,7 +107,7 @@ def review(source):
            'initialStatus':'NODE_SUCCESSOR_READMITTED_NO_RELEASE','initialExporterSha256':r['telemetry-complete']['exporterSha256']})
         ev=get_source(api,source,'/'.join(BUILDER_PATH)+'/admitted_host_v2.py')
         recovery_sha=recovery_digest(raw)
-        new={**old,'recoveryProtocol':'v3','parentRootReceiptSha256':authority['rootReceiptSha256'],'parentActivationCompleteSha256':authority['activationCompleteSha256'],'priorRestoreEvidenceSha256':recovery_sha,'evidenceSha256':sha(ev),'hostProfileSha256':sha(newhost),
+        new={**{k:v for k,v in old.items() if k not in ('normalLineageSha256','normalPriorReleaseReceiptSha256','oldBaselineSeedSha256','bootstrapEvidenceSha256','independentCodeManifestSha256')},'recoveryProtocol':'v3','parentRootReceiptSha256':authority['rootReceiptSha256'],'parentActivationCompleteSha256':authority['activationCompleteSha256'],'priorRestoreEvidenceSha256':recovery_sha,'evidenceSha256':sha(ev),'hostProfileSha256':sha(newhost),
              'builderTreeSha':tree,'workflowSha256':sha(get_source(api,source,WORKFLOW))};nr=canonical(new)
         ob=read(BASE/'public-baseline.json');baseline,policy=verify_enrollment(ob,pubkey,pubpin)
         nb=canonical(_signed(ENROLLMENT,{**baseline,'profileSha256':sha(nr)},bkey.sign,pubkey,pubpin))

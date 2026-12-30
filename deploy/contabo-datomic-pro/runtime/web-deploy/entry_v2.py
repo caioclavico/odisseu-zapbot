@@ -62,7 +62,10 @@ def main():
     p=decode(profile_raw,32768)
     fields0={'protocol','capabilities','slots','fixtureSha256','evidenceSha256','priorLegacyReceiptSha256','siteSPKI','siteKeySha256','workflowSha256','builderTreeSha','hostProfileSha256'}
     recovered='priorRestoreEvidenceSha256' in p
-    require0(set(p)==fields0|({'priorRestoreEvidenceSha256'} if recovered else set())|({'recoveryProtocol','parentRootReceiptSha256','parentActivationCompleteSha256'} if p.get('recoveryProtocol')=='v3' else set()) and
+    mode=p.get('recoveryProtocol');extra={'recoveryProtocol','parentRootReceiptSha256','parentActivationCompleteSha256'} if mode in ('v3','v4','v4-bootstrap') else set()
+    if mode=='v4':extra|={'normalLineageSha256','normalPriorReleaseReceiptSha256','oldBaselineSeedSha256'}
+    if mode=='v4-bootstrap':extra|={'bootstrapEvidenceSha256','independentCodeManifestSha256'}
+    require0(set(p)==fields0|({'priorRestoreEvidenceSha256'} if recovered else set())|extra and
         p['protocol']=='odisseu-contabo-local-node-service-v2' and p['capabilities']==['node'] and
         re.fullmatch('[a-f0-9]{40}',p['builderTreeSha']) and re.fullmatch('[a-f0-9]{64}',p['workflowSha256']))
     # Local evidence module is separately owner-enrolled after independent
@@ -92,17 +95,26 @@ def main():
             try:key.public_key().verify(s,b);return True
             except Exception:return False
         def recovered_genesis():
-            if p.get('recoveryProtocol')=='v3':
+            if p.get('recoveryProtocol') in ('v3','v4','v4-bootstrap'):
                 from repeated_recovery_archive_v3 import parent_chain
                 from prior_restore_activation_v2 import exact
                 from plan_contract import sha,require
-                parents=parent_chain(BASE,BASE,verify,root_verify,full=False)
+                from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
+                import base64
+                der=baseline_key.public_key().public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)
+                parents=parent_chain(BASE,BASE,verify,root_verify,full=False,baseline_public=base64.b64encode(der).decode('ascii'),baseline_pin=sha0(der),installed_manifest=read0(CODE/'manifest.json',0,0o444,65536))
                 require(parents['profileSha256']==profile.sha256 and parents['depth']>=2,'v3-epoch-profile')
                 record=decode(exact(BASE/'prior-recovery.json',0,0o400))
-                from repeated_recovery_v3 import ROOT_PROTOCOL,signed
-                r=signed(record['rootReceiptEnvelope'].encode('ascii'),ROOT_PROTOCOL,root_verify)
+                from prior_restore_reconciliation_v2 import signed
+                from repeated_recovery_v3 import ROOT_PROTOCOL as V3_ROOT
+                from normal_prior_restore_v4 import ROOT_PROTOCOL as V4_ROOT
+                from recovery_bootstrap_v4 import ROOT_PROTOCOL as BOOT_ROOT
+                r=signed(record['rootReceiptEnvelope'].encode('ascii'),{'v3':V3_ROOT,'v4':V4_ROOT,'v4-bootstrap':BOOT_ROOT}[p['recoveryProtocol']],root_verify)
                 require(p['parentRootReceiptSha256']==r['parentRootReceiptSha256'] and p['parentActivationCompleteSha256']==r['parentActivationCompleteSha256'] and r['newCodeManifestSha256']==public['codeManifestSha256'],'v3-epoch-pins')
-                return {'kind':'root-recovered-genesis-v3','profileSha256':profile.sha256,'rootReceiptSha256':parents['rootReceiptSha256'],'activationCompleteSha256':parents['activationCompleteSha256'],'parentRootReceiptSha256':r['parentRootReceiptSha256'],'current':parents['current'],'releaseAuthority':False}
+                g={'kind':{'v3':'root-recovered-genesis-v3','v4':'root-recovered-genesis-v4','v4-bootstrap':'root-recovery-bootstrap-genesis-v4'}[p['recoveryProtocol']],'profileSha256':profile.sha256,'rootReceiptSha256':parents['rootReceiptSha256'],'activationCompleteSha256':parents['activationCompleteSha256'],'parentRootReceiptSha256':r['parentRootReceiptSha256'],'current':parents['current'],'releaseAuthority':False}
+                if p['recoveryProtocol']=='v4':g.update(normalLineageSha256=r['normalLineageSha256'],normalPriorReleaseReceiptSha256=r['normalPriorReleaseReceiptSha256'])
+                if p['recoveryProtocol']=='v4-bootstrap':g.update(independentCodeManifestSha256=r['independentCodeManifestSha256'])
+                return g
             return activated_receipt(BASE,p,profile.sha256,verify,root_verify,code_manifest_sha=public['codeManifestSha256'])
         g=recovered_genesis()
         prior=g['rootReceiptSha256'];genesis_fn=lambda:g

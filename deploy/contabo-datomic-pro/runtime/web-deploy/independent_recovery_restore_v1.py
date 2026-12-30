@@ -248,8 +248,8 @@ def repin(h,request,normal,A):
 
 class FixedRestore:
  """Root entry initializes this only for explicitly enrolled restore capability."""
- def __init__(self,h,parent):
-  self.h=h;self.parent=parent
+ def __init__(self,h,parent,normal_lineage=None):
+  self.h=h;self.parent=parent;self.normal_lineage=normal_lineage
  def __call__(self,phase,p,f,c,j):
   A=B/('prior-restore-'+p['planSha256']+'-1')
   if phase=='readmitted':return readmit(self.h,p,f,c,j,A)
@@ -259,7 +259,8 @@ class FixedRestore:
   if phase=='final':
    from repeated_recovery_host_v3 import evidence
    from repeated_recovery_v3 import evidence as contract,recovery_digest
-   plan,links,live,stable=evidence(self.h,self.parent)
+   plan,links,live,stable=evidence(self.h,self.parent,normal_lineage=self.normal_lineage)
    pin={**p,'parentActivationCompleteSha256':self.parent['activationCompleteSha256'],'recoveryEvidenceSha256':recovery_digest(links)}
-   return contract(pin,f,plan,c,links,live,self.parent),pin['recoveryEvidenceSha256']
+   authority={**self.parent,'current':self.normal_lineage['current']} if self.normal_lineage is not None else self.parent
+   return contract(pin,f,plan,c,links,live,authority),pin['recoveryEvidenceSha256']
   raise ValueError('recovery-phase-unsupported')

@@ -28,7 +28,7 @@ def verify_code(pin):
 def main():
     need(sys.flags.isolated and sys.dont_write_bytecode and len(sys.argv)==2 and sys.argv[1] in ('root','transport') and pathlib.Path(__file__).resolve()==CODE/'independent_recovery_entry_v1.py')
     public=decode0(read0(CONFIG/'transport-profile.json',0,0o444,8192))
-    need(set(public)=={'protocol','profileSha256','codeManifestSha256'} and public['protocol']=='odisseu-contabo-independent-recovery-service-v1' and all(re.fullmatch('[a-f0-9]{64}',public[k]) for k in ('profileSha256','codeManifestSha256')))
+    need(set(public) in ({'protocol','profileSha256','codeManifestSha256','mode'},{'protocol','profileSha256','codeManifestSha256','mode','previousProfileSha256'}) and public['mode'] in ('diagnosis-only','diagnosis-and-prior-restore','full-recovery') and public['protocol']=='odisseu-contabo-independent-recovery-service-v1' and all(re.fullmatch('[a-f0-9]{64}',public[k]) for k in ('profileSha256','codeManifestSha256')))
     verify_code(public['codeManifestSha256']);sys.path.insert(0,str(CODE))
     from cryptography.hazmat.primitives.serialization import load_der_private_key
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -41,7 +41,7 @@ def main():
         cred=pathlib.Path(os.environ['CREDENTIALS_DIRECTORY'])
         key=load_der_private_key(read(cred/'transport-key',(0,os.getuid()),(0o400,0o440),256),None)
         token=read(cred/'site-token',(0,os.getuid()),(0o400,0o440),512).decode('ascii')
-        need(isinstance(key,Ed25519PrivateKey));print(cycle(key,token,public['profileSha256'],public['codeManifestSha256'],OUT,IN,clock=clock),flush=True);return
+        need(isinstance(key,Ed25519PrivateKey));actions=('diagnose',) if public['mode']=='diagnosis-only' else ('diagnose','restore-prior') if public['mode']=='diagnosis-and-prior-restore' else ('diagnose','restore-prior','full-recovery');print(cycle(key,token,public['profileSha256'],public['codeManifestSha256'],OUT,IN,clock=clock,actions=actions,previous_profile=public.get('previousProfileSha256')),flush=True);return
     need(os.geteuid()==0)
     from plan_contract import decode,require,pinned_ed25519_verifier
     from prior_restore_activation_v2 import manifest
@@ -52,15 +52,27 @@ def main():
     from independent_recovery_host_v1 import observe
     from phase_journal import Journal
     p=decode(read0(BASE/'enrollment.json',0,0o400,32768))
-    require(set(p)=={'protocol','profileSha256','codeManifestSha256','parentRootReceiptSha256','normalCodeManifestSha256','normalRootSPKI','normalRootPin','siteSPKI','sitePin'} and p['protocol']=='odisseu-contabo-independent-recovery-enrollment-v1' and p['profileSha256']==public['profileSha256'] and p['codeManifestSha256']==public['codeManifestSha256'],'independent-root-enrollment')
+    require(set(p)=={'protocol','profileSha256','codeManifestSha256','parentRootReceiptSha256','normalCodeManifestSha256','normalRootSPKI','normalRootPin','siteSPKI','sitePin','mode'} and p['protocol']=='odisseu-contabo-independent-recovery-enrollment-v1' and p['mode']==public['mode'] and p['profileSha256']==public['profileSha256'] and p['codeManifestSha256']==public['codeManifestSha256'],'independent-root-enrollment')
     normal=read0(NORMAL/'profile.json',0,0o400,32768);np=decode(normal)
     nm=read0(NORMAL_CODE/'manifest.json',0,0o444,65536)
-    require(sha(normal)==p['profileSha256'] and sha(nm)==p['normalCodeManifestSha256'],'independent-normal-profile')
+    require(sha(nm)==p['normalCodeManifestSha256'],'independent-normal-profile')
+    changed=sha(normal)!=p['profileSha256'];require(not changed or p['mode']=='full-recovery','independent-normal-profile-transition')
     manifest(nm,NORMAL_CODE,0)
     normal_site=pinned_ed25519_verifier(np['siteSPKI'],np['siteKeySha256'])
     normal_root=pinned_ed25519_verifier(p['normalRootSPKI'],p['normalRootPin'])
-    parent=parent_chain(NORMAL,NORMAL,normal_site,normal_root,full=False,installed_manifest=nm)
-    require(parent['profileSha256']==p['profileSha256'] and parent['rootReceiptSha256']==p['parentRootReceiptSha256'],'independent-normal-parent')
+    from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
+    import base64
+    bk=load_der_private_key(read0(NORMAL/'identity'/'baseline-signing.der',0,0o600,256),None);need(isinstance(bk,Ed25519PrivateKey))
+    der=bk.public_key().public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo);bp=base64.b64encode(der).decode('ascii');bpin=sha(der)
+    parent=parent_chain(NORMAL,NORMAL,normal_site,normal_root,full=False,installed_manifest=nm,baseline_public=bp,baseline_pin=bpin)
+    if not changed:
+        require(parent['profileSha256']==p['profileSha256'] and parent['rootReceiptSha256']==p['parentRootReceiptSha256'],'independent-normal-parent')
+    else:
+        from repeated_recovery_v3 import ROOT_PROTOCOL,signed
+        from normal_prior_restore_v4 import ROOT_PROTOCOL as V4_ROOT
+        current=decode(read0(NORMAL/'prior-recovery.json',0,0o400,131072),131072)
+        root_raw=current['rootReceiptEnvelope'].encode('ascii');domain=decode(decode(root_raw)['payload'].encode('ascii'))['protocol'];require(domain in (ROOT_PROTOCOL,V4_ROOT),'independent-normal-transition-domain');rr=signed(root_raw,domain,normal_root)
+        require(rr['oldProfileSha256']==p['profileSha256'] and rr['parentRootReceiptSha256']==p['parentRootReceiptSha256'] and rr['newProfileSha256']==sha(normal) and rr['newCodeManifestSha256']==sha(nm) and parent['rootReceiptSha256']==sha(current['rootReceiptEnvelope'].encode('ascii')),'independent-normal-transition-parent')
     config=read0(NORMAL/'host-profile.json',0,0o400);require(sha(config)==np['hostProfileSha256'],'independent-host-profile')
     mod=module_from(NORMAL/'admitted_host_v2.py',np['evidenceSha256'],'independent_recovery_host');host=mod.Host(NORMAL,np,decode(config));host.check_code()
     site=pinned_ed25519_verifier(p['siteSPKI'],p['sitePin'])
@@ -68,9 +80,40 @@ def main():
     def verify_root(b,s):
         try:key.public_key().verify(s,b);return True
         except Exception:return False
-    enrollment=Enrollment(p['profileSha256'],p['parentRootReceiptSha256'],p['codeManifestSha256'])
+    j=Journal(BASE/'journal');normal_j=Journal(NORMAL/'journal')
+    lineage=None;lineage_sha=None;normal_prior=None
+    if not changed:
+        from normal_release_lineage_v4 import verify_chain,advance_event
+        with normal_j.lock():
+            active=normal_j._checked('active.json') if os.path.lexists(normal_j.path/'active.json') else None
+            if active is not None and active['state']!='failed-preserved':
+                print('INDEPENDENT_NORMAL_EXECUTOR_BUSY_NO_RELEASE',flush=True);return
+            lineage=verify_chain(NORMAL,normal_j,p['profileSha256'],parent,bp,bpin,failed=active)
+        if lineage['edges']:
+            from independent_recovery_machine_v1 import envelope
+            from independent_recovery_root_v1 import emit
+            data=advance_event(lineage,parent,p['codeManifestSha256']);emit(OUT,'normal-advance',envelope('normal-advance',data,key,clock()))
+            lineage_sha=lineage['normalLineageSha256'];normal_prior=lineage['normalPriorReleaseReceiptSha256']
+    enrollment=Enrollment(p['profileSha256'],p['parentRootReceiptSha256'],p['codeManifestSha256'],lineage_sha,normal_prior)
     uid=pwd.getpwnam('odisseu-recovery-v1-transport').pw_uid;require(uid>0,'independent-transport-uid')
-    print(cycle(Journal(BASE/'journal'),Journal(NORMAL/'journal'),enrollment,site,key,verify_root,lambda q,f,c:observe(host,q,f,c),IN,OUT,transport_uid=uid,clock=clock),flush=True)
+    observer=lambda q,f,c:observe(host,q,f,c)
+    if p['mode']=='diagnosis-only':
+        print(cycle(j,normal_j,enrollment,site,key,verify_root,observer,IN,OUT,transport_uid=uid,clock=clock),flush=True);return
+    from independent_recovery_restore_v1 import FixedRestore
+    restore_adapter=FixedRestore(host,parent,lineage if lineage is not None and lineage['edges'] else None)
+    if p['mode']=='diagnosis-and-prior-restore':
+        print(cycle(j,normal_j,enrollment,site,key,verify_root,observer,IN,OUT,transport_uid=uid,clock=clock,restore_adapter=restore_adapter),flush=True);return
+    from independent_recovery_web_v1 import cycle as web_cycle
+    from independent_recovery_v3_adapter import prior_review,stage,activate
+    from independent_recovery_resume_adapter_v1 import ResumeAdapter
+    from repeated_recovery_v3 import PROTOCOL as V3
+    from normal_prior_restore_v4 import PROTOCOL as V4
+    from recovery_bootstrap_v4 import PROTOCOL as BOOT
+    from prior_restore_reconciliation_v2 import PROTOCOL as V2,signed
+    record=decode(read0(NORMAL/'prior-recovery.json',0,0o400,131072),131072)
+    approval_raw=record['approvalEnvelope'].encode('ascii');owner=decode(decode(approval_raw)['payload'].encode('ascii'))
+    require(owner['protocol'] in (V2,V3,V4,BOOT) and signed(approval_raw,owner['protocol'],normal_site)==owner,'independent-reviewed-source')
+    print(web_cycle(j,normal_j,enrollment,site,key,verify_root,observer,restore_adapter,IN,OUT,transport_uid=uid,clock=clock,normal_profile=sha(normal),normal_manifest=sha(nm),normal_builder=np['builderTreeSha'],normal_source=owner['reviewedSourceSha'],parent_activation=parent['activationCompleteSha256'],normal_site=normal_site,normal_root=normal_root,review_call=lambda source:prior_review(source,normal=bool(lineage and lineage['edges'])),stage_call=stage,activate_call=activate,resume_adapter=ResumeAdapter(normal_site,normal_root)),flush=True)
 if __name__=='__main__':
     try:main()
     except Exception as exc:print('INDEPENDENT_RECOVERY_REFUSED_PRESERVED',type(exc).__name__,flush=True);raise SystemExit(2)

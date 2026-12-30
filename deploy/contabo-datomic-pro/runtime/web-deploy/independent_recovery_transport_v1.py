@@ -1,7 +1,10 @@
 """Unprivileged independent recovery transport; no subprocess or runtime access."""
 import os,pathlib,ssl,re,urllib.request,urllib.error,json,stat
 from independent_recovery_machine_v1 import envelope,parse,MAX,ROUTES,PREFIX
-from independent_recovery_v1 import PROTOCOL as OWNER,ROOT_PROTOCOL
+from independent_recovery_v1 import PROTOCOL as OWNER,ROOT_PROTOCOL,NORMAL_PROTOCOL
+from repeated_recovery_v3 import PROTOCOL as V3,ACK_PROTOCOL
+from normal_prior_restore_v4 import PROTOCOL as V4,ACK_PROTOCOL as V4_ACK
+from independent_recovery_reconcile_v1 import RESUME_PROTOCOL
 from release_transport import ORIGIN,NoRedirect,read
 from plan_contract import canonical,decode,require,fields,matches,sha,HEX64,TICKET
 from candidate_builder import sync
@@ -23,8 +26,13 @@ def inbox_once(inbox,raw,uid,actions=('diagnose',)):
     # Opaque and bounded; only the root worker authenticates owner signature.
     d=inbox.lstat();require(inbox.resolve()==inbox and stat.S_ISDIR(d.st_mode) and d.st_uid==uid and stat.S_IMODE(d.st_mode)==0o700,'recovery-inbox-dir')
     e=decode(raw,MAX);require(fields(e,{'payload','signature'}) and type(e['payload']) is str and type(e['signature']) is str and re.fullmatch('[A-Za-z0-9+/]{86}==',e['signature']),'recovery-opaque-envelope')
-    p=decode(e['payload'].encode('ascii'));require(p['protocol']==OWNER and p['action'] in actions and matches(TICKET,p['ticket']) and p['releaseAuthority'] is False,'recovery-opaque-ticket')
-    file=inbox/(p['ticket']+'.json')
+    p=decode(e['payload'].encode('ascii'));require(matches(TICKET,p['ticket']) and p['releaseAuthority'] is False,'recovery-opaque-ticket')
+    if p['protocol'] in (OWNER,NORMAL_PROTOCOL) and p['action'] in actions:prefix=''
+    elif 'full-recovery' in actions and p['protocol'] in (V3,V4) and p['action']=='reconcile-prior-restored':prefix='v3-stage-'
+    elif 'full-recovery' in actions and p['protocol'] in (ACK_PROTOCOL,V4_ACK) and p['action']=='activate-recovered-profile':prefix='v3-complete-'
+    elif 'full-recovery' in actions and p['protocol']==RESUME_PROTOCOL and p['action']=='resume-executor':prefix='resume-'
+    else:raise ValueError('recovery-opaque-action')
+    file=inbox/(prefix+p['ticket']+'.json')
     if os.path.lexists(file):
         require(read(file,(uid,),(0o600,),MAX)==raw,'recovery-inbox-conflict')
         return p['ticket']
@@ -32,18 +40,20 @@ def inbox_once(inbox,raw,uid,actions=('diagnose',)):
     with os.fdopen(fd,'wb') as f:f.write(raw);f.flush();os.fsync(f.fileno())
     sync(inbox);return p['ticket']
 
-def cycle(key,token,profile_sha,manifest_sha,outbox,inbox,*,clock,http=send,uid=None,root_uid=0,actions=('diagnose',)):
+def cycle(key,token,profile_sha,manifest_sha,outbox,inbox,*,clock,http=send,uid=None,root_uid=0,actions=('diagnose',),previous_profile=None):
     uid=os.getuid() if uid is None else uid
     require(matches(HEX64,profile_sha) and matches(HEX64,manifest_sha),'recovery-transport-pins')
     # Root events are signed by independent root, never fabricated or
     # re-signed by transport. Root refreshes outer signatures from its durable
     # exact nested receipt. Stale root event is not a new success.
-    for route in ('heartbeat-root','progress','receipt'):
+    for route in ('normal-advance','receipt','review-ready','review-stage','review-complete','resume','progress','heartbeat-root'):
         try:
             raw=read(outbox/(route+'.json'),(root_uid,),(0o444,),MAX)
             d=parse(route,raw,clock())
         except (FileNotFoundError,ValueError):continue
-        require(d.get('profileSha256')==profile_sha and d.get('codeManifestSha256')==manifest_sha,'recovery-root-event-pin')
+        require(d.get('codeManifestSha256')==manifest_sha,'recovery-root-event-manifest')
+        if previous_profile is not None and d.get('profileSha256')==previous_profile:continue
+        require(d.get('profileSha256')==profile_sha,'recovery-root-event-profile')
         status,response=http(route,raw,token)
         require(status in (200,409,503),'recovery-forward-response')
         if route=='receipt' and status==200:
@@ -56,6 +66,23 @@ def cycle(key,token,profile_sha,manifest_sha,outbox,inbox,*,clock,http=send,uid=
                 raw_ticket=read(path,(uid,),(0o600,),MAX)
                 require(sha(raw_ticket)==body['approvalSha256'],'recovery-receipt-owner-pin')
                 os.unlink(path);sync(inbox)
+        if route in ('review-stage','review-complete','resume') and status==200:
+            t=d['ticket'];require(matches(TICKET,t),'recovery-v3-ack-ticket')
+            if route=='review-stage':
+                inner=d['rootReceiptEnvelope'].encode('ascii');root=decode(decode(inner)['payload'].encode('ascii'))
+                require(response=={'state':'root-staged','rootReceiptSha256':sha(inner),'releaseAuthority':False},'recovery-stage-ack')
+                prefix='v3-stage-';approval_sha=root['approvalSha256']
+            elif route=='review-complete':
+                inner=d['completionEnvelope'].encode('ascii');root=decode(decode(inner)['payload'].encode('ascii'))
+                require(response.get('state') in ('github-verified','genesis-verified','completed') and response.get('activationCompleteSha256')==sha(inner) and response.get('releaseAuthority') is False,'recovery-complete-ack')
+                prefix='v3-complete-';approval_sha=root['ackSha256']
+            else:
+                require(response=={'state':'resume-recorded','ticket':t,'releaseAuthority':False},'recovery-resume-ack')
+                prefix='resume-';approval_sha=d['approvalSha256']
+            path=inbox/(prefix+t+'.json')
+            if os.path.lexists(path):
+                require(sha(read(path,(uid,),(0o600,),MAX))==approval_sha,'recovery-v3-owner-pin')
+                os.unlink(path);sync(inbox)
     status,response=http('heartbeat-transport',envelope('heartbeat-transport',{'kind':'recovery-transport-heartbeat-v1','profileSha256':profile_sha,'codeManifestSha256':manifest_sha,'releaseAuthority':False},key,clock()),token)
     require(status==200 and response=={'state':'heartbeat-recorded'},'recovery-transport-heartbeat')
     status,response=http('poll',envelope('poll',{'kind':'recovery-poll-v1','profileSha256':profile_sha,'codeManifestSha256':manifest_sha,'releaseAuthority':False},key,clock()),token)
@@ -63,5 +90,11 @@ def cycle(key,token,profile_sha,manifest_sha,outbox,inbox,*,clock,http=send,uid=
     if response['envelope'] is None:return None
     require(type(response['envelope']) is str,'recovery-poll-envelope')
     raw=response['envelope'].encode('ascii');e=decode(raw,MAX);p=decode(e['payload'].encode('ascii'))
-    require(p['profileSha256']==profile_sha and p['codeManifestSha256']==manifest_sha and type(p['expiresAt']) is int and clock()<p['expiresAt'],'recovery-poll-pins')
+    if p['protocol'] in (OWNER,NORMAL_PROTOCOL):
+        require(p['profileSha256']==profile_sha and p['codeManifestSha256']==manifest_sha,'recovery-poll-pins')
+    elif p['protocol'] in (V3,V4,ACK_PROTOCOL,V4_ACK,RESUME_PROTOCOL):
+        require((p.get('profileSha256') or p.get('oldProfileSha256'))==profile_sha,'recovery-poll-v3-profile')
+        if p['protocol']==RESUME_PROTOCOL:require(p['codeManifestSha256']==manifest_sha,'recovery-poll-resume-manifest')
+    else:raise ValueError('recovery-poll-domain')
+    require(type(p['expiresAt']) is int and clock()<p['expiresAt'],'recovery-poll-expiry')
     return inbox_once(inbox,raw,uid,actions)

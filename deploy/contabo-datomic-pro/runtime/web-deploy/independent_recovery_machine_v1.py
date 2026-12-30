@@ -4,7 +4,7 @@ from plan_contract import canonical,decode,require,fields,matches,TICKET,HEX64
 PROTOCOL='odisseu-contabo-independent-recovery-machine-v1'
 PREFIX='/api/contabo/recovery/v1/'
 MAX=65536
-ROUTES={'heartbeat-root':('root','recovery-root-heartbeat-v1'),'heartbeat-transport':('transport','recovery-transport-heartbeat-v1'),'poll':('transport','recovery-poll-v1'),'receipt':('root','recovery-root-receipt-v1'),'progress':('root','recovery-root-progress-v1')}
+ROUTES={'heartbeat-root':('root','recovery-root-heartbeat-v1'),'heartbeat-transport':('transport','recovery-transport-heartbeat-v1'),'poll':('transport','recovery-poll-v1'),'receipt':('root','recovery-root-receipt-v1'),'progress':('root','recovery-root-progress-v1'),'review-ready':('root','recovery-root-review-v1'),'review-stage':('root','recovery-root-v3-stage-v1'),'review-complete':('root','recovery-root-v3-complete-v1'),'resume':('root','recovery-root-resume-v1'),'normal-advance':('root','recovery-root-normal-advance-v1')}
 
 def envelope(route,data,key,now,nonce=None):
     require(route in ROUTES and type(data) is dict and data.get('kind')==ROUTES[route][1] and type(now) is int,'recovery-machine-route')

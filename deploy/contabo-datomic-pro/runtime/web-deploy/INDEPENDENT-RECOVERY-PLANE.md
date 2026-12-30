@@ -123,3 +123,36 @@ failed prior READY/telemetry. Backup restoration proof remains distinct.
 Verify normal deployment recovery exclusion and independent Site readback
 before enabling another candidate. Code review and all CI mandatory before
 separate owner bootstrap authorization. No production changes from this design.
+
+## Routine continuation and bootstrap V4
+
+The independent plane is scoped to exact failed publication evidence. A
+healthy bootstrap is separately approved once and requires an empty
+active normal epoch, exact prior signed V3 genesis, code manifest, public
+baseline, owner-signed approval, independent root/transport/Site
+identities and encrypted token, exact reviewed builder tree and unit
+bytes. The old normal profile and entire journal are archived
+immutably. No normal/V4 candidate is released by bootstrap. Site CAS
+readback is required before a distinct, short-lived signed permission to
+resume exactly the two normal and two independent timers.
+
+After an ordinary successful Node publication, a signed normal advance
+binds each completed root terminal, exact completed phase identity,
+paired consumption and signed baseline rotation, with monotonic
+checkpoint and unique claim/enrollment/topology. The previous recovered
+genesis remains anchor. V4 prior-restoration explicitly binds the
+resulting normal lineage and effective baseline, rather than treating a
+successful release as the old V3 recovered identity. V4 archives the
+original failed terminal and all successful predecessors; no fake
+publication or rollback receipt is produced. All old owner protocols
+remain distinct; a legacy approval cannot authorize a V4 transition.
+
+The new root helper and service installer are source-only; no host
+installation has been performed. Synthetic tests exercise real
+cryptographic signatures, filesystem archives and recovery state
+machine, including two ordinary successes then one refusal. CI performs
+the expanded fixtures inside an actual Linux systemd transient service
+while a separate normal fixture timer is stopped. Synthetic tests are
+not a substitute for a disposable physical Docker topology exercise;
+that, exact package/provenance review and owner-approved one-time
+installation are required before declaring operational web recovery.

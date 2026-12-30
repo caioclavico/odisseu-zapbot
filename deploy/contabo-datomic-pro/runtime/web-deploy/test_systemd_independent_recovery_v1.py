@@ -24,11 +24,11 @@ class IndependentSystemdRecovery(unittest.TestCase):
             self.assertEqual(state(normal+'.timer'),'inactive')
             source=pathlib.Path(__file__).resolve().parent
             name=prefix+'-recovery.service'
-            script="import sys,unittest;sys.path.insert(0,sys.argv[1]);sys.argv=['fixture','test_independent_recovery_machine_v1.TransportFixture'];unittest.main()"
+            script="import sys,unittest;sys.path.insert(0,sys.argv[1]);sys.argv=['fixture','test_independent_recovery_machine_v1.TransportFixture','test_independent_restore_v1.RestoreFixture','test_independent_recovery_web_v1.WebCycle','test_normal_prior_restore_v4.NormalPriorRecovery','test_normal_prior_restore_v4.NormalPriorArchive','test_recovery_bootstrap_v4.HealthyBootstrap','test_recovery_bootstrap_installer_v4.InertIdentity'];unittest.main()"
             out=run(['/usr/bin/systemd-run','--pipe','--wait','--collect','--unit='+name,
                 '--property=Type=exec','--property=User=root','--property=NoNewPrivileges=yes','--property=ProtectSystem=strict','--property=PrivateTmp=yes',
-                '/usr/bin/python3','-I','-B','-c',script,str(source)],timeout=40)
-            self.assertIn(b'Ran 2 tests',out);self.assertIn(b'OK',out)
+                '/usr/bin/python3','-I','-B','-c',script,str(source)],timeout=120)
+            self.assertIn(b'Ran 15 tests',out);self.assertIn(b'OK',out)
             self.assertEqual(state(normal+'.timer'),'inactive')
             print('ACTUAL_INDEPENDENT_RECOVERY_WITH_NORMAL_TIMER_STOPPED_PASS',flush=True)
         finally:

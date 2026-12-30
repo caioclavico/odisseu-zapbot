@@ -210,8 +210,8 @@ class RootCoordinator:
             if terminal is None and self.genesis is not None:
                 g=self.genesis();
                 if g is not None:
-                    require(g['kind'] in ('root-genesis-v2','root-recovered-genesis-v2','root-recovered-genesis-v3'),'v2-genesis-kind')
-                    self.out.emit({'root-recovered-genesis-v3':'release/recovered-genesis-v3','root-recovered-genesis-v2':'release/recovered-genesis','root-genesis-v2':'release/genesis'}[g['kind']],g)
+                    require(g['kind'] in ('root-genesis-v2','root-recovered-genesis-v2','root-recovered-genesis-v3','root-recovered-genesis-v4','root-recovery-bootstrap-genesis-v4'),'v2-genesis-kind')
+                    self.out.emit({'root-recovery-bootstrap-genesis-v4':'release/recovery-bootstrap-genesis-v4','root-recovered-genesis-v4':'release/recovered-genesis-v4','root-recovered-genesis-v3':'release/recovered-genesis-v3','root-recovered-genesis-v2':'release/recovered-genesis','root-genesis-v2':'release/genesis'}[g['kind']],g)
             self.heartbeat(True,prior)
             raw=self.incoming('prepare-ticket.json')
             if raw is None:return 'V2_IDLE'

@@ -2,13 +2,13 @@
 from prior_restore_host_v2 import *
 from repeated_recovery_v3 import recovery_digest,MAX_LINKS
 
-def evidence(h,parent,epoch_root=BASE):
+def evidence(h,parent,epoch_root=BASE,normal_lineage=None):
     epoch_root=Path(epoch_root)
     require(epoch_root==BASE or (epoch_root.name=='old-epoch' and epoch_root.parent.parent==BASE and re.fullmatch('prior-recovery-stage-[a-f0-9]{48}',epoch_root.parent.name)),'repeat-host-epoch')
     directory(epoch_root,0,0o700);require_idle(h);h.check_code()
     failed=value(epoch_root/'journal'/'active.json',0o600)
     plan=value(epoch_root/'plans'/(failed['planSha256']+'.json'))
-    prior=plan['current'];require(prior==parent['current']==h.cfg['initial'] and plan['profileSha256']==parent['profileSha256'],'repeat-host-parent')
+    prior=plan['current'];require(parent['current']==h.cfg['initial'] and prior==(normal_lineage['current'] if normal_lineage is not None else parent['current']) and plan['profileSha256']==parent['profileSha256'],'repeat-host-parent')
     from lifecycle_proofs_v2 import RootProofs
     require(RootProofs(epoch_root/'candidates'/plan['sourceSha']).verify(plan),'repeat-host-proofs')
     # First V3 migration recognizes exact prior recovery directory. Future
@@ -27,7 +27,7 @@ def evidence(h,parent,epoch_root=BASE):
         require(receipt['phase'] in ('preflight','backup_verified') and sha(read(phases/(receipt['phase']+'.json')))==receipt['sha256'],'repeat-host-phase')
     dr=value(tx/'drain'/'drain.json');intent=value(tx/'drain'/'intent.json')
     require({p.name for p in (tx/'drain').iterdir()} in ({'intent.json','topology.json','drain.json'},{'intent.json','topology.json','drain.json','drain-refusal.json'}) and dr['phase']=='frozen' and dr['activeReads']==dr['activeWrites']==dr['failedWrites']==0 and type(dr['admittedWrites']) is int and dr['admittedWrites']==dr['completedWrites'] and intent['planSha256']==failed['planSha256'] and intent['claimSha256']==prior['claimSha256'] and intent['enrollmentSha256']==prior['enrollmentSha256'] and intent['topologySha256']==prior['topologySha256'] and intent['releaseAuthority'] is False and not os.path.lexists(phases/'writer_drained.json') and not any(os.path.lexists(tx/n) for n in ('staged','promotion','repin')),'repeat-host-drain')
-    links=[];oldstage=h.cfg['initialStage'];old=prior;last_export=h.cfg['initialExporterSha256']
+    links=[];oldstage=normal_lineage['lastStage'] if normal_lineage is not None else h.cfg['initialStage'];old=prior;last_export=normal_lineage['lastExporterSha256'] if normal_lineage is not None else h.cfg['initialExporterSha256']
     from claim_promotion_v2 import pin_edn
     for folder in folders:
         raw=recovery_bytes_at(folder);r={k:decode(v,65536) for k,v in raw.items()}
