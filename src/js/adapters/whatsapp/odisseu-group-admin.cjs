@@ -219,7 +219,16 @@ async function refreshedGroup(client, id, independent = false, readSelfRole = tr
     // NOT its participant collection. Some group metadata models expose no
     // collection.serialize() method. Keep the raw Wid and the official toPn
     // projection from this same row, rather than replacing its identity.
-    const entries = fresh.groupMetadata?.serialize()?.participants;
+    const metadata = fresh.groupMetadata;
+    // Prefer the current native model. The enrolled predecessor fixture also
+    // exercises an older shape where only the collection exposes serialize().
+    // Fall back only when the native method is absent, never if native data
+    // exists but is malformed, throws, denies a role, or is contradictory.
+    const entries = typeof metadata?.serialize === 'function'
+      ? metadata.serialize()?.participants
+      : metadata?.serialize === undefined && typeof metadata?.participants?.serialize === 'function'
+        ? metadata.participants.serialize()
+        : null;
     if (!Array.isArray(entries)) return null;
     // WhatsApp's native GroupChat add operation itself checks iAmAdmin().
     // Read that boolean on this exact refreshed model, never another group;
