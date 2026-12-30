@@ -1,5 +1,5 @@
 """Actual disposable Linux Docker/PID/cgroup/netns fixture; no production."""
-import copy,json,os,pathlib,subprocess,unittest,uuid
+import copy,json,os,pathlib,subprocess,unittest,uuid,time
 import coherent_topology_observation as co
 from holder_kernel_continuity import KernelContinuityRefused
 
@@ -31,6 +31,15 @@ class ActualDocker(unittest.TestCase):
    self.assertEqual(co.capture(sample(),plan),prior)
    wrong=copy.deepcopy(bad);wrong['networks'][0]['Containers'][ids[0]]['EndpointID']='f'*64
    self.assertFalse(co.eligible(wrong,plan,prior))
+   docker('kill','--signal=STOP',ids[0])
+   deadline=time.monotonic()+5;pid=prior['mapping']['node'][1]
+   while pathlib.Path('/proc',str(pid),'stat').read_bytes().rsplit(b')',1)[1].split()[0]!=b'T':
+    self.assertLess(time.monotonic(),deadline);time.sleep(.05)
+   self.assertFalse(co.eligible(bad,plan,prior))
+   docker('kill','--signal=CONT',ids[0])
+   deadline=time.monotonic()+5
+   while pathlib.Path('/proc',str(pid),'stat').read_bytes().rsplit(b')',1)[1].split()[0]==b'T':
+    self.assertLess(time.monotonic(),deadline);time.sleep(.05)
    docker('stop','--time','1',ids[0]);self.assertFalse(co.eligible(bad,plan,prior))
    docker('start',ids[0]);self.assertFalse(co.eligible(bad,plan,prior))
    with self.assertRaises(KernelContinuityRefused):

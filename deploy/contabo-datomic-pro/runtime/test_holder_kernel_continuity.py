@@ -9,8 +9,9 @@ class KernelProof(unittest.TestCase):
    (p/'cgroup').write_text('0::/system.slice/docker-'+cid+'.scope\n');(p/'mountinfo').write_text('one\n')
    proof=incarnation(123,cid,root);self.assertEqual(proof[1],100)
    stat.write_text('123 (process ) name) S '+('0 '*18)+'101 0\n');self.assertNotEqual(incarnation(123,cid,root),proof)
-   stat.write_text('123 (process ) name) Z '+('0 '*18)+'101 0\n')
-   with self.assertRaises(KernelContinuityRefused):incarnation(123,cid,root)
+   for state in ('Z','T','t'):
+    stat.write_text('123 (process ) name) '+state+' '+('0 '*18)+'101 0\n')
+    with self.assertRaises(KernelContinuityRefused):incarnation(123,cid,root)
    stat.write_text('123 (process ) name) S '+('0 '*18)+'100 0\n')
    (p/'cgroup').write_text('0::/system.slice/docker-'+cid+'0.scope\n')
    with self.assertRaises(KernelContinuityRefused):incarnation(123,cid,root)

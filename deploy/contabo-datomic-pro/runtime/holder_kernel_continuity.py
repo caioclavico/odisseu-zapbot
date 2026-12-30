@@ -34,7 +34,7 @@ def incarnation(pid,container,proc=Path("/proc")):
         head,rest=raw.rsplit(b")",1)
         need(head.startswith(str(pid).encode()+b" ("))
         fields=rest.split()
-        need(len(fields)>=20 and fields[0] not in (b"Z",b"X",b"x"))
+        need(len(fields)>=20 and fields[0] not in (b"Z",b"X",b"x",b"T",b"t"))
         need(fields[19].isdigit() and int(fields[19])>0)
         return int(fields[19])
     def namespaces():
