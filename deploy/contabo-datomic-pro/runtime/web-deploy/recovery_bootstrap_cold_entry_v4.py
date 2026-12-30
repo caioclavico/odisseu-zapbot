@@ -79,10 +79,12 @@ def activate_review(ticket,ack_sha):
     oldraw,old,om,h,hc,a,vs,root,bp,bpin=current();p=signed(s['owner-approval.json'],PROTOCOL,vs);q=sha(canonical({k:p[k] for k in REQUEST}))
     require_idle(h);digest,units=reviewed(q,p,s,h,oldraw,old,om,hc,a,bp,bpin);require(digest==p['newEvidenceSha256'],'bootstrap-review-drift')
     d=folder(q);token=read(d/'token-envelope.bin',limit=4096);rspki,rpin=pub(root)
+    def staged_cold():return all(read(t/n)==read(d/n) for n in ('cold-evidence.json','old-cold-topology.json','new-cold-topology.json'))
+    require(staged_cold(),'cold-bootstrap-stage-reviewed-files')
     def new_ready(s,r,archive):
         np=decode(s['new-profile.json']);nh=module_from(BASE/'admitted_host_v2.py',np['evidenceSha256'],'bootstrap_new_host').Host(BASE,np,decode(s['new-host-profile.json']))
         return stable(nh,{**a,'current':p['priorIdentity']})[0]
-    activate(t,Journal(BASE/'journal'),base=BASE,code=CODE,config=CONFIG,new_code=codefolder(q),inbox=IN,outbox=OUT,transport_uid=pwd.getpwnam('odisseu-release-v2-transport').pw_uid,ack_raw=ack,verify_site=vs,verify_root=verifier(root),sign_root=root.sign,verify_staged=lambda *args:reviewed(q,p,s,h,oldraw,old,om,hc,a,bp,bpin)[0]==p['newEvidenceSha256'],verify_authority=lambda:coldobserve(BASE,hc,oldraw,h,a,stable)[4],verify_new=new_ready,install_independent=lambda p,r:install(p,r,base=IB,staged_code=d/'independent-code',staged_units=d/'units',token_envelope=token,normal_root_spki=rspki,normal_root_pin=rpin,unit_hashes={k:sha(v) for k,v in units.items()},root_envelope_sha=sha(s['root-receipt.json'])),quiescent=lambda:require_idle(h),clock=clock)
+    activate(t,Journal(BASE/'journal'),base=BASE,code=CODE,config=CONFIG,new_code=codefolder(q),inbox=IN,outbox=OUT,transport_uid=pwd.getpwnam('odisseu-release-v2-transport').pw_uid,ack_raw=ack,verify_site=vs,verify_root=verifier(root),sign_root=root.sign,verify_staged=lambda *args:staged_cold() and reviewed(q,p,s,h,oldraw,old,om,hc,a,bp,bpin)[0]==p['newEvidenceSha256'],verify_authority=lambda:coldobserve(BASE,hc,oldraw,h,a,stable)[4],verify_new=new_ready,install_independent=lambda p,r:install(p,r,base=IB,staged_code=d/'independent-code',staged_units=d/'units',token_envelope=token,normal_root_spki=rspki,normal_root_pin=rpin,unit_hashes={k:sha(v) for k,v in units.items()},root_envelope_sha=sha(s['root-receipt.json'])),quiescent=lambda:require_idle(h),clock=clock)
     return emit(ticket,'complete')
 def emit(ticket,phase):
     t=stagefolder(ticket);root=key('root-signing.der');vr=verifier(root)

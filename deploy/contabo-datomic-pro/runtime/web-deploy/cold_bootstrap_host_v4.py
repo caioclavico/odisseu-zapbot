@@ -56,7 +56,10 @@ def observe(base,old_host,old_profile,old_h,parent,stable,*,root_dir=pathlib.Pat
     n=d['native-checkpoint.json'];cache=decode(exact(base/'native-cache.json',uid,0o400))
     require(cache['receiptSha256']==n['receiptSha256'] and matches(HEX64,cache['nonce']),'cold-observe-native-cache')
     native=exact(base/'native-observations'/cache['nonce']/('native-source-'+cache['nonce']+'.json'),uid,0o400,32768)
-    require(sha(native)==n['receiptSha256'] and decode(native)['checkpoint']==n['checkpoint'] and decode(native)['status']=='NATIVE_SOURCE_CHECKPOINT_VERIFIED_NO_RELEASE' and decode(native)['releaseAuthority'] is False,'cold-observe-native-proof')
+    native_body=decode(native);require(sha(native)==n['receiptSha256'] and native_body['checkpoint']==n['checkpoint'] and native_body['status']=='NATIVE_SOURCE_CHECKPOINT_VERIFIED_NO_RELEASE' and native_body['releaseAuthority'] is False,'cold-observe-native-proof')
+    from native_checkpoint_v2 import observation_checkpoint,native_id_sha
+    observations=native_body['observations']
+    require(observation_checkpoint(observations)==n['checkpoint'] and n['checkpoint']['databases']=={k:native_id_sha(newclaim['claim'][k+'_db_id']) for k in ('pokemon','platform')} and sha(canonical({k:r['schema'] for k,r in observations.items()}))==new['schemaSha256'],'cold-observe-native-identity-schema')
     require(sha(exact(a/'start-frozen.log',uid,0o600,2*1024*1024))==d['start-frozen.complete']['logSha256'] and sha(exact(a/'fresh-release-proof.log',uid,0o600,2*1024*1024))==d['release.complete']['freshProofSha256'] and sha(exact(a/'prior-release.log',uid,0o600,2*1024*1024))==d['release.complete']['releaseLogSha256'],'cold-observe-phase-logs')
     require(re.search(rb'^ODISSEU_CONTABO_WHATSAPP_READY$',exact(a/'prior-release.log',uid,0o600,2*1024*1024),re.M) is not None and re.search(rb'^NODE_SUCCESSOR_FROZEN_RELEASE_GUARD_PASS_NO_RELEASE [1-9][0-9]*$',exact(a/'start-frozen.log',uid,0o600,2*1024*1024),re.M) is not None,'cold-observe-required-markers')
     stage=root_dir/'cutover'/readmit['stage'];require(sha(exact(stage/'start-frozen.py',uid,0o400))==readmit['startSha256'] and sha(exact(stage/'prove-release.py',uid,0o400))==readmit['releaseProofSha256'],'cold-observe-stage-code')

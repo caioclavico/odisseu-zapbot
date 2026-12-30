@@ -15,6 +15,11 @@ def activate(stage,journal,*,base,code,config,new_code,inbox,outbox,transport_ui
     s=stage_files(stage,owner_uid);now=clock();a=verify_ack(ack_raw,verify_site,s['root-receipt.json'],verify_root,s['owner-approval.json'],now,s['new-baseline.json'],s['new-manifest.json'])
     r=signed(s['root-receipt.json'],ROOT_PROTOCOL,verify_root);p=signed(s['owner-approval.json'],PROTOCOL,verify_site)
     cold=exact(stage/'cold-evidence.json',owner_uid,0o400,131072);require(sha(cold)==p['coldEvidenceSha256'],'cold-bootstrap-stage-evidence')
+    from cold_bootstrap_evidence_v4 import verify_envelope,topology_transition
+    parent={'profileSha256':p['oldProfileSha256'],'rootReceiptSha256':p['parentRootReceiptSha256'],'activationCompleteSha256':p['parentActivationCompleteSha256'],'current':p['previousPriorIdentity']}
+    evidence=verify_envelope(cold,verify_root,parent,p['oldProfileSha256'],p['priorIdentity'])
+    ot=decode(exact(stage/'old-cold-topology.json',owner_uid,0o400,131072));nt=decode(exact(stage/'new-cold-topology.json',owner_uid,0o400,131072))
+    require(all(evidence[k]==v for k,v in topology_transition(ot,nt,p['previousPriorIdentity'],p['priorIdentity']).items()),'cold-bootstrap-stage-topology')
     require(stage==base/('prior-recovery-stage-'+a['ticket']) and sha(s['new-profile.json'])==a['newProfileSha256'] and sha(s['new-host-profile.json'])==decode(s['new-profile.json'])['hostProfileSha256'] and sha(s['new-evidence.py'])==decode(s['new-profile.json'])['evidenceSha256'],'bootstrap-stage-pins')
     require(code.parent==new_code.parent and base.stat().st_dev==code.stat().st_dev==stage.stat().st_dev and not any(os.path.lexists(stage/n) for n in ('activation.intent','activation.complete','old-epoch')),'bootstrap-activate-attempt-preserved')
     archive=stage/'old-epoch';oldin=inbox.with_name(inbox.name+'-retired-'+a['ticket']);oldout=outbox.with_name(outbox.name+'-retired-'+a['ticket'])
