@@ -10,7 +10,7 @@ from candidate_builder import sync
 from release_transport import read
 
 def emit(outbox,route,raw,uid=0):
-    s=outbox.lstat();require(outbox.resolve()==outbox and stat.S_ISDIR(s.st_mode) and s.st_uid==uid and stat.S_IMODE(s.st_mode)==0o755 and route in ('heartbeat-root','receipt','progress','review-ready','review-stage','review-complete','resume','normal-advance','checkpoint-ready','checkpoint-stage','checkpoint-complete','checkpoint-resume'),'independent-root-outbox')
+    s=outbox.lstat();require(outbox.resolve()==outbox and stat.S_ISDIR(s.st_mode) and s.st_uid==uid and stat.S_IMODE(s.st_mode)==0o755 and route in ('heartbeat-root','receipt','progress','review-ready','review-stage','review-complete','resume','normal-advance','checkpoint-ready','checkpoint-stage','checkpoint-complete','checkpoint-resume','checkpoint-unclaimed','recovery-unclaimed'),'independent-root-outbox')
     fd,tmp=tempfile.mkstemp(prefix='.root-',dir=outbox)
     try:
         with os.fdopen(fd,'wb') as f:f.write(raw);f.flush();os.fchmod(f.fileno(),0o444);os.fsync(f.fileno())

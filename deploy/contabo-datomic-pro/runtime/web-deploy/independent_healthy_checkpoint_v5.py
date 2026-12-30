@@ -9,11 +9,11 @@ from independent_recovery_machine_v1 import envelope,MAX
 from independent_recovery_root_v1 import emit
 from release_transport import read as mailbox_read
 from healthy_checkpoint_v5 import REQUEST,PROTOCOL,ROOT_PROTOCOL,ACK_PROTOCOL,COMPLETE_PROTOCOL,RESUME_PROTOCOL,approval,signed,verify_ack,verify_completion,verify_resume
-from healthy_checkpoint_entry_v5 import review,adjudicate,activate,stagefolder
+from healthy_checkpoint_entry_v5 import review,adjudicate,activate,stagefolder,unclaimed
 from repeated_recovery_entry_v3 import read
 from prior_restore_activation_v2 import stage_files
 
-def cycle(j,enrollment,key,verify_site,normal_site,normal_root,inbox,outbox,*,transport_uid,clock,normal_profile,resume_adapter,owner_uid=0,review_call=review,stage_call=adjudicate,activate_call=activate,read_stage=stagefolder):
+def cycle(j,enrollment,key,verify_site,normal_site,normal_root,inbox,outbox,*,transport_uid,clock,normal_profile,resume_adapter,owner_uid=0,review_call=review,stage_call=adjudicate,activate_call=activate,read_stage=stagefolder,unclaimed_call=unclaimed):
     profile=enrollment.profile_sha;manifest=enrollment.manifest_sha;changed=normal_profile!=profile
     def send(route,d):emit(outbox,route,envelope(route,d,key,clock()),owner_uid)
     public={'profileSha256':profile,'codeManifestSha256':manifest,'releaseAuthority':False}
@@ -37,6 +37,29 @@ def cycle(j,enrollment,key,verify_site,normal_site,normal_root,inbox,outbox,*,tr
         if os.path.lexists(j.path/terminal):
             r=j._checked(terminal);i=j._checked(intent);require(i['approvalSha256']==sha(raw),'checkpoint-approval-replay')
             send(expected.removesuffix('-'),r);return 'CHECKPOINT_DURABLE_REEMIT_NO_RELEASE'
+        if clock()>=p['expiresAt'] and not os.path.lexists(j.path/intent):
+            phase={PROTOCOL:'stage',ACK_PROTOCOL:'activate',RESUME_PROTOCOL:'resume'}[domain];r=j._checked(name);q=r['reviewRequestSha256'];owner_sha=sha(raw)
+            no='checkpoint-unclaimed-'+phase+'-'+t+'-'+owner_sha+'.json'
+            if os.path.lexists(j.path/no):d=j._checked(no)
+            else:
+                root_sha=None;complete_sha=None
+                if domain==PROTOCOL:
+                    pp=approval(raw,normal_site,p['approvedAt']);require(not changed and decode(r['reviewRequest'].encode('ascii'))=={k:pp[k] for k in REQUEST},'checkpoint-unclaimed-review')
+                    evidence=unclaimed_call(q,raw,phase)
+                elif domain==ACK_PROTOCOL:
+                    require(not changed,'checkpoint-unclaimed-activation-profile');s=stage_files(read_stage(t),owner_uid);verify_ack(raw,normal_site,s['root-receipt.json'],normal_root,s['owner-approval.json'],p['approvedAt'],s['new-baseline.json'],s['new-manifest.json']);root_sha=sha(s['root-receipt.json']);evidence=unclaimed_call(q,raw,phase)
+                else:
+                    require(changed and new==normal_profile and old==profile,'checkpoint-unclaimed-resume-profile')
+                    s=stage_files(read_stage(t),owner_uid);ack=read(read_stage(t)/'site-activation-ack.json');c=read(read_stage(t)/'activation.complete')
+                    pp=verify_resume(raw,verify_site,c,normal_root,ack,normal_site,s['root-receipt.json'],s['owner-approval.json'],s['new-baseline.json'],s['new-manifest.json'],p['approvedAt'])
+                    rr=signed(s['root-receipt.json'],ROOT_PROTOCOL,normal_root);cc=signed(c,COMPLETE_PROTOCOL,normal_root);root_sha=sha(s['root-receipt.json']);complete_sha=sha(c)
+                    adapted={**pp,'v3Ticket':t,'codeManifestSha256':pp['independentCodeManifestSha256'],'newBuilderTreeSha':pp['builderTreeSha']}
+                    require(resume_adapter.verify_current(adapted,rr,cc) is True,'checkpoint-unclaimed-resume-physical')
+                    evidence=sha(canonical({'phase':phase,'ownerEnvelopeSha256':owner_sha,'reviewRequestSha256':q,'oldProfileSha256':old,'newProfileSha256':new,'rootReceiptSha256':root_sha,'activationCompleteSha256':complete_sha,'normalTimersPaused':True,'releaseAuthority':False}))
+                observed=clock();require(observed>=p['expiresAt'] and matches(HEX64,evidence),'checkpoint-unclaimed-observed')
+                d={'kind':'recovery-root-checkpoint-unclaimed-v1',**public,'ticket':t,'phase':phase,'ownerEnvelopeSha256':owner_sha,'reviewRequestSha256':q,'rootReceiptSha256':root_sha,'activationCompleteSha256':complete_sha,'observedAt':observed,'noClaimEvidenceSha256':evidence}
+                j._write(no,d,True)
+            send('checkpoint-unclaimed',d);return 'CHECKPOINT_EXPIRED_UNCLAIMED_NO_RELEASE'
         if domain==PROTOCOL:
             at=j._checked(intent)['claimedAt'] if os.path.lexists(j.path/intent) else clock();p=approval(raw,normal_site,at);require(not changed and p['independentCodeManifestSha256']==manifest,'checkpoint-stage-current')
             r=j._checked(name);q=r['reviewRequestSha256'];require(decode(r['reviewRequest'].encode('ascii'))=={k:p[k] for k in REQUEST},'checkpoint-stage-review')

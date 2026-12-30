@@ -50,7 +50,7 @@ def cycle(key,token,profile_sha,manifest_sha,outbox,inbox,*,clock,http=send,uid=
     # Root events are signed by independent root, never fabricated or
     # re-signed by transport. Root refreshes outer signatures from its durable
     # exact nested receipt. Stale root event is not a new success.
-    for route in ('normal-advance','receipt','review-ready','review-stage','review-complete','resume','checkpoint-ready','checkpoint-stage','checkpoint-complete','checkpoint-resume','progress','heartbeat-root'):
+    for route in ('normal-advance','receipt','review-ready','review-stage','review-complete','resume','recovery-unclaimed','checkpoint-ready','checkpoint-stage','checkpoint-complete','checkpoint-resume','checkpoint-unclaimed','progress','heartbeat-root'):
         try:
             raw=read(outbox/(route+'.json'),(root_uid,),(0o444,),limit(route))
             d=parse(route,raw,clock())
@@ -75,6 +75,18 @@ def cycle(key,token,profile_sha,manifest_sha,outbox,inbox,*,clock,http=send,uid=
                 os.unlink(path);sync(inbox)
         if route=='normal-advance' and status==200:require(response=={'state':'normal-lineage-recorded','normalLineageSha256':d['normalLineageSha256'],'releaseAuthority':False},'checkpoint-normal-lineage-ack')
         if route=='checkpoint-ready' and status==200:require(response=={'state':'checkpoint-review-ready','reviewRequestSha256':d['reviewRequestSha256'],'releaseAuthority':False},'checkpoint-ready-ack')
+        if route=='recovery-unclaimed' and status==200:
+            t=d['ticket'];phase=d['phase'];approval_sha=d['ownerEnvelopeSha256'];require(matches(TICKET,t) and phase in ('diagnose','restore-prior','review','activate','resume') and matches(HEX64,approval_sha) and response=={'state':'recovery-unclaimed-recorded','ticket':t,'phase':phase,'ownerEnvelopeSha256':approval_sha,'releaseAuthority':False},'recovery-unclaimed-ack')
+            prefix={'diagnose':'','restore-prior':'','review':'v3-stage-','activate':'v3-complete-','resume':'resume-'}[phase];path=inbox/(prefix+t+'.json')
+            if os.path.lexists(path) and sha(read(path,(uid,),(0o600,),MAX))==approval_sha:os.unlink(path);sync(inbox)
+        if route=='checkpoint-unclaimed' and status==200:
+            t=d['ticket'];phase=d['phase'];approval_sha=d['ownerEnvelopeSha256'];require(matches(TICKET,t) and phase in ('stage','activate','resume') and matches(HEX64,approval_sha) and response=={'state':'checkpoint-unclaimed-recorded','ticket':t,'phase':phase,'ownerEnvelopeSha256':approval_sha,'releaseAuthority':False},'checkpoint-unclaimed-ack')
+            prefix={'stage':'checkpoint-stage-','activate':'checkpoint-complete-','resume':'checkpoint-resume-'}[phase]
+            path=inbox/(prefix+t+'.json')
+            # ACK and resume may be explicitly renewed under the same V5
+            # stage ticket. An archived old no-claim receipt must never
+            # remove or block the new signed owner mailbox.
+            if os.path.lexists(path) and sha(read(path,(uid,),(0o600,),MAX))==approval_sha:os.unlink(path);sync(inbox)
         if route in ('checkpoint-stage','checkpoint-complete','checkpoint-resume') and status==200:
             t=d['ticket'];require(matches(TICKET,t),'checkpoint-ack-ticket')
             if route=='checkpoint-stage':
@@ -115,5 +127,5 @@ def cycle(key,token,profile_sha,manifest_sha,outbox,inbox,*,clock,http=send,uid=
         if p['protocol']==RESUME_PROTOCOL:require(p['codeManifestSha256']==manifest_sha,'recovery-poll-resume-manifest')
         if p['protocol'] in (V5,V5_ACK,V5_RESUME):require(p['independentCodeManifestSha256']==manifest_sha,'checkpoint-poll-manifest')
     else:raise ValueError('recovery-poll-domain')
-    require(type(p['expiresAt']) is int and clock()<p['expiresAt'],'recovery-poll-expiry')
+    require(type(p['expiresAt']) is int and (clock()<p['expiresAt'] or p['protocol'] in (OWNER,NORMAL_PROTOCOL,V3,V4,ACK_PROTOCOL,V4_ACK,RESUME_PROTOCOL,V5,V5_ACK,V5_RESUME)),'recovery-poll-expiry')
     return inbox_once(inbox,raw,uid,actions)

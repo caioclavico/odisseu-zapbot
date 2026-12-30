@@ -188,3 +188,28 @@ operational rehearsal boundaries. Unknown or partially mutated physical
 authority fails preserved and requires emergency reconciliation, not
 blind automatic retry. Routine exact frozen writer-drained recovery
 uses only typed owner-approved web phases.
+
+### Expired unclaimed phases and independent history
+
+All ordinary diagnosis/restore/review/ACK/resume authorizations and V5
+stage/ACK/resume authorizations may expire while unclaimed. The typed
+transport can deliver the exact expired signed envelope for **read-only**
+absence proof only. The independently signed root event binds the old
+owner envelope digest, failure/review/root/activation pins, observed
+expiry and exact absence of durable independent and normal claims.
+Only a later explicit owner approval may renew the phase. No claimed
+or partially mutated phase is reissued. A durable original normal root
+receipt lost at the independent bridge can be recovered by re-reading
+that exact signed result, never repeating the root mutation; an interrupted
+resume can complete its receipt only after exact current configuration
+and active timers are independently reverified. Mixed state refuses.
+
+Independent journal directories are scoped to the authenticated normal
+profile. Every historical directory remains on disk with its immutable
+signed anchor and receipts; a subsequent profile never scans all
+historical jobs. Only an exact signed immediate-predecessor resume with
+an existing durable intent may read its prior journal to re-emit the
+original result. A new journal is created before authorized config
+repin, only after verified root completion and owner resume. The normal
+root independently enforces the eight-release and seven-ancestor prepare
+gates, even if a valid Site prepare ticket is queued.

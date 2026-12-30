@@ -55,7 +55,7 @@ def verify_bundle(code,manifest_sha,uid=0):
 def install(p,r,*,base,staged_code,staged_units,token_envelope,normal_root_spki,normal_root_pin,unit_hashes,root_envelope_sha):
     """Actual fixed root callback. All paths root-owned and derived from
     reviewed bootstrap; no externally supplied executable or unit names."""
-    require(os.geteuid()==0 and base==BASE and not any(os.path.lexists(x) for x in (CODE,CONFIG,IN,OUT,BASE/'journal',BASE/'enrollment.json')) and r['current']==p['priorIdentity'] and r['releaseAuthority'] is False and re.fullmatch('[a-f0-9]{64}',root_envelope_sha),'bootstrap-independent-install-state')
+    require(os.geteuid()==0 and base==BASE and not any(os.path.lexists(x) for x in (CODE,CONFIG,IN,OUT,BASE/'journals',BASE/'enrollment.json')) and r['current']==p['priorIdentity'] and r['releaseAuthority'] is False and re.fullmatch('[a-f0-9]{64}',root_envelope_sha),'bootstrap-independent-install-state')
     verify_bundle(staged_code,p['independentCodeManifestSha256'])
     require(set(unit_hashes)==set(UNIT_NAMES),'bootstrap-unit-manifest')
     units={}
@@ -75,7 +75,8 @@ def install(p,r,*,base,staged_code,staged_units,token_envelope,normal_root_spki,
     CONFIG.mkdir(mode=0o755);sync(CONFIG.parent)
     IN.mkdir(mode=0o700);os.chown(IN,user.pw_uid,user.pw_gid);sync(IN.parent)
     OUT.mkdir(mode=0o755);sync(OUT.parent)
-    (BASE/'journal').mkdir(mode=0o700);sync(BASE)
+    from independent_epoch_journal_v1 import new_epoch
+    new_epoch(BASE,p['newProfileSha256'],root_envelope_sha,p['independentCodeManifestSha256'])
     e={'protocol':'odisseu-contabo-independent-recovery-enrollment-v1','profileSha256':p['newProfileSha256'],'codeManifestSha256':p['independentCodeManifestSha256'],'parentRootReceiptSha256':root_envelope_sha,'normalCodeManifestSha256':p['newCodeManifestSha256'],'normalRootSPKI':normal_root_spki,'normalRootPin':normal_root_pin,'siteSPKI':p['independentSiteSPKI'],'sitePin':p['independentSiteKeySha256'],'mode':'full-recovery'}
     # Parent pointer is SHA of actual nested bootstrap ROOT ENVELOPE, not
     # canonical body. Caller must pass exact precomputed envelope digest.

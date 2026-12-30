@@ -26,13 +26,35 @@ class IndependentSystemdRecovery(unittest.TestCase):
             self.assertEqual(state(normal+'.timer'),'inactive')
             source=pathlib.Path(__file__).resolve().parent
             name=prefix+'-recovery.service'
-            script="import sys,unittest;sys.path.insert(0,sys.argv[1]);sys.argv=['fixture','test_independent_recovery_machine_v1.TransportFixture','test_independent_restore_v1.RestoreFixture','test_independent_recovery_web_v1.WebCycle','test_normal_prior_restore_v4.NormalPriorRecovery','test_normal_prior_restore_v4.NormalPriorArchive','test_recovery_bootstrap_v4.HealthyBootstrap','test_recovery_bootstrap_installer_v4.InertIdentity','test_healthy_checkpoint_v5.HealthyCheckpoint','test_independent_healthy_checkpoint_v5.CheckpointWeb'];unittest.main(module=None)"
+            script="import sys,unittest;sys.path.insert(0,sys.argv[1]);sys.argv=['fixture','test_independent_recovery_machine_v1.TransportFixture','test_independent_restore_v1.RestoreFixture','test_independent_recovery_web_v1.WebCycle','test_normal_prior_restore_v4.NormalPriorRecovery','test_normal_prior_restore_v4.NormalPriorArchive','test_recovery_bootstrap_v4.HealthyBootstrap','test_recovery_bootstrap_installer_v4.InertIdentity','test_healthy_checkpoint_v5.HealthyCheckpoint','test_independent_healthy_checkpoint_v5.CheckpointWeb','test_independent_recovery_unclaimed_v1.OrdinaryExpiry','test_independent_epoch_journal_v1.IndependentEpoch','test_independent_recovery_reconcile_v1.ReconcileFixture'];unittest.main(module=None)"
             out=run(['/usr/bin/systemd-run','--pipe','--wait','--collect','--unit='+name,
                 '--property=Type=exec','--property=User=root','--property=NoNewPrivileges=yes','--property=ProtectSystem=strict','--property=PrivateTmp=yes',
                 '/usr/bin/python3','-I','-B','-c',script,str(source)],timeout=120)
-            self.assertIn(b'Ran 19 tests',out);self.assertIn(b'OK',out)
+            self.assertIn(b'Ran 31 tests',out);self.assertIn(b'OK',out)
             self.assertEqual(state(normal+'.timer'),'inactive')
             print('ACTUAL_INDEPENDENT_RECOVERY_WITH_NORMAL_TIMER_STOPPED_PASS',flush=True)
         finally:
             for unit in (normal+'.timer',normal+'.service',prefix+'-recovery.service'):
                 subprocess.run(['/usr/bin/systemctl','stop',unit],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10)
+
+    def test_static_executor_timer_target_and_empty_override_fields(self):
+        # The real installer uses static units, unlike the transient old
+        # controller. Verify actual systemd property shape before relying
+        # on explicit no-override/target guards.
+        self.assertEqual(os.geteuid(),0)
+        prefix='odisseu-ci-static-'+uuid.uuid4().hex;root=pathlib.Path('/run/systemd/system')
+        service=root/(prefix+'.service');timer=root/(prefix+'.timer')
+        def run(*args):return subprocess.check_output(['/usr/bin/systemctl',*args],stderr=subprocess.STDOUT,timeout=30)
+        try:
+            service.write_text('[Unit]\nDescription=Synthetic never-started service\n[Service]\nType=oneshot\nUser=root\nExecStart=/usr/bin/python3 -I -B /tmp/nonexistent-fixture.py root\n')
+            timer.write_text('[Unit]\nDescription=Synthetic never-started timer\n[Timer]\nOnActiveSec=10m\nUnit='+service.name+'\n')
+            run('daemon-reload')
+            s=dict(x.split('=',1) for x in run('show','--all',service.name,'-p','ExecStart','-p','ExecStartPre','-p','ExecStartPost','-p','DropInPaths','-p','User','-p','ActiveState','-p','MainPID').decode().splitlines())
+            self.assertEqual(s['ExecStartPre'],s['ExecStartPost']);self.assertEqual(s['ExecStartPre'],'');self.assertEqual(s['DropInPaths'],'');self.assertEqual(s['User'],'root');self.assertEqual(s['ActiveState'],'inactive');self.assertEqual(s['MainPID'],'0')
+            self.assertIn('argv[]=/usr/bin/python3 -I -B /tmp/nonexistent-fixture.py root ;',s['ExecStart'])
+            t=dict(x.split('=',1) for x in run('show','--all',timer.name,'-p','Unit','-p','DropInPaths','-p','ActiveState').decode().splitlines());self.assertEqual(t,{'Unit':service.name,'DropInPaths':'','ActiveState':'inactive'})
+            print('ACTUAL_STATIC_EXECUTOR_TARGET_AND_OVERRIDE_FIELDS_PASS',flush=True)
+        finally:
+            for f in (timer,service):
+                if f.exists():f.unlink()
+            run('daemon-reload')

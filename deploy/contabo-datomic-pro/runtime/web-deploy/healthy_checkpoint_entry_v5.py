@@ -76,3 +76,21 @@ def activate(ticket,ack):
         np=decode(s['new-profile.json']);nh=module_from(BASE/'admitted_host_v2.py',np['evidenceSha256'],'checkpoint_new_host').Host(BASE,np,decode(s['new-host-profile.json']))
         return stable(nh,{**a,'current':l['current']})[0]
     return activate_epoch(t,j,base=BASE,code=CODE,config=CONFIG,new_code=codefolder(q),inbox=IN,outbox=OUT,transport_uid=pwd.getpwnam('odisseu-release-v2-transport').pw_uid,ack_raw=ack,verify_site=vs,verify_root=verifier(root),sign_root=root.sign,verify_staged=lambda *args:reviewed(q,p,s,h,oldraw,old,om,hc,j,vs,root,bp,bpin)[4]==p['newEvidenceSha256'],verify_authority=lambda:stable(h,{**a,'current':l['current']})[0],verify_new=new_ready,history=history,quiescent=lambda:require_idle(h),clock=clock)
+
+def unclaimed(q,raw,phase):
+    """Expired stage/ACK only: prove durable normal-root claim absence.
+    Never stops/starts a timer or creates a stage/activation intent here."""
+    from healthy_checkpoint_v5 import ACK_PROTOCOL,verify_ack
+    d=folder(q);oldraw,old,om,h,hc,a,vs,root,bp,bpin=current();j=Journal(BASE/'journal')
+    u=decode(decode(raw)['payload'].encode('ascii'));t=stagefolder(u['ticket'])
+    require(u['oldProfileSha256']==sha(oldraw) and clock()>=u['expiresAt'],'checkpoint-unclaimed-expiry')
+    with j.lock():
+        if phase=='stage':
+            p=approval(raw,vs,u['approvedAt']);require(not any(os.path.lexists(x) for x in (d/'pause.intent',j.path/('healthy-checkpoint-'+p['ticket']+'-intent.json'),j.path/('healthy-checkpoint-'+p['ticket']+'-terminal.json'),t)),'checkpoint-stage-claimed')
+            s={n:read(d/n,limit=1024*1024) for n in ('new-profile.json','new-host-profile.json','new-evidence.py','new-baseline.json','old-manifest.json','new-manifest.json')};root_sha=None
+        else:
+            require(phase=='activate','checkpoint-unclaimed-phase');s=stage_files(t,0);p=signed(s['owner-approval.json'],PROTOCOL,vs);verify_ack(raw,vs,s['root-receipt.json'],verifier(root),s['owner-approval.json'],u['approvedAt'],s['new-baseline.json'],s['new-manifest.json'])
+            require_idle(h);require(not any(os.path.lexists(t/n) for n in ('activation.intent','activation.complete','site-activation-ack.json','old-epoch')),'checkpoint-activation-claimed')
+            root_sha=sha(s['root-receipt.json']);r=j._checked('healthy-checkpoint-'+p['ticket']+'-terminal.json');require(r['envelopeSha256']==root_sha and r['envelope'].encode('ascii')==s['root-receipt.json'],'checkpoint-unclaimed-stage-pin')
+        a,l,history,st,proof=reviewed(q,p,s,h,oldraw,old,om,hc,j,vs,root,bp,bpin);require(proof==p['newEvidenceSha256'],'checkpoint-unclaimed-authority')
+        return sha(canonical({'phase':phase,'ownerEnvelopeSha256':sha(raw),'reviewRequestSha256':q,'oldProfileSha256':sha(oldraw),'rootReceiptSha256':root_sha,'normalLineageSha256':l['normalLineageSha256'],'ancestorEvidenceSha256':history_digest(history),'physicalEvidenceSha256':st,'releaseAuthority':False}))

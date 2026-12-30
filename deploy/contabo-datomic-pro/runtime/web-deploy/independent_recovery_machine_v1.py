@@ -4,7 +4,7 @@ from plan_contract import canonical,decode,require,fields,matches,TICKET,HEX64
 PROTOCOL='odisseu-contabo-independent-recovery-machine-v1'
 PREFIX='/api/contabo/recovery/v1/'
 MAX=65536
-ROUTES={'heartbeat-root':('root','recovery-root-heartbeat-v1'),'heartbeat-transport':('transport','recovery-transport-heartbeat-v1'),'poll':('transport','recovery-poll-v1'),'receipt':('root','recovery-root-receipt-v1'),'progress':('root','recovery-root-progress-v1'),'review-ready':('root','recovery-root-review-v1'),'review-stage':('root','recovery-root-v3-stage-v1'),'review-complete':('root','recovery-root-v3-complete-v1'),'resume':('root','recovery-root-resume-v1'),'normal-advance':('root','recovery-root-normal-advance-v1'),**{'checkpoint-'+n:('root','recovery-root-checkpoint-'+n+'-v1') for n in ('ready','stage','complete','resume')}}
+ROUTES={'heartbeat-root':('root','recovery-root-heartbeat-v1'),'heartbeat-transport':('transport','recovery-transport-heartbeat-v1'),'poll':('transport','recovery-poll-v1'),'receipt':('root','recovery-root-receipt-v1'),'progress':('root','recovery-root-progress-v1'),'review-ready':('root','recovery-root-review-v1'),'review-stage':('root','recovery-root-v3-stage-v1'),'review-complete':('root','recovery-root-v3-complete-v1'),'resume':('root','recovery-root-resume-v1'),'normal-advance':('root','recovery-root-normal-advance-v1'),'recovery-unclaimed':('root','recovery-root-unclaimed-v1'),**{'checkpoint-'+n:('root','recovery-root-checkpoint-'+n+'-v1') for n in ('ready','stage','complete','resume','unclaimed')}}
 
 def limit(route):return 131072 if route=='normal-advance' else MAX
 

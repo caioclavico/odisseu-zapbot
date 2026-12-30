@@ -16,5 +16,5 @@ ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-ReadWritePaths=/opt/odisseu-independent-recovery-v1/journal /opt/odisseu-contabo-sealed-release-v2/journal /run/odisseu-independent-recovery-public
+ReadWritePaths=/opt/odisseu-independent-recovery-v1/journals /opt/odisseu-contabo-sealed-release-v2/journal /run/odisseu-independent-recovery-public
 TimeoutStartSec=120

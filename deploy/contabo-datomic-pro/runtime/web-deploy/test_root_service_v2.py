@@ -83,4 +83,10 @@ class RootServiceTest(unittest.TestCase):
   self.c.cycle();q=decode(self.out('release/readiness')['plan'].encode(),MAX)
   self.assertNotEqual(p['expiresAt'],q['expiresAt'])
   for k in set(p)-{'createdAt','expiresAt'}:self.assertEqual(p[k],q[k])
+ def test_checkpoint_gate_refuses_valid_prepare_before_any_candidate_intent(self):
+  self.c.prepare_gate=lambda:False
+  self.put('prepare-artifact.zip',self.art);self.put('prepare-ticket.json',self.pipe('prepare','a',artifactSha256=sha(self.art),artifactSize=len(self.art)))
+  self.assertEqual(self.c.cycle(),'V2_HEALTHY_CHECKPOINT_REQUIRED_NO_RELEASE');self.assertFalse(self.out('release/heartbeat')['prepareAllowed']);self.assertIsNone(self.c.active());self.assertFalse(list(self.c.j.path.glob('candidate-ticket-*.json')))
+  self.c.prepare_gate=lambda:True
+  self.assertEqual(self.c.cycle(),'V2_PREPARED_NO_RELEASE')
 if __name__=='__main__':unittest.main()

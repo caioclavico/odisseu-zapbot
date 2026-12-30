@@ -81,7 +81,21 @@ def main():
     def verify_root(b,s):
         try:key.public_key().verify(s,b);return True
         except Exception:return False
-    j=Journal(BASE/'journal');normal_j=Journal(NORMAL/'journal')
+    from independent_epoch_journal_v1 import open_epoch,prior_for_resume
+    j=open_epoch(BASE,p['profileSha256'],p['parentRootReceiptSha256'],p['codeManifestSha256'],previous=public.get('previousProfileSha256'),activation=parent['activationCompleteSha256'] if not changed and public.get('previousProfileSha256') else None)
+    # A prior epoch remains read-only for exact durable resume re-emission,
+    # even after both independent configs switched. Normal new jobs always
+    # use the new profile journal and never scan older receipt histories.
+    from release_transport import read as mailbox_read
+    uid=pwd.getpwnam('odisseu-recovery-v1-transport').pw_uid;require(uid>0,'independent-transport-uid')
+    old_pending=list(IN.iterdir());require(len(old_pending)<=1,'independent-root-mailbox-ambiguous')
+    if not changed and public.get('previousProfileSha256') and old_pending and old_pending[0].name.startswith(('resume-','checkpoint-resume-')):
+        pending_raw=mailbox_read(old_pending[0],(uid,),(0o600,),65536);pb=decode(decode(pending_raw)['payload'].encode('ascii'))
+        if pb.get('oldProfileSha256')==public['previousProfileSha256']:
+            g=decode(read0(NORMAL/'prior-recovery.json',0,0o400,131072),131072);rr=decode(decode(g['rootReceiptEnvelope'].encode('ascii'))['payload'].encode('ascii'))
+            require(rr['oldProfileSha256']==public['previousProfileSha256'] and rr['newProfileSha256']==p['profileSha256'],'independent-epoch-current-transition')
+            j=prior_for_resume(BASE,p['profileSha256'],public['previousProfileSha256'],p['codeManifestSha256'],parent['rootReceiptSha256'],rr['parentRootReceiptSha256'],pending_raw,site)
+    normal_j=Journal(NORMAL/'journal')
     lineage=None;lineage_sha=None;normal_prior=None;active=None;checkpoint_transition=False
     if changed:checkpoint_transition=domain==V5_ROOT
     if not changed:
@@ -99,6 +113,21 @@ def main():
     enrollment=Enrollment(p['profileSha256'],p['parentRootReceiptSha256'],p['codeManifestSha256'],lineage_sha,normal_prior)
     uid=pwd.getpwnam('odisseu-recovery-v1-transport').pw_uid;require(uid>0,'independent-transport-uid')
     observer=lambda q,f,c:observe(host,q,f,c)
+    # Expired exact owner phase: independently prove no durable claim;
+    # never dispatch an expired ticket to a mutating adapter.
+    from independent_recovery_unclaimed_v1 import pending_unclaimed,cycle as unclaimed_cycle
+    rows=list(IN.iterdir());require(len(rows)<=1,'independent-root-mailbox-ambiguous')
+    if rows:
+        from release_transport import read as mailbox_read
+        raw_ticket=mailbox_read(rows[0],(uid,),(0o600,),65536)
+        if pending_unclaimed(j,raw_ticket,clock):
+            from independent_recovery_v3_adapter import unclaimed_normal
+            from independent_recovery_resume_adapter_v1 import ResumeAdapter
+            from independent_recovery_machine_v1 import envelope
+            from independent_recovery_root_v1 import emit
+            public={'profileSha256':enrollment.profile_sha,'codeManifestSha256':enrollment.manifest_sha,'releaseAuthority':False}
+            emit(OUT,'heartbeat-root',envelope('heartbeat-root',{'kind':'recovery-root-heartbeat-v1',**public,'parentRootReceiptSha256':enrollment.parent_root_sha,**({'normalLineageSha256':enrollment.normal_lineage_sha,'normalPriorReleaseReceiptSha256':enrollment.normal_prior_sha} if enrollment.normal_lineage_sha else {})},key,clock()))
+            print(unclaimed_cycle(j,normal_j,enrollment,raw_ticket,key,site,verify_root,normal_site,normal_root,observer,ResumeAdapter(normal_site,normal_root),clock,OUT,unclaimed_normal),flush=True);return
     if p['mode']=='diagnosis-only':
         print(cycle(j,normal_j,enrollment,site,key,verify_root,observer,IN,OUT,transport_uid=uid,clock=clock),flush=True);return
     from independent_recovery_restore_v1 import FixedRestore
