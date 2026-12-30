@@ -1,7 +1,8 @@
 """Read only the exact completed, owner-run cold recovery.  No process start,
 no file writes, no new authority.  Compare historical parent against the
 actual new boot before constructing the narrow proposed host configuration."""
-import pathlib,os,re
+import pathlib,os,re,json
+from datetime import datetime
 from plan_contract import canonical,decode,fields,require,sha,HEX64,matches
 from lifecycle_v2 import checkpoint
 from prior_restore_activation_v2 import exact
@@ -11,10 +12,45 @@ from cold_bootstrap_evidence_v4 import PROTOCOL,KIND,identity_transition,topolog
 RECOVERY='prior-0245-all-stopped-recovery-v1'
 RECEIPTS={'storageReceiptSha256':'storage.complete','nativeCheckpointReceiptSha256':'native-checkpoint.json','readmitReceiptSha256':'readmitted.json','frozenReceiptSha256':'start-frozen.complete','releaseReceiptSha256':'release.complete','telemetryRepinReceiptSha256':'telemetry-repin/complete.json'}
 
+def archived_node_marker(raw):
+    """Strict decoder for the historical Node maintenance gate only.
+    The deployed a6-maintenance.cjs performs fs.writeFileSync(JSON.stringify(
+    next)); its ordinary enter path inserts phase, startedAt, quiescentAt.
+    The protected prior release proof archived those original bytes. Never
+    rewrite the file or apply this compatibility rule to any other receipt.
+    """
+    require(type(raw) is bytes and 0<len(raw)<=1024,"cold-legacy-node-marker-size")
+    def unique(pairs):
+        d={}
+        for k,v in pairs:
+            require(k not in d,"cold-legacy-node-marker-duplicate");d[k]=v
+        return d
+    try:
+        b=json.loads(raw.decode("ascii"),object_pairs_hook=unique,parse_constant=lambda _:None)
+    except (UnicodeError,ValueError):
+        require(False,"cold-legacy-node-marker-json")
+    require(fields(b,{"phase","startedAt","quiescentAt"}) and b["phase"]=="quiescent","cold-legacy-node-marker-fields")
+    for k in ("startedAt","quiescentAt"):
+        v=b[k]
+        require(type(v) is str and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z",v),"cold-legacy-node-marker-time")
+        try:datetime.fromisoformat(v.replace("Z","+00:00"))
+        except ValueError:require(False,"cold-legacy-node-marker-time")
+    expected={k:b[k] for k in ("phase","startedAt","quiescentAt")}
+    require(raw==json.dumps(expected,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode("ascii"),"cold-legacy-node-marker-encoding")
+    return b
+
+def decode_receipt(name,raw):
+    # Exact historical Node JSON insertion order is the sole exception.
+    # Strict canonical receipt decoding remains unchanged everywhere else.
+    try:
+        return archived_node_marker(raw) if name=="original-before" else decode(raw)
+    except ValueError as e:
+        require(False,"cold-receipt-decode-"+name.replace("/","-").replace(".","-"))
+
 def validate_receipts(raw,old,new,oldtop,newtop,root_receipt):
     """Pure structural check of immutable cold journal records; all raw bytes
     must come from independently pinned root-owned local files."""
-    d={k:decode(v) for k,v in raw.items() if k not in {'old-release-marker.json','original-pins'}}
+    d={k:decode_receipt(k,v) for k,v in raw.items() if k not in {'old-release-marker.json','original-pins'}}
     a=d['intent.json'];s=d['storage.complete'];readmit=d['readmitted.json'];n=d['native-checkpoint.json'];freeze=d['start-frozen.complete'];release=d['release.complete'];telemetry=d['telemetry-repin/complete.json'];record=d['recovery-statement.json']
     identity_transition(old,new);top=topology_transition(oldtop,newtop,old,new)
     require(a['priorIdentity']==old and a['oldTopologySha256']==old['topologySha256'] and a['provisionalTopologySha256']==new['topologySha256'] and a['sameBoot'] is False and matches(HEX64,a['continuitySha256']) and a['releaseAuthority'] is False,'cold-evidence-intent')
