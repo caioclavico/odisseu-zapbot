@@ -59,3 +59,9 @@ class MultiEpoch(unittest.TestCase):
     # even an unrelated archived blob edit invalidates full archive proof
     exclusive(s2/'old-epoch'/'transactions'/'unexpected',b'tampered')
     with self.assertRaisesRegex(Refused,'repeat-archive-inventory'):parent_chain(self.x.base,self.x.base,verify(self.x.site),verify(self.x.root),os.getuid())
+
+ def test_parent_signed_manifest_must_match_installed(self):
+    x=self.x
+    self.assertEqual(parent_chain(x.base,x.base,verify(x.site),verify(x.root),os.getuid(),installed_manifest=x.newm)['depth'],1)
+    with self.assertRaisesRegex(Refused,'repeat-archive-installed-manifest'):
+       parent_chain(x.base,x.base,verify(x.site),verify(x.root),os.getuid(),installed_manifest=b'wrong manifest')

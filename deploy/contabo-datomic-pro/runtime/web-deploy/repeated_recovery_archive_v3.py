@@ -10,7 +10,7 @@ import prior_restore_reconciliation_v2 as old
 import prior_restore_activation_v2 as oldact
 import repeated_recovery_v3 as v
 
-def parent_chain(base,epoch,verify_site,verify_root,uid=0,*,full=True):
+def parent_chain(base,epoch,verify_site,verify_root,uid=0,*,full=True,installed_manifest=None):
     """Return independently authenticated profile/root/activation/current/depth.
     Every historical profile and completion must match its successor's
     archived original. Reject forks/cycles; no scan or ambiguous selection.
@@ -41,6 +41,7 @@ def parent_chain(base,epoch,verify_site,verify_root,uid=0,*,full=True):
             p=old.approval(ap,verify_site,body['claimedAt'])
             require(fields(completion,{'protocol','kind','ticket','ackSha256','rootReceiptSha256','oldProfileSha256','newProfileSha256','newBaselineSha256','newCodeManifestSha256','oldEpochArchiveSha256','claimedAt','releaseAuthority'}) and completion['protocol']==oldact.COMPLETE_PROTOCOL and completion['kind']=='root-prior-recovery-activated-no-release' and completion['releaseAuthority'] is False and completion['ticket']==ticket and completion['ackSha256']==sha(ack) and completion['rootReceiptSha256']==sha(r) and all(completion[k]==a[k] for k in ('oldProfileSha256','newProfileSha256','newBaselineSha256','newCodeManifestSha256')),'repeat-archive-v2-complete')
         require(completion['newProfileSha256']==sha(raw) and completion['newCodeManifestSha256']==sha(nm) and profile['priorRestoreEvidenceSha256']==p['recoveryEvidenceSha256'] and sha(exact(archive/'profile.json',uid,0o400))==completion['oldProfileSha256'] and sha(exact(archive/'journal'/'active.json',uid,0o600))==p['failedReleaseSha256'] and sha(exact(archive/'journal'/'candidate-pipeline-active.json',uid,0o600))==p['candidateProofSha256'] and not os.path.lexists(archive/'journal'/(p['failedReleaseTicket']+'-complete.json')),'repeat-archive-failure')
+        if not links and installed_manifest is not None:require(sha(installed_manifest)==completion['newCodeManifestSha256'],'repeat-archive-installed-manifest')
         if full:require(inventory(archive,uid)==completion['oldEpochArchiveSha256'],'repeat-archive-inventory')
         link={'profileSha256':sha(raw),'rootReceiptSha256':sha(r),'activationCompleteSha256':sha(c),'current':body['current']}
         if links:

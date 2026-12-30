@@ -81,7 +81,7 @@ def stage_path(ticket):
 
 def parent(h):
     p=h.profile
-    return parent_chain(BASE,BASE,pinned_ed25519_verifier(p['siteSPKI'],p['siteKeySha256']),verifier(key('root-signing.der')))
+    return parent_chain(BASE,BASE,pinned_ed25519_verifier(p['siteSPKI'],p['siteKeySha256']),verifier(key('root-signing.der')),installed_manifest=read(CODE/'manifest.json',0o444))
 def evidence(h,epoch=BASE,verified=None):
     return host_evidence(h,verified if verified is not None else parent(h),epoch)
 def verify_reviewed_manifest(p,old,new,om,nm,ev,api):
