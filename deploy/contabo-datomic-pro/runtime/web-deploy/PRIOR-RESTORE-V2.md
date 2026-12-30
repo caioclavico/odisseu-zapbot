@@ -90,3 +90,17 @@ race fix). Do not merge any subset into production or install the drain
 fix by itself while the old failed journal remains authoritative. The
 new root entry also checks that the actual loaded code-manifest hash
 matches the signed activation completion, not just the new profile hash.
+
+If an owner approval expires **without** a durable reconciliation claim, do
+not infer absence from time alone: a timely root claim could have a delayed
+receipt. Use the separately reviewed root helper
+`prior_restore_cancel_unclaimed_v2.py` only after expiry. It authenticates the
+original owner signature, proves exact old failed active and candidate proof,
+physically re-verifies the restored runtime, and proves absence of every
+reconciliation/activation marker under the journal lock. It records distinct
+immutable no-claim evidence outside the release journal and emits the
+root-signed `release/prior-recovery-cancel-unclaimed` packet; transport retries
+re-emit exact observed data under a fresh machine signature. Site archives the
+unchanged old approved row, never fabricates a release or consumes it as
+success. Fresh reviewed source/manifest/profile and separate owner approval
+are required for a corrected attempt.
