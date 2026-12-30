@@ -15,7 +15,7 @@ from prior_restore_activation_v2 import activate,manifest,stage_files
 from repeated_recovery_archive_v3 import parent_chain
 from repeated_recovery_v3 import recovery_digest
 CHANGED_CODE={'entry_v2.py','machine_v2.py','transport_v2.py','root_service_v2.py','root_node_controls_v2.py','prior_restore_activation_v2.py'}
-ADDED_CODE={'repeated_recovery_v3.py','repeated_recovery_archive_v3.py','repeated_recovery_host_v3.py','repeated_recovery_entry_v3.py'}
+ADDED_CODE={'repeated_recovery_v3.py','repeated_recovery_archive_v3.py','repeated_recovery_host_v3.py','repeated_recovery_entry_v3.py','prior_restore_host_v2.py','prior_restore_relay_v2.py'}
 from repeated_recovery_v3 import approval,stage,evidence as verify_recovery_contract,reenrollment_evidence,signed,PROTOCOL
 from repeated_recovery_host_v3 import evidence as host_evidence
 from prior_restore_host_v2 import require_idle,module_from
