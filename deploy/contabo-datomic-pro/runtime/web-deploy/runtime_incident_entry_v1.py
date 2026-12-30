@@ -30,6 +30,7 @@ from runtime_incident_activation_v1 import activate
 from machine_v2 import envelope
 PATH='/'.join(BUILDER_PATH)+'/'
 CHANGE={'entry_v2.py','root_service_v2.py','machine_v2.py','transport_v2.py','repeated_recovery_archive_v3.py','prior_restore_relay_v2.py','normal_prior_restore_entry_v4.py','normal_prior_restore_v4.py','repeated_recovery_entry_v3.py','repeated_recovery_v3.py','healthy_checkpoint_entry_v5.py','healthy_checkpoint_v5.py','healthy_checkpoint_activation_v5.py','prior_restore_activation_v2.py'}
+INDEPENDENT_CHANGE={'independent_recovery_entry_v1.py'}
 ADD={'runtime_incident_evidence_v1.py','runtime_incident_transition_v1.py','runtime_incident_host_v1.py','guarded_controller_maintenance_v1.py','guarded_runtime_adapter_v1.py','runtime_incident_execution_v1.py','runtime_incident_activation_v1.py','runtime_incident_entry_v1.py','runtime_incident_phase_v1.py','runtime_incident_resume_guard_v1.py','topology_guard_wiring.py','admitted_host_v2.py'}
 
 def clock():return int(time.time())
@@ -67,7 +68,7 @@ def parent_checkpoint(a,l,vs,root):
     n=read(BASE/'prior-0245-all-stopped-recovery-v1'/'native-checkpoint.json');d=decode(n);require(sha(n)==ev['nativeCheckpointReceiptSha256'] and d['checkpoint']['basis']==ev['checkpointBasis'] and r['priorIdentity']==a['current'],'incident-parent-native-proof');return d['checkpoint']
 
 def source_bundle(h,source,om,im):
-    api=h.github();tree=tree_at(api,source);oldn=decode(om)['files'];oldi=decode(im)['files'];require(CHANGE<=set(oldn) and set(oldn)<=set(oldi),'incident-code-old-scope')
+    api=h.github();tree=tree_at(api,source);oldn=decode(om)['files'];oldi=decode(im)['files'];require(CHANGE<=set(oldn) and set(oldn)<=set(oldi) and INDEPENDENT_CHANGE<=set(oldi)-set(oldn),'incident-code-old-scope')
     # Exact source parity for all unchanged code. A future reviewed change
     # needs an explicit scope extension rather than accepting drift.
     normal={};indep={};new_names=set(oldn)|ADD
@@ -75,7 +76,7 @@ def source_bundle(h,source,om,im):
         path=RUNTIME_PATH+n if n=='topology_guard_wiring.py' else PATH+n
         b=get_source(api,source,path)
         if n in oldn and n not in CHANGE:require(sha(b)==oldn[n],'incident-normal-unchanged-source-'+n.removesuffix('.py').replace('_','-'))
-        if n in oldi and n not in CHANGE|{'independent_recovery_entry_v1.py'}:require(sha(b)==oldi[n],'incident-independent-unchanged-source-'+n.removesuffix('.py').replace('_','-'))
+        if n in oldi and n not in CHANGE|INDEPENDENT_CHANGE:require(sha(b)==oldi[n],'incident-independent-unchanged-source-'+n.removesuffix('.py').replace('_','-'))
         if n in new_names:normal[n]=b
         indep[n]=b
     nm=canonical({'protocol':'odisseu-root-code-v2','files':{n:sha(b) for n,b in normal.items()}});ni=canonical({'protocol':'odisseu-independent-recovery-code-v1','files':{n:sha(b) for n,b in indep.items()}})
