@@ -7,7 +7,7 @@ host enrollment. No production installation is performed by this module.
 from dataclasses import dataclass
 from pathlib import Path
 import ast,os,re,time,subprocess,json
-from plan_contract import require,sha,canonical,decode,matches,HEX64,IMAGE
+from plan_contract import require,sha,canonical,decode,matches,HEX64,IMAGE,Refused
 from candidate_builder import exclusive,sync
 from preparation_bridge import directory,read_exact
 
@@ -17,6 +17,17 @@ EXPORT='odisseu-site-telemetry-export.service'
 ROLES=('node','writer','writer-tunnel','peer','peer-tunnel','native-reader')
 PIN_FIELDS=('enrollmentSha256','claimSha256','topologySha256','node','nodeImage')
 STAGE=re.compile(r'ban-[0-9]{4}-v1|release-[a-f0-9]{64}')
+DRAIN_REFUSAL_LABELS=frozenset(['host-revocation-journal-timeout','host-stop-journal-terminal-pending','host-stop-manager-success-pending','host-stop-manager-bounded','host-stop-manager-identity','host-stop-manager-other-invocation','host-stop-manager-failed','host-stop-manager-success-identity','host-stop-manager-success-missing','host-stop-journal-bounded','host-stop-journal-terminal-identity','admitted-active', 'admitted-active-holders', 'admitted-active-transaction', 'admitted-active-witness', 'admitted-cache-basis-regression', 'admitted-cache-native', 'admitted-cache-native-identity', 'admitted-cache-pin', 'admitted-cache-pointer', 'admitted-canonical-live', 'admitted-claim-pin', 'admitted-drain-prepared', 'admitted-exporter-unpinned', 'admitted-fresh-basis-proof', 'admitted-frozen-signed-basis', 'admitted-generation-current', 'admitted-generation-incumbent', 'admitted-generic-plan-pin', 'admitted-generic-stage', 'admitted-generic-terminal', 'admitted-host-code-list', 'admitted-host-code-metadata', 'admitted-host-code-pin', 'admitted-host-id', 'admitted-host-module-path', 'admitted-host-profile-pin', 'admitted-host-profile-shape', 'admitted-host-service-state', 'admitted-image-identity', 'admitted-initial-identity', 'admitted-light-frame', 'admitted-light-holder', 'admitted-light-release-marker', 'admitted-light-topology', 'admitted-live-basis-regression', 'admitted-live-drift', 'admitted-live-no-verified-checkpoint', 'admitted-native-basis-bracket', 'admitted-native-classpath', 'admitted-native-markers', 'admitted-native-reader', 'admitted-native-ready', 'admitted-native-request', 'admitted-native-scan', 'admitted-native-schema-drift', 'admitted-native-start', 'admitted-native-warmup', 'admitted-new-full-topology', 'admitted-old-full-topology', 'admitted-pg', 'admitted-post-scan-witness', 'admitted-prepared-fence', 'admitted-prepared-topology', 'admitted-prior-phase-pin', 'admitted-prior-plan-pin', 'admitted-prior-source', 'admitted-promotion-context', 'admitted-proof-source-receipt', 'admitted-proof-source-receipt-path', 'admitted-proof-window-current', 'admitted-proof-window-receipt', 'admitted-reader-drift', 'admitted-reader-memory-budget', 'admitted-release-marker-drift', 'admitted-schema-drift', 'admitted-stage-frozen', 'admitted-stage-old-holders', 'admitted-stage-pin', 'admitted-stage-unique', 'admitted-staged-delta', 'admitted-stopped-drain', 'admitted-witness-canonical', 'admitted-witness-expired', 'admitted-witness-frame', 'admitted-witness-key-pin', 'admitted-witness-lease', 'admitted-witness-pins', 'admitted-writer-marker-mode', 'host-control-pins', 'host-controller-binding', 'host-controller-binding-drift', 'host-controller-binding-state', 'host-controller-drift', 'host-controller-invocation-drift', 'host-controller-pid', 'host-controller-proc-start', 'host-controller-proc-stat', 'host-drain-counters', 'host-draining', 'host-execstart-exact', 'host-execstart-fields', 'host-execstart-record', 'host-frozen-active-read', 'host-frozen-write', 'host-http-mode', 'host-http-mutation-refused', 'host-http-pid', 'host-http-pid-changed', 'host-incumbent-inactive', 'host-incumbent-pin', 'host-incumbent-topology', 'host-inspect-drift', 'host-inspect-id', 'host-linux-identity', 'host-post-revocation-drift', 'host-revocation-controller-pid', 'host-revocation-controller-restarted', 'host-revocation-drift', 'host-revocation-invocation-drift', 'host-revocation-state', 'host-revocation-state-rewind', 'host-revocation-timeout', 'host-revocation-unconfirmed', 'host-revocation-writer-not-stopped', 'host-revocation-writer-restarted', 'host-revocation-writer-state', 'host-service-controller-code', 'host-service-execstart-missing', 'host-service-state', 'host-service-writer-state', 'host-source-not-retired', 'host-stage-path', 'host-status-unit', 'host-stop-controller-code', 'host-stop-controller-pid-present', 'host-stop-journal-identity', 'host-stop-journal-message', 'host-stop-journal-metadata', 'host-stop-journal-terminal', 'host-stop-journal-unconfirmed', 'host-stop-refused', 'host-stop-unit', 'host-stop-unit-not-clean', 'host-stop-unit-unexplained', 'host-stop-writer-running', 'host-systemd-fields', 'host-writer-drift', 'host-writer-open', 'host-writer-token-mounts', 'host-writer-token-readonly-bind', 'native-attempt-types', 'observation-window-native-basis-drift', 'repin-alias', 'repin-ast-change', 'repin-config', 'repin-constant-not-unique', 'repin-drift', 'repin-dry-refused', 'repin-file-pin', 'repin-outbound-refused', 'repin-pin-shape', 'repin-target-not-ready', 'repin-timer-refused', 'v2-baseline-chain', 'v2-baseline-consume', 'v2-baseline-existing', 'v2-baseline-key', 'v2-baseline-live-consumed', 'v2-baseline-terminal-order', 'v2-recovery-code-not-installed', 'v2-runtime-build-pin', 'v2-runtime-enrollment', 'v2-runtime-generation', 'v2-runtime-journal-phase', 'v2-runtime-profile', 'v2-runtime-proof-window-consent', 'v2-runtime-provenance-artifact', 'v2-runtime-provenance-candidate', 'v2-runtime-provenance-incumbent', 'v2-runtime-provenance-lock', 'v2-runtime-provenance-ticket', 'v2-runtime-retained-artifact', 'v2-runtime-stage-pin', 'v2-runtime-stage-refused', 'v2-runtime-topology', 'window-enrollment-current', 'window-exact-authority', 'window-exact-holder'])
+
+def drain_refusal(exc):
+    import traceback
+    name=type(exc).__name__
+    reason=str(exc) if isinstance(exc,Refused) and str(exc) in DRAIN_REFUSAL_LABELS else None
+    coords=[[Path(x.filename).name,x.lineno,x.name] for x in traceback.extract_tb(exc.__traceback__)[-8:] if re.fullmatch('[a-zA-Z0-9_.-]+',Path(x.filename).name) and re.fullmatch('[a-zA-Z0-9_<>]+',x.name)]
+    return {'status':'ROOT_DRAIN_REFUSED_DIAGNOSTIC_NO_AUTHORITY','class':name if re.fullmatch('[a-zA-Z0-9_]+',name) else 'Unknown','reason':reason,'coordinates':coords,'releaseAuthority':False}
+
+class StopJournalPending(Refused):pass
+
 def roles(topology):return {k:topology['roles'][k]['id'] for k in ROLES}
 
 @dataclass(frozen=True)
@@ -68,7 +79,7 @@ def counts(v,phase=None):
     return v
 
 def drain_verified(p,pins,archive,stage,observe,source_expected,writer_http,service,prepared_check,
-                   *,stop,source_observe,clock=time.monotonic,pause=time.sleep,owner_uid=0):
+                   *,stop,source_observe,bind_controller,revocation_service,clock=time.monotonic,pause=time.sleep,owner_uid=0):
     """Single maintenance enter/freeze, then exact controller revocation.
 
     A durable intent precedes any side effect. Refusal preserves it; never
@@ -77,10 +88,11 @@ def drain_verified(p,pins,archive,stage,observe,source_expected,writer_http,serv
     directory(Path(archive).parent,owner_uid,0o700);directory(Path(stage),owner_uid,0o700)
     require(Path(stage).name==pins.stage,'host-stage-path')
     old=validate_incumbent(p,pins,observe(),source_expected);pid=old['writerPid'];ctrl=old['controllerPid']
+    binding=controller_binding(bind_controller(ctrl),pins,ctrl)
     require(counts(writer_http(pid,'status'),'open')['phase']=='open','host-writer-open')
     a=Path(archive);a.mkdir(mode=0o700);sync(a.parent)
     exclusive(a/'intent.json',canonical({'planSha256':sha(canonical(p)),'enrollmentSha256':pins.enrollment,
-      'topologySha256':pins.topology,'claimSha256':pins.claim,'writerPid':pid,'controllerPid':ctrl,'releaseAuthority':False}))
+      'topologySha256':pins.topology,'claimSha256':pins.claim,'writerPid':pid,'controllerPid':ctrl,'controllerBinding':binding,'releaseAuthority':False}))
     exclusive(a/'topology.json',canonical(old['topology']))
     for unit in (TIMER,EXPORT):stop(unit)
     writer_id=roles(old['topology'])['writer']
@@ -101,6 +113,8 @@ def drain_verified(p,pins,archive,stage,observe,source_expected,writer_http,serv
         require(clock()<deadline,'host-frozen-active-read');pause(1)
     exclusive(a/'drain.json',canonical(v));sync(a);exact_controller()
     verify_source(source_observe(),source_expected)
+    recheck=controller_binding(bind_controller(ctrl),pins,ctrl)
+    require({k:v for k,v in recheck.items() if k!='observedAtUs'}=={k:v for k,v in binding.items() if k!='observedAtUs'} and recheck['observedAtUs']>=binding['observedAtUs'],'host-controller-invocation-drift')
     exclusive(Path(stage)/'REVOKED',b'authorized root lifecycle maintenance\n');sync(Path(stage))
     # Revocation is the point of no return: the admitted controller itself
     # stops holders before exiting. Keep exact controller and writer identity,
@@ -108,7 +122,9 @@ def drain_verified(p,pins,archive,stage,observe,source_expected,writer_http,serv
     # stop window. Never permit a different/restarted PID or a state rewind.
     deadline=clock()+90;writer_stopped=False;controller_stopping=False;controller_gone=False
     while True:
-        x=service()
+        try:x=revocation_service(binding)
+        except StopJournalPending:
+            require(clock()<deadline,'host-revocation-journal-timeout');pause(1);continue
         require(x['stage']==pins.stage and x['result']=='success' and x['writerId']==writer_id,'host-revocation-drift')
         state=x['state'];require(state in ('active','deactivating','inactive'),'host-revocation-state')
         require(x['pid'] in (ctrl,0) and (state!='active' or x['pid']==ctrl) and
@@ -122,17 +138,18 @@ def drain_verified(p,pins,archive,stage,observe,source_expected,writer_http,serv
             require(x['writerRunning'] is False and x['writerPid']==0,'host-revocation-writer-state')
             writer_stopped=True
         if state=='inactive':
-            require(writer_stopped,'host-revocation-writer-not-stopped');break
+            require(writer_stopped and matches(HEX64,x.get('stopEvidenceSha256')),'host-revocation-writer-not-stopped');stopped_evidence=x['stopEvidenceSha256'];break
         require(clock()<deadline,'host-revocation-timeout');pause(1)
     result=prepared_check(old['topology'])
     require(result=={'holdersStopped':roles(old['topology']),'frameAbsent':True,
             'topologyVerified':True,'writerFrozen':True,'nodeQuiescent':True},'host-revocation-unconfirmed')
     # Re-confirm exact stopped authority after the independent prepared proof.
-    x=service();require(x=={'state':'inactive','pid':0,'stage':pins.stage,'result':'success',
-            'writerPid':0,'writerId':writer_id,'writerRunning':False},'host-post-revocation-drift')
+    x=revocation_service(binding);require(x=={'state':'inactive','pid':0,'stage':pins.stage,'result':'success',
+            'writerPid':0,'writerId':writer_id,'writerRunning':False,'stopEvidenceSha256':stopped_evidence},'host-post-revocation-drift')
     verify_source(source_observe(),source_expected)
     receipt={'status':'ROOT_DRAIN_FROZEN_NO_RELEASE','planSha256':sha(canonical(p)),
-       'enrollmentSha256':pins.enrollment,'drainSha256':sha(canonical(v)),'preparedSha256':sha(canonical(result))}
+       'enrollmentSha256':pins.enrollment,'drainSha256':sha(canonical(v)),'preparedSha256':sha(canonical(result)),
+       'controllerBindingSha256':sha(canonical(binding)),'controllerStopEvidenceSha256':stopped_evidence}
     return exclusive(a/'drained.json',canonical(receipt))
 
 def repin_source(raw,old,new):
@@ -233,6 +250,80 @@ def exact_exec_start(raw,pins):
         fields.get('argv[]')==expected and fields.get('ignore_errors')=='no','host-execstart-exact')
     return Path(path)
 
+def controller_binding(value,pins,pid):
+    require(type(value) is dict and set(value)=={'controllerPid','invocationId','startTicks','controllerSha256','execStartSha256','observedAtUs'}
+        and value['controllerPid']==pid and type(pid) is int and pid>0
+        and re.fullmatch('[a-f0-9]{32}',value['invocationId']) and value['invocationId']!='0'*32
+        and type(value['startTicks']) is int and value['startTicks']>0 and type(value['observedAtUs']) is int and value['observedAtUs']>0
+        and value['controllerSha256']==pins.controller_sha
+        and value['execStartSha256']==sha(('/usr/bin/python3 -I -B /opt/odisseu-contabo-production/cutover/'+pins.stage+'/controller.py').encode('ascii')),
+        'host-controller-binding')
+    return value
+
+def parse_systemd(raw):
+    pairs=[line.split('=',1) for line in raw.decode('ascii').splitlines()]
+    require(all(len(x)==2 for x in pairs) and len({x[0] for x in pairs})==len(pairs),'host-systemd-fields')
+    return dict(pairs)
+
+def controller_terminal_journal(raw,unit,binding):
+    """Authentic same-invocation terminal; reject another invocation after
+    binding, including one that starts and disappears before final poll."""
+    end=[];lines=raw.decode('utf-8').splitlines()
+    require(len(lines)<1000,'host-stop-journal-bounded')
+    for line in lines:
+        x=json.loads(line);ts=x.get('__REALTIME_TIMESTAMP')
+        require(isinstance(ts,str) and ts.isdigit() and x.get('_SYSTEMD_UNIT')==unit,'host-stop-journal-metadata')
+        # --since is rounded down to seconds. Ignore strictly earlier rows.
+        if int(ts)<binding['observedAtUs']:continue
+        require(x.get('_SYSTEMD_INVOCATION_ID')==binding['invocationId'],'host-stop-journal-identity')
+        msg=x.get('MESSAGE')
+        require(isinstance(msg,str),'host-stop-journal-message')
+        require(not msg.startswith(('STEADY_FENCE_STOP_UNCONFIRMED','STEADY_FRAME_REVOKE_UNCONFIRMED','STEADY_CONTROLLER_REFUSED')),'host-stop-journal-unconfirmed')
+        if msg=='STEADY_CONTROLLER_FENCED_NO_RELEASE':
+            cursor=x.get('__CURSOR')
+            require(x.get('_PID')==str(binding['controllerPid']) and x.get('_UID')=='0'
+                and isinstance(cursor,str) and 0<len(cursor)<=1024,'host-stop-journal-terminal-identity')
+            end.append({'at':ts,'cursorSha256':sha(cursor.encode('utf-8'))})
+    if not end:raise StopJournalPending('host-stop-journal-terminal-pending')
+    require(len(end)==1,'host-stop-journal-terminal')
+    return sha(canonical({'controllerBindingSha256':sha(canonical(binding)),**end[0]}))
+
+def controller_manager_terminal(raw,unit,binding):
+    """PID1's own structured successful-unit message survives unload.
+    IDs from systemd sd-messages.h; v255 unit_log_success/failure binds
+    LOG_UNIT_INVOCATION_ID. No translated human message parsing.
+    """
+    success=[];lines=raw.decode('utf-8').splitlines()
+    require(len(lines)<1000,'host-stop-manager-bounded')
+    for line in lines:
+        x=json.loads(line);ts=x.get('__REALTIME_TIMESTAMP')
+        require(x.get('_PID')=='1' and x.get('_UID')=='0' and x.get('UNIT')==unit
+            and isinstance(ts,str) and ts.isdigit(),'host-stop-manager-identity')
+        if int(ts)<binding['observedAtUs']:continue
+        invocation=x.get('INVOCATION_ID')
+        require(invocation in (None,binding['invocationId']),'host-stop-manager-other-invocation')
+        mid=x.get('MESSAGE_ID')
+        require(mid!='d9b373ed55a64feb8242e02dbe79a49c'
+            and x.get('UNIT_RESULT') in (None,'success','done')
+            and x.get('EXIT_STATUS') in (None,'0'),'host-stop-manager-failed')
+        if mid=='7ad2d189f7e94e70a38c781354912448':
+            cursor=x.get('__CURSOR')
+            require(invocation==binding['invocationId'] and isinstance(cursor,str) and 0<len(cursor)<=1024,
+                'host-stop-manager-success-identity')
+            success.append({'at':ts,'cursorSha256':sha(cursor.encode('utf-8'))})
+    if not success:raise StopJournalPending('host-stop-manager-success-pending')
+    require(len(success)==1,'host-stop-manager-success-missing')
+    return sha(canonical({'controllerBindingSha256':sha(canonical(binding)),**success[0]}))
+
+def proc_start_ticks(pid):
+    require(type(pid) is int and pid>0,'host-controller-pid')
+    try:raw=(Path('/proc')/str(pid)/'stat').read_text()
+    except FileNotFoundError:return None
+    head,sep,tail=raw.rpartition(')');fields=tail.split()
+    require(sep==')' and head.startswith(str(pid)+' (') and len(fields)>19 and fields[19].isdigit(),'host-controller-proc-stat')
+    value=int(fields[19]);require(value>0,'host-controller-proc-start')
+    return value
+
 def exact_writer_token_bind(container):
     mounts=container.get('Mounts')
     require(type(mounts) is list,'host-writer-token-mounts')
@@ -265,19 +356,68 @@ class LinuxOps:
         if mode=='status':counts(response)
         else:require(response['phase'] in ('draining','quiescent') if mode=='enter' else response['phase']==('frozen' if mode=='freeze' else 'open'),'host-http-mutation-refused')
         return response
-    def service(self):
-        fields=dict(x.split('=',1) for x in self.run(['/usr/bin/systemctl','show',UNIT,'-p','ActiveState',
-           '-p','MainPID','-p','Result','-p','ExecStart']).decode().splitlines())
+    def fields(self):
+        return parse_systemd(self.run(['/usr/bin/systemctl','show',UNIT,'--all','-p','LoadState','-p','ActiveState',
+            '-p','SubState','-p','MainPID','-p','Result','-p','ExecStart','-p','InvocationID','-p','ExecMainStatus','-p','ExecMainCode']))
+    def exact_controller_code(self,fields):
+        require(fields.get('LoadState')=='loaded' and bool(fields.get('ExecStart')),'host-service-execstart-missing')
         path=exact_exec_start(fields['ExecStart'],self.pins)
         raw=read_exact(path,0,0o400,1024*1024);require(sha(raw)==self.pins.controller_sha,'host-service-controller-code')
+        return path
+    def writer_service_state(self):
         x=self.inspect(self.writer_id)
-        require(fields['ActiveState'] in ('active','deactivating','inactive') and fields['Result']=='success','host-service-state')
         w=x['State'];require(type(w['Pid']) is int and type(w['Running']) is bool and
             w['Restarting'] is False and w['Paused'] is False and w['Dead'] is False and w['OOMKilled'] is False and
             ((w['Running'] and w['Status']=='running' and w['Pid']>0) or
              (not w['Running'] and w['Status']=='exited' and w['Pid']==0)),'host-service-writer-state')
-        return {'state':fields['ActiveState'],'pid':int(fields['MainPID']),'stage':self.pins.stage,'result':fields['Result'],
-               'writerPid':w['Pid'],'writerId':self.writer_id,'writerRunning':w['Running']}
+        return {'writerPid':w['Pid'],'writerId':self.writer_id,'writerRunning':w['Running']}
+    def service(self):
+        fields=self.fields();self.exact_controller_code(fields)
+        require(fields.get('ActiveState') in ('active','deactivating','inactive') and fields.get('Result')=='success'
+            and fields.get('MainPID','').isdigit(),'host-service-state')
+        return {'state':fields['ActiveState'],'pid':int(fields['MainPID']),'stage':self.pins.stage,'result':fields['Result'],**self.writer_service_state()}
+    def bind_controller(self,pid):
+        f=self.fields();path=self.exact_controller_code(f)
+        require(f.get('ActiveState')=='active' and f.get('Result')=='success' and f.get('MainPID')==str(pid),'host-controller-binding-state')
+        ticks=proc_start_ticks(pid)
+        b=controller_binding({'controllerPid':pid,'invocationId':f.get('InvocationID',''),'startTicks':ticks,
+            'controllerSha256':self.pins.controller_sha,'execStartSha256':sha(('/usr/bin/python3 -I -B '+str(path)).encode('ascii')),'observedAtUs':time.time_ns()//1000},self.pins,pid)
+        again=self.fields();self.exact_controller_code(again)
+        require(again.get('InvocationID')==b['invocationId'] and again.get('MainPID')==str(pid) and again.get('ActiveState')=='active'
+            and proc_start_ticks(pid)==ticks,'host-controller-binding-drift')
+        return b
+    def revocation_service(self,binding):
+        b=controller_binding(binding,self.pins,binding['controllerPid']);f=self.fields()
+        state=f.get('ActiveState');require(state in ('active','deactivating','inactive'),'host-revocation-state')
+        if state!='inactive':
+            self.exact_controller_code(f)
+            require(f.get('InvocationID')==b['invocationId'] and f.get('Result')=='success' and f.get('MainPID','').isdigit()
+                and int(f['MainPID']) in (0,b['controllerPid']) and
+                (f['MainPID']=='0' or proc_start_ticks(b['controllerPid'])==b['startTicks']),'host-revocation-invocation-drift')
+            return {'state':state,'pid':int(f['MainPID']),'stage':self.pins.stage,'result':'success',**self.writer_service_state()}
+        def inactive(x):
+            require(x.get('ActiveState')=='inactive' and x.get('SubState')=='dead' and x.get('MainPID','0')=='0'
+                and x.get('Result','success') in ('','success') and x.get('ExecMainStatus','0') in ('','0')
+                and x.get('ExecMainCode','0') in ('','0','1') and
+                x.get('InvocationID','') in ('','0'*32,b['invocationId']),'host-stop-unit-not-clean')
+            if x.get('LoadState')=='loaded':
+                self.exact_controller_code(x)
+            else:
+                require(x.get('LoadState')=='not-found' and not x.get('ExecStart'),'host-stop-unit-unexplained')
+                path=Path('/opt/odisseu-contabo-production/cutover')/self.pins.stage/'controller.py'
+                require(sha(read_exact(path,0,0o400,1024*1024))==self.pins.controller_sha,'host-stop-controller-code')
+            require(proc_start_ticks(b['controllerPid']) is None,'host-stop-controller-pid-present')
+        inactive(f)
+        raw=self.run(['/usr/bin/journalctl','--boot','--no-pager','--quiet','-n','1000','-o','json','--since','@'+str(b['observedAtUs']//1000000),
+            '_SYSTEMD_UNIT='+UNIT])
+        stream_digest=controller_terminal_journal(raw,UNIT,b)
+        manager=self.run(['/usr/bin/journalctl','--boot','--no-pager','--quiet','-n','1000','-o','json','--since','@'+str(b['observedAtUs']//1000000),
+            'UNIT='+UNIT,'_PID=1','_UID=0'])
+        manager_digest=controller_manager_terminal(manager,UNIT,b)
+        digest=sha(canonical({'streamSha256':stream_digest,'managerSha256':manager_digest}))
+        writer=self.writer_service_state();require(writer['writerRunning'] is False,'host-stop-writer-running')
+        inactive(self.fields())
+        return {'state':'inactive','pid':0,'stage':self.pins.stage,'result':'success',**writer,'stopEvidenceSha256':digest}
     def stop(self,unit):
         require(unit in (TIMER,EXPORT),'host-stop-unit')
         self.run(['/usr/bin/systemctl','stop',unit]);require(self.status(unit)=='inactive','host-stop-refused')

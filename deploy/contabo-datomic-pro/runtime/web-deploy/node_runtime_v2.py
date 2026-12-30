@@ -17,7 +17,7 @@ from lifecycle_proofs_v2 import RootProofs
 from node_successor_v2 import build,NodePolicy
 from node_proofs_v2 import prove,plan_from_proofs
 from node_phases_v2 import Controls,NodePhases
-from root_node_controls_v2 import LinuxOps,drain_verified,repin_telemetry,roles
+from root_node_controls_v2 import LinuxOps,drain_verified,repin_telemetry,roles,drain_refusal
 from node_readmit_staged_v2 import stage_node
 from stage_code_v2 import render
 from claim_promotion_v2 import promote,Paths,PhysicalInventoryVerifier
@@ -182,9 +182,19 @@ class NodeRuntime:
         def check(name):require(self.guard_journal(p,name),'v2-runtime-journal-phase')
         def drain(q):
             check('writer_drained')
-            ops=LinuxOps(g.pins,old['writer'])
-            return drain_verified(q,g.pins,t/'drain',g.old_stage,g.observe_incumbent,g.source_expected,
-               ops.writer_http,ops.service,g.prepared_check,stop=ops.stop,source_observe=g.source_observe,owner_uid=self.uid)
+            try:
+                ops=LinuxOps(g.pins,old['writer'])
+                return drain_verified(q,g.pins,t/'drain',g.old_stage,g.observe_incumbent,g.source_expected,
+                   ops.writer_http,ops.service,g.prepared_check,stop=ops.stop,source_observe=g.source_observe,bind_controller=ops.bind_controller,revocation_service=ops.revocation_service,owner_uid=self.uid)
+            except BaseException as exc:
+                # Diagnostic only, never a phase receipt or a replay permit.
+                # Preserve original exception even if the separate audit write fails.
+                try:
+                    evidence=canonical(drain_refusal(exc))
+                    exclusive(t/'drain-refusal.json',evidence);sync(t)
+                    print('V2_DRAIN_REFUSAL',evidence.decode('ascii'),flush=True)
+                except BaseException:pass
+                raise
         def readmit(q,frozen):
             check('candidate_readmitted')
             folder=t/'staged';folder.mkdir(mode=0o700);sync(t)
