@@ -52,7 +52,7 @@ def verify_and_pack(enrollment,policy,previous,candidate,source,version,output):
     with (path/MANIFEST).open('xb') as f:f.write(manifest)
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--validate-only',action='store_true')
+    p=argparse.ArgumentParser();m=p.add_mutually_exclusive_group();m.add_argument('--validate-only',action='store_true');m.add_argument('--materialize-previous',action='store_true')
     p.add_argument('--previous-tree');p.add_argument('--candidate-tree');p.add_argument('--output')
     a=p.parse_args()
     require(os.environ.get('GITHUB_REPOSITORY')==REPO and
@@ -75,7 +75,14 @@ def main():
     validate_changes([p for p in changed if p],policy)
     if a.validate_only:
         print(previous)
+    elif a.materialize_previous:
+        require(a.previous_tree and not a.candidate_tree and not a.output,'previous-materialize-args')
+        from github_node_provenance_v2 import github_api
+        from baseline_ci_artifact_v2 import restore_previous
+        r=restore_previous(e,policy,a.previous_tree,api=github_api(os.environ.get('GH_TOKEN','')))
+        print(canonical(r).decode('ascii'))
     else:
+        require(a.previous_tree and a.candidate_tree and a.output,'successor-pack-args')
         verify_and_pack(e,policy,a.previous_tree,a.candidate_tree,source,version,a.output)
         print('NODE_SUCCESSOR_MANIFEST_ADMITTED_NO_RELEASE')
 
