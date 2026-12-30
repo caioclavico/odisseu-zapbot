@@ -11,7 +11,9 @@ class IndependentSystemdRecovery(unittest.TestCase):
         prefix='odisseu-ci-independent-'+uuid.uuid4().hex
         normal=prefix+'-normal'
         def run(args,timeout=30):
-            return subprocess.check_output(args,stderr=subprocess.STDOUT,timeout=timeout)
+            result=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=timeout)
+            if result.returncode: self.fail(result.stdout.decode('utf-8','replace')[-12000:])
+            return result.stdout
         def state(unit):
             return run(['/usr/bin/systemctl','show',unit,'--property=ActiveState','--value']).decode().strip()
         # The normal timer must never execute its fixture: delay ten minutes,
@@ -24,7 +26,7 @@ class IndependentSystemdRecovery(unittest.TestCase):
             self.assertEqual(state(normal+'.timer'),'inactive')
             source=pathlib.Path(__file__).resolve().parent
             name=prefix+'-recovery.service'
-            script="import sys,unittest;sys.path.insert(0,sys.argv[1]);sys.argv=['fixture','test_independent_recovery_machine_v1.TransportFixture','test_independent_restore_v1.RestoreFixture','test_independent_recovery_web_v1.WebCycle','test_normal_prior_restore_v4.NormalPriorRecovery','test_normal_prior_restore_v4.NormalPriorArchive','test_recovery_bootstrap_v4.HealthyBootstrap','test_recovery_bootstrap_installer_v4.InertIdentity'];unittest.main()"
+            script="import sys,unittest;sys.path.insert(0,sys.argv[1]);sys.argv=['fixture','test_independent_recovery_machine_v1.TransportFixture','test_independent_restore_v1.RestoreFixture','test_independent_recovery_web_v1.WebCycle','test_normal_prior_restore_v4.NormalPriorRecovery','test_normal_prior_restore_v4.NormalPriorArchive','test_recovery_bootstrap_v4.HealthyBootstrap','test_recovery_bootstrap_installer_v4.InertIdentity'];unittest.main(module=None)"
             out=run(['/usr/bin/systemd-run','--pipe','--wait','--collect','--unit='+name,
                 '--property=Type=exec','--property=User=root','--property=NoNewPrivileges=yes','--property=ProtectSystem=strict','--property=PrivateTmp=yes',
                 '/usr/bin/python3','-I','-B','-c',script,str(source)],timeout=120)
