@@ -26,6 +26,10 @@ on:
       - 'deploy/contabo-datomic-pro/runtime/test_mtls_material.py'
       - 'deploy/contabo-datomic-pro/runtime/physical_topology.py'
       - 'deploy/contabo-datomic-pro/runtime/test_physical_topology.py'
+      - 'deploy/contabo-datomic-pro/runtime/topology_cycle_guard.py'
+      - 'deploy/contabo-datomic-pro/runtime/topology_guard_wiring.py'
+      - 'deploy/contabo-datomic-pro/runtime/test_topology_*.py'
+      - 'deploy/contabo-datomic-pro/runtime/test_fixtures/deployed_witness_emission_19s.py'
       - '.github/workflows/contabo-physical-witness.yml'
   push:
     branches: [dev]
@@ -53,6 +57,10 @@ on:
       - 'deploy/contabo-datomic-pro/runtime/test_mtls_material.py'
       - 'deploy/contabo-datomic-pro/runtime/physical_topology.py'
       - 'deploy/contabo-datomic-pro/runtime/test_physical_topology.py'
+      - 'deploy/contabo-datomic-pro/runtime/topology_cycle_guard.py'
+      - 'deploy/contabo-datomic-pro/runtime/topology_guard_wiring.py'
+      - 'deploy/contabo-datomic-pro/runtime/test_topology_*.py'
+      - 'deploy/contabo-datomic-pro/runtime/test_fixtures/deployed_witness_emission_19s.py'
       - '.github/workflows/contabo-physical-witness.yml'
 permissions:
   contents: read
@@ -82,6 +90,6 @@ jobs:
       - name: Durable claim, no authority
         run: |
           cd deploy/contabo-datomic-pro/runtime
-          python3 -m unittest -v test_physical_claim test_physical_topology test_mtls_material test_native_observation test_witness_emission test_host_controller
+          python3 -m unittest -v test_physical_claim test_physical_topology test_mtls_material test_native_observation test_witness_emission test_host_controller test_topology_membership test_topology_cycle_guard test_topology_guard_wiring
       - name: Mutually authenticated tunnel (disposable fixture, no deploy)
         run: bash deploy/contabo-datomic-pro/runtime/mtls-proof/test.sh
