@@ -23,7 +23,7 @@ from recovery_bootstrap_installer_v4 import BASE as IB,UNIT_NAMES,verify_bundle,
 from machine_v2 import envelope
 
 CHANGE={'entry_v2.py','machine_v2.py','transport_v2.py','root_service_v2.py','prior_restore_activation_v2.py','repeated_recovery_archive_v3.py','repeated_recovery_v3.py','repeated_recovery_entry_v3.py','repeated_recovery_host_v3.py','prior_restore_relay_v2.py'}
-ADD={'normal_release_lineage_v4.py','normal_prior_restore_v4.py','normal_prior_restore_entry_v4.py','recovery_bootstrap_v4.py','recovery_bootstrap_activation_v4.py','recovery_bootstrap_installer_v4.py','recovery_bootstrap_entry_v4.py','healthy_checkpoint_v5.py','healthy_checkpoint_entry_v5.py','healthy_checkpoint_activation_v5.py','independent_epoch_journal_v1.py','recovery_bootstrap_phase_v4.py'}
+ADD={'normal_release_lineage_v4.py','normal_prior_restore_v4.py','normal_prior_restore_entry_v4.py','recovery_bootstrap_v4.py','recovery_bootstrap_activation_v4.py','recovery_bootstrap_installer_v4.py','recovery_bootstrap_entry_v4.py','healthy_checkpoint_v5.py','healthy_checkpoint_entry_v5.py','healthy_checkpoint_activation_v5.py','independent_epoch_journal_v1.py','recovery_bootstrap_phase_v4.py','systemd_executor_guard_v1.py'}
 INDEPENDENT={'independent_recovery_'+n+'_v1.py' for n in ('entry','machine','transport','root','host','restore','reconcile','resume_adapter','web')}|{'independent_recovery_v1.py','independent_recovery_v3_adapter.py','independent_healthy_checkpoint_v5.py','independent_recovery_unclaimed_v1.py','independent_epoch_journal_v1.py'}
 PATH='/'.join(BUILDER_PATH)+'/'
 STAGE_FIELDS=('new-profile.json','new-host-profile.json','new-evidence.py','new-baseline.json','old-manifest.json','new-manifest.json')
@@ -145,11 +145,12 @@ def resume(ticket,resume_raw):
     # service names. Normal service ExecStart/user remains bound to the
     # original fixed root and unprivileged transport executables.
     from recovery_bootstrap_installer_v4 import UNITS,IN as II,OUT as IO
+    from systemd_executor_guard_v1 import static_unit
     ap=signed(s['owner-approval.json'],PROTOCOL,vs);d=folder(sha(canonical({k:ap[k] for k in REQUEST})))
     for name in UNIT_NAMES:
         expected=read(d/'units'/name,0o444,16384)
         require(read(UNITS/name,0o644,16384)==expected,'bootstrap-resume-unit-bytes')
-        row=dict(x.split('=',1) for x in h.call(['/usr/bin/systemctl','show','--all',name,'-p','FragmentPath','-p','DropInPaths','-p','ActiveState','-p','SubState','-p','MainPID','-p','ExecStart','-p','ExecStartPre','-p','ExecStartPost','-p','User','-p','Unit']).decode('ascii').splitlines())
+        row=static_unit(name,UNITS/name,runner=h.call)
         require(row['FragmentPath']==str(UNITS/name) and row['DropInPaths']=='' and (row['ActiveState'],row['SubState']) in {('inactive','dead'),('failed','failed')},'bootstrap-independent-unit-state')
         if name.endswith('.service'):
             role='root' if name.endswith('-root.service') else 'transport'
@@ -157,10 +158,10 @@ def resume(ticket,resume_raw):
         else:require(row['ActiveState']=='inactive' and row['Unit']==name.removesuffix('.timer')+'.service','bootstrap-independent-timer-target')
     require(not any(II.iterdir()) and not any(IO.iterdir()),'bootstrap-independent-mailbox')
     for name,target in zip(TIMERS,SERVICES):
-        row=dict(x.split('=',1) for x in h.call(['/usr/bin/systemctl','show','--all',name,'-p','Unit','-p','DropInPaths','-p','ActiveState']).decode('ascii').splitlines())
-        require(row=={'Unit':target,'DropInPaths':'','ActiveState':'inactive'},'bootstrap-resume-normal-timer')
+        row=static_unit(name,UNITS/name,runner=h.call)
+        require(row['Unit']==target and row['DropInPaths']=='' and row['ActiveState']=='inactive','bootstrap-resume-normal-timer')
     for name,role in zip(SERVICES,('root','transport')):
-        row=dict(x.split('=',1) for x in h.call(['/usr/bin/systemctl','show','--all',name,'-p','ExecStart','-p','User','-p','DropInPaths','-p','ExecStartPre','-p','ExecStartPost']).decode('ascii').splitlines())
+        row=static_unit(name,UNITS/name,runner=h.call)
         require(row['DropInPaths']==row['ExecStartPre']==row['ExecStartPost']=='' and row['ExecStart'].count('argv[]=')==1 and re.search(r'argv\[\]=/usr/bin/python3 -I -B /opt/odisseu-contabo-release-code-v2/entry_v2.py '+role+r' ;',row['ExecStart']) and (row['User'] in ('','root') if role=='root' else row['User']=='odisseu-release-v2-transport'),'bootstrap-resume-normal-unit')
     require(not any(IN.iterdir()) and not any(OUT.iterdir()),'bootstrap-resume-mailbox')
     with Journal(BASE/'journal').lock() as j:normal_empty(j)

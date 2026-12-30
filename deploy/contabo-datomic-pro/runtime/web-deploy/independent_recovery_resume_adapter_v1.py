@@ -17,8 +17,8 @@ SERVICES=('odisseu-release-v2-root.service','odisseu-release-v2-transport.servic
 def read(path,mode=0o400,limit=1024*1024):return read_exact(path,0,mode,limit)
 def unit(name):
     require(name in TIMERS+SERVICES,'independent-resume-unit')
-    b=subprocess.check_output(['/usr/bin/systemctl','show','--all',name,'-p','ActiveState','-p','SubState','-p','MainPID','-p','ExecStart','-p','User','-p','DropInPaths','-p','ExecStartPre','-p','ExecStartPost','-p','Unit'],stderr=subprocess.DEVNULL,timeout=20)
-    return dict(x.split('=',1) for x in b.decode('ascii').splitlines())
+    from systemd_executor_guard_v1 import static_unit
+    return static_unit(name,pathlib.Path('/etc/systemd/system')/name)
 
 class ResumeAdapter:
     def __init__(self,normal_site,normal_root):
