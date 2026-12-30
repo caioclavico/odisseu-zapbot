@@ -8,6 +8,7 @@ from prior_restore_activation_v2 import exact
 from cold_bootstrap_host_v4 import archived_node_marker
 from runtime_incident_evidence_v1 import PROTOCOL,KIND,continuity,topology,validate
 RECOVERY='prior-0245-runtime-fence-same-boot-v1'
+GUARDED_RECOVERY='prior-0245-guarded-runtime-fence-same-boot-v2'
 OP='restore-prior-after-runtime-fence-same-boot'
 RECEIPTS={'intentReceiptSha256':'intent.json','nativeCheckpointReceiptSha256':'native-checkpoint.json','readmitReceiptSha256':'readmitted.json','frozenReceiptSha256':'start-frozen.complete','releaseReceiptSha256':'release.complete','telemetryRepinReceiptSha256':'telemetry-repin/complete.json'}
 RAW_NAMES=set(RECEIPTS.values())|{'recovery-statement.json','old-topology.json','old-claim.json','new-claim.json','original-enrollment','original-attempt','original-before','original-pins','original-release','rotate.intent','old-revoked-marker'}
@@ -25,8 +26,9 @@ def validate_receipts(raw,old,new,top,root_sha,profile,minimum_checkpoint):
     require(t['status']=='PRIOR_0245_TELEMETRY_RECOVERED' and t['new']==pins and t['previousRootReceiptSha256']==root_sha and t['timerActive'] is True and t['releaseAuthority'] is False and all(matches(HEX64,t[k]) for k in ('schemaSha256','exporterSha256')),'incident-telemetry')
     return d,tp
 
-def observe(base,old_host,old_profile,old_h,parent,stable,minimum_checkpoint,*,root_dir=pathlib.Path('/opt/odisseu-contabo-production'),telemetry_dir=pathlib.Path('/opt/odisseu-site-telemetry-v1'),uid=0):
-    base=pathlib.Path(base);a=base/RECOVERY;old=parent['current'];cfg=decode(old_host)
+def observe(base,old_host,old_profile,old_h,parent,stable,minimum_checkpoint,*,root_dir=pathlib.Path('/opt/odisseu-contabo-production'),telemetry_dir=pathlib.Path('/opt/odisseu-site-telemetry-v1'),uid=0,recovery_name=RECOVERY):
+    require(recovery_name in (RECOVERY,GUARDED_RECOVERY),'incident-recovery-name')
+    base=pathlib.Path(base);a=base/recovery_name;old=parent['current'];cfg=decode(old_host)
     require(cfg['initial']==old and parent['profileSha256']==sha(old_profile),'incident-old-host')
     raw={n:exact(a/n,uid,0o444 if n in ('original-release','original-pins') else 0o400,1024*1024) for n in RAW_NAMES}
     top=decode(raw['old-topology.json']);require(raw['old-topology.json']==exact(root_dir/'topology.json',uid,0o400,1024*1024),'incident-live-topology')
