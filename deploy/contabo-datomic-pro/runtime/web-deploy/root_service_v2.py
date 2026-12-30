@@ -210,8 +210,8 @@ class RootCoordinator:
             if terminal is None and self.genesis is not None:
                 g=self.genesis();
                 if g is not None:
-                    require(g['kind'] in ('root-genesis-v2','root-recovered-genesis-v2','root-recovered-genesis-v3','root-recovered-genesis-v4','root-recovery-bootstrap-genesis-v4','root-healthy-checkpoint-genesis-v5'),'v2-genesis-kind')
-                    self.out.emit({'root-healthy-checkpoint-genesis-v5':'release/recovered-genesis-v5','root-recovery-bootstrap-genesis-v4':'release/recovery-bootstrap-genesis-v4','root-recovered-genesis-v4':'release/recovered-genesis-v4','root-recovered-genesis-v3':'release/recovered-genesis-v3','root-recovered-genesis-v2':'release/recovered-genesis','root-genesis-v2':'release/genesis'}[g['kind']],g)
+                    require(g['kind'] in ('root-genesis-v2','root-recovered-genesis-v2','root-recovered-genesis-v3','root-recovered-genesis-v4','root-recovery-bootstrap-genesis-v4','root-recovery-bootstrap-genesis-v4-cold','root-healthy-checkpoint-genesis-v5'),'v2-genesis-kind')
+                    self.out.emit({'root-healthy-checkpoint-genesis-v5':'release/recovered-genesis-v5','root-recovery-bootstrap-genesis-v4':'release/recovery-bootstrap-genesis-v4','root-recovery-bootstrap-genesis-v4-cold':'release/recovery-bootstrap-genesis-v4-cold','root-recovered-genesis-v4':'release/recovered-genesis-v4','root-recovered-genesis-v3':'release/recovered-genesis-v3','root-recovered-genesis-v2':'release/recovered-genesis','root-genesis-v2':'release/genesis'}[g['kind']],g)
             if self.prepare_gate is not None and self.prepare_gate() is not True:
                 self.heartbeat();return 'V2_HEALTHY_CHECKPOINT_REQUIRED_NO_RELEASE'
             self.heartbeat(True,prior)
