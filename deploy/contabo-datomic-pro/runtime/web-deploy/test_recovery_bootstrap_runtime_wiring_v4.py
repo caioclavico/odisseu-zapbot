@@ -33,6 +33,8 @@ class BootstrapRuntimeWiring(unittest.TestCase):
         self.assertEqual(code['node_runtime_v2.py'],runtime)
         self.assertEqual(decode(manifest)['files']['node_runtime_v2.py'],b.NODE_RUNTIME_REVIEWED_SHA)
         self.assertEqual(decode(manifest)['files']['sealed_executor.py'],old['sealed_executor.py'])
+        for helper in ('cold_bootstrap_evidence_v4.py','cold_bootstrap_host_v4.py','recovery_bootstrap_cold_v4.py','recovery_bootstrap_cold_activation_v4.py','recovery_bootstrap_cold_entry_v4.py','recovery_bootstrap_cold_phase_v4.py'):
+            self.assertIn(helper,code);self.assertEqual(decode(manifest)['files'][helper],sha(code[helper]))
     self.assertEqual(old['node_runtime_v2.py'],b.NODE_RUNTIME_PRE416_SHA)
     run({**old,'node_runtime_v2.py':b.NODE_RUNTIME_REVIEWED_SHA})
     with self.assertRaisesRegex(Refused,'bootstrap-node-runtime-old-pin'):

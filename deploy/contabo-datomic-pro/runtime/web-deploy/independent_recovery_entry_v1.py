@@ -156,10 +156,11 @@ def main():
     from repeated_recovery_v3 import PROTOCOL as V3
     from normal_prior_restore_v4 import PROTOCOL as V4
     from recovery_bootstrap_v4 import PROTOCOL as BOOT
+    from recovery_bootstrap_cold_v4 import PROTOCOL as COLD_BOOT
     from prior_restore_reconciliation_v2 import PROTOCOL as V2,signed
     record=decode(read0(NORMAL/'prior-recovery.json',0,0o400,131072),131072)
     approval_raw=record['approvalEnvelope'].encode('ascii');owner=decode(decode(approval_raw)['payload'].encode('ascii'))
-    require(owner['protocol'] in (V2,V3,V4,BOOT,V5) and signed(approval_raw,owner['protocol'],normal_site)==owner,'independent-reviewed-source')
+    require(owner['protocol'] in (V2,V3,V4,BOOT,COLD_BOOT,V5) and signed(approval_raw,owner['protocol'],normal_site)==owner,'independent-reviewed-source')
     pending_checkpoint=any(f.name.startswith(('checkpoint-stage-','checkpoint-complete-','checkpoint-resume-')) for f in IN.iterdir())
     if pending_checkpoint or checkpoint_transition or (not changed and active is None and (len(lineage['edges'])>=8 or parent['depth']>=7)):
         from independent_healthy_checkpoint_v5 import cycle as checkpoint_cycle
