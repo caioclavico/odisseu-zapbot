@@ -38,7 +38,7 @@ class RootCoordinator:
         self.runtime.pipeline.on_progress=self.candidate_progress
 
     def incoming(self,name,limit=MAX):
-        require(name in ('prepare-ticket.json','prepare-artifact.zip','proofs-ticket.json','release-ticket.json','proofs-receipt-ack.json'),'v2-root-inbox')
+        require(name in ('prepare-ticket.json','prepare-artifact.zip','proofs-ticket.json','release-ticket.json','proofs-receipt-ack.json','abandon-ticket.json'),'v2-root-inbox')
         try:return read_exact(self.inbox/name,self.transport_uid,0o600,limit)
         except FileNotFoundError:return None
 
@@ -176,8 +176,21 @@ class RootCoordinator:
         exclusive(self.plans/(sha(raw)+'.json'),raw);sync(self.plans)
         return q,raw
 
+    def emit_abandonment(self):
+        from candidate_abandon_v2 import abandoned_claims,completion
+        with self.j.lock():
+            if not abandoned_claims(self.j):return False
+            n=list(self.j.path.glob('candidate-abandon-*-terminal.json'))
+            require(len(n)==1,'v2-abandon-terminal-count')
+            ticket=self.j._checked(n[0].name)['receipt']['ticket']
+        self.save_receipt('release/abandon-complete',completion(self.j,ticket))
+        return True
+
     def execute_once(self):
         terminal,status=self.terminal_journal();s=self.active()
+        # An original failed record remains visible until explicit root archive.
+        # Once archived, resend signed completion before any successor work.
+        if s is None:self.emit_abandonment()
         if terminal is not None:
             if status is None:
                 self.heartbeat();return 'V2_RELEASE_NEEDS_RECONCILIATION'
@@ -221,6 +234,12 @@ class RootCoordinator:
                 s['stage']='failed-preserved';self.j._write(ACTIVE,s)
         if s['stage']=='failed-preserved':
             kind='proofs' if 'proofTicket' in s else 'prepare';self.save_receipt(kind+'/receipt',self.candidate_receipt(s,kind))
+            raw=self.incoming('abandon-ticket.json')
+            if raw is not None:
+                require(kind=='proofs' and callable(getattr(self.runtime,'abandon',None)),'v2-abandon-disabled')
+                self.runtime.abandon(raw,self.clock)
+                require(self.emit_abandonment(),'v2-abandon-terminal-unavailable')
+                return 'V2_CANDIDATE_ABANDONED_NO_RELEASE'
             return 'V2_CANDIDATE_FAILED_PRESERVED'
         if s['stage']=='prepared':
             self.save_receipt('prepare/receipt',self.candidate_receipt(s,'prepare'))

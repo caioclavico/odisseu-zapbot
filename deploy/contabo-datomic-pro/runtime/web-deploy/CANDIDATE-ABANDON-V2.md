@@ -34,3 +34,24 @@ image-only proof checks are required before and after; ambiguous install refuses
 continuation. Existing profile transition bootstrap is not reused (it requires
 an unused journal). This PR/local patch does not implement or activate the
 privileged installation/transport. No production mutation is performed here.
+
+## Reviewed local executor upgrade (manual one-shot)
+
+`recovery_code_entry_v2.py plan <exact reviewed commit>` (run as root using
+`/usr/bin/python3 -I -B` from a separately hash-verified helper package) stages
+only exact reviewed code files from the fixed GitHub repository. It emits the
+public review request for the separate owner approval, including exact
+old/new manifests, failed receipt and live authority snapshot digest.
+The Site approval domain is `odisseu-contabo-recovery-code-v2` with a 30-minute
+claim window and independent owner decision. Save the acquired signed
+approval as a root-owned 0400 file. Stop only the two V2 executor timers,
+wait until both V2 services are inactive or failed with MainPID=0, then run
+`recovery_code_entry_v2.py install <same commit> --approval-file <root-owned file>`.
+No automatic service start/stop occurs in this command. It archives old code
+and transport config, preserves every profile/enrollment/journal byte and
+rechecks incumbent snapshot and baseline before terminal. Restart only the
+two V2 timers after verified success and separate operator authorization.
+Do not repeat if refused after a durable intent. No production runtime
+container is started or stopped by this workflow. The new transport then
+polls for the separately owner-approved abandonment and re-emits the persisted
+signed completion; ordinary prepare/proofs/release controls remain.
