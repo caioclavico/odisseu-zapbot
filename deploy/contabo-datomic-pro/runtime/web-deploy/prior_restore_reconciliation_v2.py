@@ -14,7 +14,18 @@ from phase_journal import Journal
 PROTOCOL='odisseu-contabo-failed-release-prior-recovery-v2'
 ROOT_PROTOCOL=PROTOCOL+'-root'
 RECOVERY_FILES=('failed-active','failed-plan','intent','readmitted','release.complete','telemetry-complete','native-checkpoint','old-topology','old-claim','new-claim')
+SECOND_PREFIX='second/'
+SECOND_FILES=tuple(SECOND_PREFIX+x for x in RECOVERY_FILES)
 PHASES=['preflight','backup_verified']
+
+def recovery_shape(raw):
+    return set(raw) in (set(RECOVERY_FILES),set(RECOVERY_FILES)|set(SECOND_FILES)) and all(type(x) is bytes for x in raw.values())
+
+def latest_recovery(raw):
+    require(recovery_shape(raw),'prior-reconcile-evidence-files')
+    prefix=SECOND_PREFIX if SECOND_PREFIX+'readmitted' in raw else ''
+    return {k:decode(raw[prefix+k],65536) for k in RECOVERY_FILES}
+
 APPROVAL_FIELDS={'protocol','action','ticket','profileSha256','failedReleaseTicket','failedReleaseSha256','planSha256',
  'candidateProofSha256','priorReleaseReceiptSha256','recoveryEvidenceSha256','newEvidenceSha256','oldBaselineSha256',
  'newProfileSha256','newCodeManifestSha256','newBaselineSha256','oldBuilderTreeSha','newBuilderTreeSha','reviewedSourceSha','approvedAt','expiresAt','releaseAuthority'}
@@ -45,7 +56,7 @@ def physical_claim_digest(claim):
 
 def evidence(p,failed,plan,candidate,raw,live):
     """Validate exact evidence already read securely by independent root adapter."""
-    require(set(raw)==set(RECOVERY_FILES) and all(type(x) is bytes for x in raw.values()),'prior-reconcile-evidence-files')
+    require(recovery_shape(raw),'prior-reconcile-evidence-files')
     require(sha(canonical({k:sha(v) for k,v in raw.items()}))==p['recoveryEvidenceSha256'],'prior-reconcile-evidence-pin')
     r={k:decode(v,65536) for k,v in raw.items()}
     require(r['failed-active']==failed and r['failed-plan']==plan
@@ -88,6 +99,36 @@ def evidence(p,failed,plan,candidate,raw,live):
         and t['new']=={'enrollmentSha256':new['enrollmentSha256'],'claimSha256':new['claimSha256'],
         'topologySha256':new['topologySha256'],'node':topo['node']['id'],'nodeImage':old['images']['node']}
         and matches(HEX64,t['exporterSha256']) and matches(HEX64,t['schemaSha256']),'prior-reconcile-telemetry')
+    if SECOND_PREFIX+'readmitted' in raw:
+        second=latest_recovery(raw)
+        require(second['failed-active']==failed and second['failed-plan']==plan and second['old-topology']==r['old-topology']
+            and second['old-claim']==r['new-claim'],'prior-reconcile-second-old-authority')
+        i2=second['intent'];a2=second['readmitted'];d2=second['release.complete'];t2=second['telemetry-complete'];n2=second['native-checkpoint']
+        require(i2['status']=='PRIOR_0245_DRAIN_RECOVERY_INTENT_NO_RELEASE' and i2['oldIdentity']==new
+            and i2['planSha256']==p['planSha256'] and i2['oldClaimSha256']==new['claimSha256']
+            and i2['failedReleaseSha256']==p['failedReleaseSha256'] and i2['releaseAuthority'] is False,'prior-reconcile-second-intent')
+        require(a2['status']=='PRIOR_0245_SAME_HOLDERS_READMITTED_NO_RELEASE' and a2['failedReleaseSha256']==p['failedReleaseSha256']
+            and a2['oldClaimSha256']==new['claimSha256'] and a2['newClaimSha256'] not in (old['claimSha256'],new['claimSha256'])
+            and a2['enrollmentSha256'] not in (old['enrollmentSha256'],new['enrollmentSha256'])
+            and a2['stage']!=a.get('stage') and a2['topologySha256']==new['topologySha256']
+            and a2['releaseAuthority'] is False and a2['checkpoint']==n2['checkpoint'] and n2['releaseAuthority'] is False
+            and covers(a2['checkpoint'],a['checkpoint']) and matches(HEX64,n2['receiptSha256']),'prior-reconcile-second-readmission')
+        c1=second['old-claim'];c2=second['new-claim']
+        require(c1['status']==c2['status']=='CLAIMED_NO_AUTHORITY'
+            and c1['sha256']==new['claimSha256'] and c2['sha256']==a2['newClaimSha256']
+            and physical_claim_digest(c1['claim'])==c1['sha256'] and physical_claim_digest(c2['claim'])==c2['sha256']
+            and set(c1['claim'])==set(c2['claim']) and all(c1['claim'][k]==c2['claim'][k] for k in c1['claim'] if k not in ('instance_id','lease_id')),
+            'prior-reconcile-second-same-holders')
+        new={**new,'claimSha256':a2['newClaimSha256'],'enrollmentSha256':a2['enrollmentSha256']};_identity(new,current=True)
+        require(d2['status']=='PRIOR_0245_WHATSAPP_READY_NO_CANDIDATE' and d2['failedReleaseSha256']==p['failedReleaseSha256']
+            and d2['enrollmentSha256']==new['enrollmentSha256'] and d2['releaseAuthority'] is False
+            and matches(HEX64,d2['releaseLogSha256']) and matches(HEX64,d2['freshProofSha256']),'prior-reconcile-second-ready')
+        require(t2['status']=='PRIOR_0245_TELEMETRY_RECOVERED' and t2['failedReleaseSha256']==p['failedReleaseSha256']
+            and t2['timerActive'] is True and t2['releaseAuthority'] is False and t2['schemaSha256']==t['schemaSha256']
+            and t2['new']=={'enrollmentSha256':new['enrollmentSha256'],'claimSha256':new['claimSha256'],
+            'topologySha256':new['topologySha256'],'node':topo['node']['id'],'nodeImage':old['images']['node']}
+            and matches(HEX64,t2['exporterSha256']) and t2['exporterSha256']!=t['exporterSha256'],'prior-reconcile-second-telemetry')
+        a=a2
     require(live['identity']==new and live['node']==topo['node']['id'] and live['ready'] is True
         and live['writerOpen'] is True and live['sourceRetired'] is True and live_covers(live,a['checkpoint']),
         'prior-reconcile-live-identity')
@@ -171,9 +212,9 @@ def reenrollment_evidence(p,new,stable,old_profile,new_profile,old_host,new_host
         and all(old[k]==nxt[k] for k in PROFILE_FIELDS-{'evidenceSha256','hostProfileSha256','workflowSha256','builderTreeSha'})
         and sha(old_host)==old['hostProfileSha256'] and sha(new_host)==nxt['hostProfileSha256']
         and sha(new_manifest)==p['newCodeManifestSha256'],'prior-reenroll-profile-pins')
-    require(set(recovery_raw)==set(RECOVERY_FILES) and
+    require(recovery_shape(recovery_raw) and
         sha(canonical({k:sha(v) for k,v in recovery_raw.items()}))==p['recoveryEvidenceSha256'],'prior-reenroll-recovery-pin')
-    recovered=decode(recovery_raw['readmitted'],65536);telem=decode(recovery_raw['telemetry-complete'],65536)
+    latest=latest_recovery(recovery_raw);recovered=latest['readmitted'];telem=latest['telemetry-complete']
     before=decode(old_host,32768);after=decode(new_host,32768)
     allow={'initial','initialStage','initialStatus','initialExporterSha256'}
     require(set(before)==set(after) and all(before[k]==after[k] for k in before if k not in allow)

@@ -81,6 +81,8 @@ def review(source):
     require(not os.path.lexists(a) and not os.path.lexists(nc),'prior-entry-review-attempt-preserved')
     with j.lock():
         plan,raw,live,stable=evidence(h);r={k:decode(v,65536) for k,v in raw.items()}
+        from prior_restore_reconciliation_v2 import latest_recovery
+        r=latest_recovery(raw)
         failed=j._checked('active.json');candidate=j._checked('candidate-pipeline-active.json')
         require(failed==r['failed-active'] and candidate['stage']=='proved' and candidate['current']==plan['current'],'prior-entry-failed-candidate')
         actual=decode(oldm,65536);api=h.github();tree=tree_at(api,source)

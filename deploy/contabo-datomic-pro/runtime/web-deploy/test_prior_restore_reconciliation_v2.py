@@ -51,6 +51,39 @@ class PriorRestoreTest(unittest.TestCase):
     self.raw={k:canonical(v) for k,v in self.r.items()};self.q['recoveryEvidenceSha256']=sha(canonical({k:sha(v) for k,v in self.raw.items()}))
  def run_stage(self,physical=lambda *a:H('a'),new=lambda *a:H('4'),clock=lambda:NOW):
     return stage(self.j,envelope(self.site,PROTOCOL,self.q),verify(self.site),self.p['profileSha256'],lambda:(self.p,self.raw,self.l),physical,new,clock,self.root.sign,verify(self.root))
+ def second(self):
+    first=copy.deepcopy(self.r);second=copy.deepcopy(first)
+    firstid=copy.deepcopy(self.new)
+    self.r['readmitted']['stage']='release-'+H('a')
+    second['old-claim']=copy.deepcopy(first['new-claim'])
+    c={**second['old-claim']['claim'],'instance_id':'10000000-0000-0000-0000-000000000006','lease_id':'10000000-0000-0000-0000-000000000007'}
+    d=physical_claim_digest(c);self.new={**firstid,'claimSha256':d,'enrollmentSha256':H('7')}
+    second['new-claim']={'status':'CLAIMED_NO_AUTHORITY','sha256':d,'claim':c}
+    second['intent'].update(oldIdentity=firstid,oldClaimSha256=firstid['claimSha256'])
+    second['readmitted'].update(oldClaimSha256=firstid['claimSha256'],newClaimSha256=d,enrollmentSha256=H('7'),stage='release-'+H('b'))
+    second['release.complete']['enrollmentSha256']=H('7')
+    second['telemetry-complete']['new'].update(claimSha256=d,enrollmentSha256=H('7'))
+    second['telemetry-complete']['exporterSha256']=H('c')
+    self.r.update({'second/'+k:v for k,v in second.items()})
+    self.l['identity']=self.new;self.repin()
+ def test_second_chain_signed_current_no_fake_completion(self):
+    self.second()
+    r=signed(self.run_stage(),ROOT_PROTOCOL,verify(self.root))
+    self.assertEqual(r['current'],self.new);self.assertFalse(r['releaseAuthority'])
+    self.assertFalse(list(self.j.path.glob('*-complete.json')))
+    self.assertEqual(decode((self.j.path/'active.json').read_bytes()),self.failed)
+ def test_second_chain_rejects_unlinked_claim(self):
+    self.second();self.r['second/old-claim']=copy.deepcopy(self.r['old-claim']);self.repin()
+    with self.assertRaises(Refused):self.run_stage()
+ def test_second_chain_rejects_actual_holder_drift(self):
+    self.second();c=self.r['second/new-claim']['claim'];c['writer_container_id']=H('f')
+    d=physical_claim_digest(c);self.r['second/new-claim']['sha256']=d
+    self.r['second/readmitted']['newClaimSha256']=d;self.r['second/telemetry-complete']['new']['claimSha256']=d
+    self.l['identity']['claimSha256']=d;self.repin()
+    with self.assertRaisesRegex(Refused,'prior-reconcile-second-same-holders'):self.run_stage()
+ def test_second_chain_no_fallback_partial_ledger(self):
+    self.second();del self.r['second/telemetry-complete'];self.repin()
+    with self.assertRaises(Refused):self.run_stage()
  def test_signed_no_release_fresh_prior(self):
     before=(self.j.path/'active.json').read_bytes();c=(self.j.path/'candidate-pipeline-active.json').read_bytes()
     r=signed(self.run_stage(),ROOT_PROTOCOL,verify(self.root));self.assertFalse(r['releaseAuthority']);self.assertEqual(r['current'],self.new)
