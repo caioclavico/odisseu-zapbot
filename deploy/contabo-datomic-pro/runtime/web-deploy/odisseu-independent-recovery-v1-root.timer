@@ -1,0 +1,9 @@
+[Unit]
+Description=Odisseu independent recovery root heartbeat
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=15s
+AccuracySec=1s
+Unit=odisseu-independent-recovery-v1-root.service
+[Install]
+WantedBy=timers.target

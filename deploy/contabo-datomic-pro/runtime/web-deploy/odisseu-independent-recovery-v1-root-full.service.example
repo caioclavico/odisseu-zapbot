@@ -1,0 +1,17 @@
+[Unit]
+Description=Odisseu full independent recovery root executor (separate reviewed install required)
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I -B /opt/odisseu-independent-recovery-code-v1/independent_recovery_entry_v1.py root
+UMask=0077
+RuntimeDirectory=odisseu-independent-recovery-public
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+NoNewPrivileges=yes
+TimeoutStartSec=2400
+Restart=no
+# The fixed root adapter must archive the physical claim directory itself
+# and create a new claim in its parent. Normal root privileges required;
+# transport remains entirely separate and sandboxed.

@@ -66,7 +66,7 @@ def replace(path,raw,mode,uid,ticket):
     require(exact(path,uid,mode,1024*1024)==raw,'prior-activate-readback')
 
 def activate(stage,journal,*,base,code,config,new_code,inbox,outbox,transport_uid,ack_raw,
-             verify_site,verify_root,sign_root,verify_staged,verify_authority,verify_new,quiescent,clock,owner_uid=0,repeat=False):
+             verify_site,verify_root,sign_root,verify_staged,verify_authority,verify_new,quiescent,clock,owner_uid=0,repeat=False,normal_advance=False):
     """One explicit local archive + switch after owner ACK. Fail preserved.
     verify_staged: root independent provenance/old and new signed baselines,
     new host profile/evidence code and current native runtime. verify_authority:
@@ -82,9 +82,13 @@ def activate(stage,journal,*,base,code,config,new_code,inbox,outbox,transport_ui
     s=stage_files(stage,owner_uid);now=clock()
     ackcheck=verify_activation_ack;root_domain=ROOT_PROTOCOL;owner_domain=PROTOCOL;complete_domain=COMPLETE_PROTOCOL
     epoch_files=EPOCH_FILES;terminal_prefix='prior-reconcile-';complete_kind='root-prior-recovery-activated-no-release'
+    require(not (repeat and normal_advance),'prior-activate-exclusive-mode')
     if repeat:
         from repeated_recovery_v3 import verify_activation_ack as ackcheck,ROOT_PROTOCOL as root_domain,PROTOCOL as owner_domain,COMPLETE_PROTOCOL as complete_domain
         epoch_files=EPOCH_FILES+('prior-recovery.json',);terminal_prefix='repeat-reconcile-';complete_kind+='-v3'
+    if normal_advance:
+        from normal_prior_restore_v4 import verify_activation_ack as ackcheck,ROOT_PROTOCOL as root_domain,PROTOCOL as owner_domain,COMPLETE_PROTOCOL as complete_domain
+        epoch_files=EPOCH_FILES+('prior-recovery.json',);terminal_prefix='normal-reconcile-';complete_kind+='-v4'
     a=ackcheck(ack_raw,verify_site,s['root-receipt.json'],verify_root,s['owner-approval.json'],now,s['new-baseline.json'],s['new-manifest.json'])
     require(stage==base/('prior-recovery-stage-'+a['ticket']),'prior-activate-stage-path')
     root=signed(s['root-receipt.json'],root_domain,verify_root);p=signed(s['owner-approval.json'],owner_domain,verify_site)
@@ -103,11 +107,11 @@ def activate(stage,journal,*,base,code,config,new_code,inbox,outbox,transport_ui
         terminal=j._checked(terminal_prefix+a['ticket']+'-terminal.json')
         require(terminal['envelope'].encode('ascii')==s['root-receipt.json'] and terminal['envelopeSha256']==a['rootReceiptSha256'],'prior-activate-root-terminal')
         require(sha(exact(base/'profile.json',owner_uid,0o400))==a['oldProfileSha256']
-            and sha(exact(base/'public-baseline.json',owner_uid,0o400))==p['oldBaselineSha256']
+            and sha(exact(base/'public-baseline.json',owner_uid,0o400))==p['oldBaselineSeedSha256' if normal_advance else 'oldBaselineSha256']
             and exact(config/'transport-profile.json',owner_uid,0o444)==oldtransport and
             manifest(s['old-manifest.json'],code,owner_uid) and manifest(s['new-manifest.json'],new_code,owner_uid),'prior-activate-old-pins')
         old_inventory={}
-        epoch_dirs=tuple(n for n in EPOCH_DIRS if not (repeat and n=='recovery-code' and not os.path.lexists(base/n)))
+        epoch_dirs=tuple(n for n in EPOCH_DIRS if not ((repeat or normal_advance) and n=='recovery-code' and not os.path.lexists(base/n)))
         for n in epoch_dirs:
             directory(base/n,owner_uid,0o700);old_inventory[n]=inventory(base/n,owner_uid)
         old_inventory['code']=inventory(code,owner_uid)
@@ -155,7 +159,8 @@ def activate(stage,journal,*,base,code,config,new_code,inbox,outbox,transport_ui
         # without starting it and independently check real prior authority.
         require(quiescent() is True and verify_new(s,root,archive)==root['physicalEvidenceSha256']
             and manifest(s['new-manifest.json'],code,owner_uid),'prior-activate-post-switch-proof')
-        if repeat:r.update(parentRootReceiptSha256=root['parentRootReceiptSha256'],parentActivationCompleteSha256=root['parentActivationCompleteSha256'])
+        if repeat or normal_advance:r.update(parentRootReceiptSha256=root['parentRootReceiptSha256'],parentActivationCompleteSha256=root['parentActivationCompleteSha256'])
+        if normal_advance:r.update(normalLineageSha256=root['normalLineageSha256'],normalPriorReleaseReceiptSha256=root['normalPriorReleaseReceiptSha256'])
         b=canonical(r);sig=sign_root(complete_domain.encode()+b'\n'+b)
         env=canonical({'payload':b.decode('ascii'),'signature':base64.b64encode(sig).decode('ascii')})
         require(signed(env,complete_domain,verify_root)==r,'prior-activate-complete-signature')
