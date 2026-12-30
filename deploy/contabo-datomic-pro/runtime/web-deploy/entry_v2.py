@@ -62,7 +62,12 @@ def main():
     p=decode(profile_raw,32768)
     fields0={'protocol','capabilities','slots','fixtureSha256','evidenceSha256','priorLegacyReceiptSha256','siteSPKI','siteKeySha256','workflowSha256','builderTreeSha','hostProfileSha256'}
     recovered='priorRestoreEvidenceSha256' in p
-    require0(set(p)==fields0|({'priorRestoreEvidenceSha256'} if recovered else set()) and
+    mode=p.get('recoveryProtocol');extra={'recoveryProtocol','parentRootReceiptSha256','parentActivationCompleteSha256'} if mode in ('v3','v4','v4-bootstrap','v4-cold-bootstrap','v5-checkpoint') else set()
+    if mode=='v4':extra|={'normalLineageSha256','normalPriorReleaseReceiptSha256','oldBaselineSeedSha256'}
+    if mode in ('v4-bootstrap','v4-cold-bootstrap'):extra|={'bootstrapEvidenceSha256','independentCodeManifestSha256'}
+    if mode=='v4-cold-bootstrap':extra|={'coldEvidenceSha256'}
+    if mode=='v5-checkpoint':extra|={'normalLineageSha256','normalPriorReleaseReceiptSha256','oldBaselineSeedSha256','independentCodeManifestSha256','ancestorEvidenceSha256'}
+    require0(set(p)==fields0|({'priorRestoreEvidenceSha256'} if recovered else set())|extra and
         p['protocol']=='odisseu-contabo-local-node-service-v2' and p['capabilities']==['node'] and
         re.fullmatch('[a-f0-9]{40}',p['builderTreeSha']) and re.fullmatch('[a-f0-9]{64}',p['workflowSha256']))
     # Local evidence module is separately owner-enrolled after independent
@@ -91,18 +96,64 @@ def main():
         def root_verify(b,s):
             try:key.public_key().verify(s,b);return True
             except Exception:return False
-        g=activated_receipt(BASE,p,profile.sha256,verify,root_verify,code_manifest_sha=public['codeManifestSha256'])
+        def recovered_genesis():
+            if p.get('recoveryProtocol') in ('v3','v4','v4-bootstrap','v4-cold-bootstrap','v5-checkpoint'):
+                from repeated_recovery_archive_v3 import parent_chain
+                from prior_restore_activation_v2 import exact
+                from plan_contract import sha,require
+                from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
+                import base64
+                der=baseline_key.public_key().public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)
+                parents=parent_chain(BASE,BASE,verify,root_verify,full=False,baseline_public=base64.b64encode(der).decode('ascii'),baseline_pin=sha0(der),installed_manifest=read0(CODE/'manifest.json',0,0o444,65536))
+                require(parents['profileSha256']==profile.sha256 and parents['depth']>=(1 if p['recoveryProtocol']=='v5-checkpoint' else 2),'v3-epoch-profile')
+                record=decode(exact(BASE/'prior-recovery.json',0,0o400))
+                from prior_restore_reconciliation_v2 import signed
+                from repeated_recovery_v3 import ROOT_PROTOCOL as V3_ROOT
+                from normal_prior_restore_v4 import ROOT_PROTOCOL as V4_ROOT
+                from recovery_bootstrap_v4 import ROOT_PROTOCOL as BOOT_ROOT
+                from recovery_bootstrap_cold_v4 import ROOT_PROTOCOL as COLD_BOOT_ROOT
+                from healthy_checkpoint_v5 import ROOT_PROTOCOL as CHECKPOINT_ROOT
+                r=signed(record['rootReceiptEnvelope'].encode('ascii'),{'v3':V3_ROOT,'v4':V4_ROOT,'v4-bootstrap':BOOT_ROOT,'v4-cold-bootstrap':COLD_BOOT_ROOT,'v5-checkpoint':CHECKPOINT_ROOT}[p['recoveryProtocol']],root_verify)
+                require(p['parentRootReceiptSha256']==r['parentRootReceiptSha256'] and p['parentActivationCompleteSha256']==r['parentActivationCompleteSha256'] and r['normalCodeManifestSha256' if p['recoveryProtocol']=='v5-checkpoint' else 'newCodeManifestSha256']==public['codeManifestSha256'],'v3-epoch-pins')
+                g={'kind':{'v3':'root-recovered-genesis-v3','v4':'root-recovered-genesis-v4','v4-bootstrap':'root-recovery-bootstrap-genesis-v4','v4-cold-bootstrap':'root-recovery-bootstrap-genesis-v4-cold','v5-checkpoint':'root-healthy-checkpoint-genesis-v5'}[p['recoveryProtocol']],'profileSha256':profile.sha256,'rootReceiptSha256':parents['rootReceiptSha256'],'activationCompleteSha256':parents['activationCompleteSha256'],'parentRootReceiptSha256':r['parentRootReceiptSha256'],'current':parents['current'],'releaseAuthority':False}
+                if p['recoveryProtocol']=='v4':g.update(normalLineageSha256=r['normalLineageSha256'],normalPriorReleaseReceiptSha256=r['normalPriorReleaseReceiptSha256'])
+                if p['recoveryProtocol'] in ('v4-bootstrap','v4-cold-bootstrap'):g.update(independentCodeManifestSha256=r['independentCodeManifestSha256'])
+                if p['recoveryProtocol']=='v4-cold-bootstrap':g.update(coldEvidenceSha256=r['coldEvidenceSha256'])
+                if p['recoveryProtocol']=='v5-checkpoint':g.update(normalLineageSha256=r['normalLineageSha256'],ancestorEvidenceSha256=r['ancestorEvidenceSha256'])
+                return g
+            return activated_receipt(BASE,p,profile.sha256,verify,root_verify,code_manifest_sha=public['codeManifestSha256'])
+        g=recovered_genesis()
         prior=g['rootReceiptSha256'];genesis_fn=lambda:g
         original=evidence
         def restored_prior(digest,state):
-            current=activated_receipt(BASE,p,profile.sha256,verify,root_verify,code_manifest_sha=public['codeManifestSha256'])
+            current=recovered_genesis()
             return (current==g and digest==prior and state['identity']==g['current']
                 and state['ready'] is True and state['writerOpen'] is True and state['sourceRetired'] is True)
         evidence=replace(original,verify_legacy_terminal=restored_prior)
     runtime=NodeRuntime(BASE,Journal(BASE/'journal'),profile,node_policy,fixture,evidence,verify,baseline_key=baseline_key)
+    prepare_gate=None
+    if recovered and (CODE/'healthy_checkpoint_v5.py').is_file():
+        # New reviewed bootstrap code always requires independent plane.
+        # Even a valid Site ticket cannot exceed locally verified bounds
+        # or introduce a successor while independent profile is stale.
+        def prepare_gate():
+            from repeated_recovery_archive_v3 import parent_chain
+            from normal_release_lineage_v4 import verify_chain
+            from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
+            import base64
+            from plan_contract import require
+            q=decode(read0(pathlib.Path('/opt/odisseu-independent-recovery-v1/enrollment.json'),0,0o400,32768))
+            if q['protocol']!='odisseu-contabo-independent-recovery-enrollment-v1' or q['mode']!='full-recovery' or q['profileSha256']!=profile.sha256 or q['parentRootReceiptSha256']!=prior:return False
+            der=baseline_key.public_key().public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo);bp=base64.b64encode(der).decode('ascii');bpin=sha0(der)
+            parents=parent_chain(BASE,BASE,verify,root_verify,full=False,baseline_public=bp,baseline_pin=bpin,installed_manifest=read0(CODE/'manifest.json',0,0o444,65536))
+            require(parents['rootReceiptSha256']==prior,'checkpoint-gate-parent')
+            with runtime.j.lock():
+                if any(runtime.j.path.glob('healthy-checkpoint-*-intent.json')):return False
+                lineage=verify_chain(BASE,runtime.j,profile.sha256,parents,bp,bpin)
+            return len(lineage['edges'])<8 and parents['depth']<7
     transport_uid=pwd.getpwnam('odisseu-release-v2-transport').pw_uid;require0(transport_uid>0)
     clock=lambda:int(time.time())
-    coordinator=RootCoordinator(runtime,IN,Outbox(OUT,key,clock),prior,clock=clock,transport_uid=transport_uid,genesis=genesis_fn)
+    coordinator=RootCoordinator(runtime,IN,Outbox(OUT,key,clock),prior,clock=clock,transport_uid=transport_uid,genesis=genesis_fn,prepare_gate=prepare_gate)
     print(coordinator.cycle(),flush=True)
 if __name__=='__main__':
     try:main()

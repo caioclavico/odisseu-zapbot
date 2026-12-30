@@ -27,13 +27,13 @@ class Outbox:
             if os.path.lexists(tmp):os.unlink(tmp)
 
 class RootCoordinator:
-    def __init__(self,runtime,inbox,outbox,prior_legacy_sha,*,clock=lambda:int(time.time()),transport_uid,owner_uid=0,genesis=None):
+    def __init__(self,runtime,inbox,outbox,prior_legacy_sha,*,clock=lambda:int(time.time()),transport_uid,owner_uid=0,genesis=None,prepare_gate=None):
         self.runtime=runtime;self.j=runtime.j;self.inbox=Path(inbox);directory(self.inbox,transport_uid,0o700)
         self.out=outbox;self.clock=clock;self.uid=owner_uid;self.transport_uid=transport_uid
         self.plans=runtime.root/'plans';directory(self.plans,owner_uid,0o700)
         self.receipts=runtime.root/'terminal';directory(self.receipts,owner_uid,0o700)
         require(matches(HEX64,prior_legacy_sha),'v2-root-initial-receipt')
-        self.legacy=prior_legacy_sha;self.genesis=genesis
+        self.legacy=prior_legacy_sha;self.genesis=genesis;self.prepare_gate=prepare_gate
         self._progress_lock=threading.Lock();self._latest_progress={}
         self.runtime.pipeline.on_progress=self.candidate_progress
 
@@ -210,8 +210,10 @@ class RootCoordinator:
             if terminal is None and self.genesis is not None:
                 g=self.genesis();
                 if g is not None:
-                    require(g['kind'] in ('root-genesis-v2','root-recovered-genesis-v2'),'v2-genesis-kind')
-                    self.out.emit('release/recovered-genesis' if g['kind']=='root-recovered-genesis-v2' else 'release/genesis',g)
+                    require(g['kind'] in ('root-genesis-v2','root-recovered-genesis-v2','root-recovered-genesis-v3','root-recovered-genesis-v4','root-recovery-bootstrap-genesis-v4','root-recovery-bootstrap-genesis-v4-cold','root-healthy-checkpoint-genesis-v5'),'v2-genesis-kind')
+                    self.out.emit({'root-healthy-checkpoint-genesis-v5':'release/recovered-genesis-v5','root-recovery-bootstrap-genesis-v4':'release/recovery-bootstrap-genesis-v4','root-recovery-bootstrap-genesis-v4-cold':'release/recovery-bootstrap-genesis-v4-cold','root-recovered-genesis-v4':'release/recovered-genesis-v4','root-recovered-genesis-v3':'release/recovered-genesis-v3','root-recovered-genesis-v2':'release/recovered-genesis','root-genesis-v2':'release/genesis'}[g['kind']],g)
+            if self.prepare_gate is not None and self.prepare_gate() is not True:
+                self.heartbeat();return 'V2_HEALTHY_CHECKPOINT_REQUIRED_NO_RELEASE'
             self.heartbeat(True,prior)
             raw=self.incoming('prepare-ticket.json')
             if raw is None:return 'V2_IDLE'
