@@ -76,7 +76,7 @@ GitHub credential.
    restart anything. Durable `activation.complete` binds receipt hash and
    transition to new profile. Emits `release/profile-transition-complete`
    with `{kind:'root-profile-transition-complete-v2',transitionId,
-   transitionSha256,activationReceiptSha256,profileSha256,releaseAuthority:false}`.
+   transitionSha256,activationReceiptSha256,profileSha256,claimedAt,releaseAuthority:false}`.
 6. Site verifies exact root completion, archives old genesis and appends a
    separate migration ledger (never changes old genesis), relays only the
    signed baseline and exact new builder tree pin with strict old-value
@@ -98,7 +98,9 @@ GitHub credential.
 Exclusive intent prevents repeated effects after any interruption. A failed
 activation leaves timers inactive and preserves old code/profile, signed
 approval, old/current metadata and intent. It is not automatically reconciled
-or rolled back without an independently verified owner-approved recovery.
+or rolled back without an independently verified owner-approved recovery. The root claims activation only immediately before
+the durable intent, while the signed Site ACK is still current; completion
+may arrive after expiry only with that exact timely root-signed claimedAt.
 The root may re-sign a **saved** pre-activation packet via
 `--phase emit-prepare --transition-id <48hex>` (only before activation intent)
 or the exact durable completed receipt via `--phase emit-complete

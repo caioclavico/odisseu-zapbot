@@ -69,7 +69,7 @@ class T(unittest.TestCase):
     def prep(self,**kw):
         args=dict(approval_raw=self.signed(self.ap),old_profile=self.oraw,new_profile=self.nraw,old_manifest=self.oldm,new_manifest=self.newm,old_baseline=self.bas,
           genesis=self.g,observe=lambda:self.live,read_slot=lambda node,slot,p:self.data[slot],verify_terminal=lambda h,l:h==H('c'),
-          baseline_public=self.bpub,baseline_pin=self.bpin,baseline_sign=self.bk.sign,quiescent=lambda:self.good,authority=lambda:H('2'),api=self.api,now=NOW,owner_uid=self.uid)
+          baseline_public=self.bpub,baseline_pin=self.bpin,baseline_sign=self.bk.sign,quiescent=lambda:self.good,authority=lambda:H('2'),api=self.api,now=NOW,clock=lambda:NOW,owner_uid=self.uid)
         return prepare(self.stage,self.j,**{**args,**kw})
     def ack(self,t):
         a={**self.ap,'action':'activate','approvedAt':NOW+1,'expiresAt':NOW+1000,
@@ -78,7 +78,7 @@ class T(unittest.TestCase):
     def activate(self,t,**kw):
         args=dict(ack_raw=self.ack(t),base=self.b,code=self.c,config=self.conf,new_code=self.nc,observe=lambda:self.live,
             read_slot=lambda node,slot,p:self.data[slot],verify_terminal=lambda h,l:h==H('c'),baseline_public=self.bpub,baseline_pin=self.bpin,
-            quiescent=lambda:self.good,authority=lambda:H('2'),api=self.api,now=NOW+2,owner_uid=self.uid)
+            quiescent=lambda:self.good,authority=lambda:H('2'),api=self.api,now=NOW+2,clock=lambda:NOW+2,owner_uid=self.uid)
         return activation(self.stage,self.j,**{**args,**kw})
     def test_preserve_old_and_complete_exact(self):
         t=self.prep();self.assertEqual((self.b/'profile.json').read_bytes(),self.oraw)
@@ -154,3 +154,11 @@ class T(unittest.TestCase):
         with self.assertRaises(Exception):verify_bundle(stage,H('0'),self.uid)
         exclusive(stage/'extra.py',b'ignored?',0o444)
         with self.assertRaises(Exception):verify_bundle(stage,sha(raw),self.uid)
+
+    def test_expiry_rechecked_after_slow_provenance_and_before_intent(self):
+        with self.assertRaises(Exception):self.prep(clock=lambda:NOW+1000)
+        self.assertFalse(self.stage.exists())
+        t=self.prep()
+        with self.assertRaises(Exception):self.activate(t,clock=lambda:NOW+1000)
+        self.assertFalse((self.stage/'activation.intent').exists())
+        self.assertEqual((self.b/'profile.json').read_bytes(),self.oraw)

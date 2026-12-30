@@ -118,7 +118,7 @@ def live_identity(approval,genesis,live,old_baseline,policy,read_slot,verify_ter
     return new_genesis
 
 def prepare(stage,journal,*,approval_raw,old_profile,new_profile,old_manifest,new_manifest,old_baseline,
-            genesis,observe,read_slot,verify_terminal,baseline_public,baseline_pin,baseline_sign,quiescent,authority,api,now,
+            genesis,observe,read_slot,verify_terminal,baseline_public,baseline_pin,baseline_sign,quiescent,authority,api,now,clock,
             owner_uid=0):
     """Stage only. quiescent() is an independent Site-frozen+executor-idle guard.
     The root caller must supply actual profile/manifest bytes, root evidence and
@@ -146,6 +146,8 @@ def prepare(stage,journal,*,approval_raw,old_profile,new_profile,old_manifest,ne
             newCodeManifestSha256=sha(new_manifest),createdAt=now,releaseAuthority=False)
         require(fields(t,TRANSITION_FIELDS),'profile-transition-shape')
         require(quiescent() is True and authority()==stable,'profile-quiescence-or-authority-lost')
+        observed_at=clock();require(type(observed_at) is int and now<=observed_at<ap['expiresAt'],'profile-prepare-expired-before-intent')
+        t['createdAt']=observed_at
         # Write-once records; unresolved initial stage cannot be replayed.
         stage.mkdir(mode=0o700);sync(stage.parent)
         for n,b in (('approval.json',approval_raw),('old-profile.json',old_profile),('new-profile.json',new_profile),
@@ -161,7 +163,7 @@ def checked_stage(stage,owner_uid):
     return {k:read_exact(stage/(k+'.json'),owner_uid,0o400,LIMIT) for k in names}
 
 def activation(stage,journal,*,ack_raw,base,code,config,new_code,observe,read_slot,verify_terminal,
-             baseline_public,baseline_pin,quiescent,authority,api,now,owner_uid=0):
+             baseline_public,baseline_pin,quiescent,authority,api,now,clock,owner_uid=0):
     """Executor-only file switch. Caller separately freezes Site + stops V2
     timers, never the bot. No restart. All previous public metadata/code are
     retained. Any interrupted write blocks automatic replay and requires
@@ -204,7 +206,8 @@ def activation(stage,journal,*,ack_raw,base,code,config,new_code,observe,read_sl
         # native snapshots, production/controller directories or journals.
         backup=stage/'previous-code';require(not os.path.lexists(backup),'profile-archive-exists')
         require(code.parent==new_code.parent and code.stat().st_dev==new_code.stat().st_dev==stage.stat().st_dev,'profile-atomic-code-filesystem')
-        exclusive(stage/'activation.intent',canonical({'transitionSha256':sha(s['transition']),'ackSha256':sha(ack_raw),'releaseAuthority':False}))
+        claimed_at=clock();require(type(claimed_at) is int and now<=claimed_at<ack['expiresAt'],'profile-activation-expired-before-intent')
+        exclusive(stage/'activation.intent',canonical({'transitionSha256':sha(s['transition']),'ackSha256':sha(ack_raw),'claimedAt':claimed_at,'releaseAuthority':False}))
         exclusive(stage/'site-activation-ack.json',ack_raw);exclusive(stage/'old-transport.json',old_transport)
         sync(stage)
         require(quiescent() is True and authority()==expected_authority,'profile-quiescence-or-authority-lost')
@@ -223,10 +226,10 @@ def activation(stage,journal,*,ack_raw,base,code,config,new_code,observe,read_sl
         require(canonical(live_identity(ap,g,observe(),d,policy,read_slot,verify_terminal))==s['new-genesis'],'profile-live-after')
         r={'status':'EXECUTOR_PROFILE_SWITCHED_NO_BOT_RESTART_NO_RELEASE','transitionId':ack['transitionId'],
            'transitionSha256':sha(s['transition']),'profileSha256':ack['newProfileSha256'],
-           'oldProfileSha256':ack['oldProfileSha256'],'terminalReceiptSha256':ack['terminalReceiptSha256'],'releaseAuthority':False}
+           'oldProfileSha256':ack['oldProfileSha256'],'terminalReceiptSha256':ack['terminalReceiptSha256'],'claimedAt':claimed_at,'releaseAuthority':False}
         h=exclusive(stage/'activation.complete',canonical(r));sync(stage)
         return {'kind':'root-profile-transition-complete-v2','transitionId':ack['transitionId'],'transitionSha256':sha(s['transition']),
-                'activationReceiptSha256':h,'profileSha256':ack['newProfileSha256'],'releaseAuthority':False}
+                'activationReceiptSha256':h,'profileSha256':ack['newProfileSha256'],'claimedAt':claimed_at,'releaseAuthority':False}
 
 def machine_message(route,data,sign,now,nonce):
     """One-shot externally forwarded root envelope. No token/network.

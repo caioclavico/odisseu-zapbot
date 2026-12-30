@@ -127,7 +127,7 @@ def relay_existing_transition(transition_id,kind):
           r['releaseAuthority'] is False,'profile-host-activation-receipt')
         current,_,_,host=_immutable_live();require(sha(current)==r['profileSha256'] and host.legacy_terminal(t['terminalReceiptSha256'],host.heartbeat()) is True,'profile-host-relay-current')
         data={'kind':'root-profile-transition-complete-v2','transitionId':transition_id,'transitionSha256':sha(s['transition']),
-          'activationReceiptSha256':sha(raw),'profileSha256':r['profileSha256'],'releaseAuthority':False}
+          'activationReceiptSha256':sha(raw),'profileSha256':r['profileSha256'],'claimedAt':r['claimedAt'],'releaseAuthority':False}
         route='release/profile-transition-complete'
     sender=_key('root-signing.der')
     print(machine_message(route,data,sender.sign,int(time.time()),secrets.token_hex(24)).decode('ascii'),flush=True)
@@ -182,7 +182,7 @@ def run(args):
     docker=NodeDocker()
     callbacks=dict(observe=host.heartbeat,read_slot=docker.read_slot,verify_terminal=host.legacy_terminal,
       baseline_public=base64.b64encode(pub).decode('ascii'),baseline_pin=sha(pub),
-      quiescent=lambda:local_idle(BASE,INBOX),authority=lambda:current_authority(host),api=host.github(),now=int(time.time()))
+      quiescent=lambda:local_idle(BASE,INBOX),authority=lambda:current_authority(host),api=host.github(),now=int(time.time()),clock=lambda:int(time.time()))
     stage=MIGRATIONS/ap['transitionId'];newpath=CODE.with_name(CODE.name+'-next-'+ap['transitionId'])
     if args.phase=='prepare':
         # Only the root-executor maintenance directory is created, after
