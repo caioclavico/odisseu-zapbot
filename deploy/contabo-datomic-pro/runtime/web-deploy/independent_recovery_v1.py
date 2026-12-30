@@ -32,7 +32,7 @@ class Enrollment:
 def verify_ticket(raw,verify_site,enrollment,at=None):
     require(type(enrollment) is Enrollment,'recovery-enrollment')
     p=signed(raw,PROTOCOL,verify_site)
-    require(fields(p,TICKET_FIELDS) and p['protocol']==PROTOCOL and p['action'] in ACTIONS and p['releaseAuthority'] is False and matches(TICKET,p['ticket']) and matches(TICKET,p['failedReleaseTicket']) and p['ticket']!=p['failedReleaseTicket'] and matches(HEX40,p['failedSourceSha']) and all(matches(HEX64,p[k]) for k in p if k.endswith('Sha256')) and p['profileSha256']==enrollment.profile_sha and p['parentRootReceiptSha256']==enrollment.parent_root_sha and p['codeManifestSha256']==enrollment.manifest_sha and type(p['approvedAt']) is int and type(p['expiresAt']) is int and 0<p['expiresAt']-p['approvedAt']<=MAX_TTL,'recovery-ticket')
+    require(fields(p,TICKET_FIELDS|({'diagnosisReceiptSha256'} if p.get('action')=='restore-prior' else set())) and p['protocol']==PROTOCOL and p['action'] in ACTIONS and p['releaseAuthority'] is False and matches(TICKET,p['ticket']) and matches(TICKET,p['failedReleaseTicket']) and p['ticket']!=p['failedReleaseTicket'] and matches(HEX40,p['failedSourceSha']) and all(matches(HEX64,p[k]) for k in p if k.endswith('Sha256')) and p['profileSha256']==enrollment.profile_sha and p['parentRootReceiptSha256']==enrollment.parent_root_sha and p['codeManifestSha256']==enrollment.manifest_sha and type(p['approvedAt']) is int and type(p['expiresAt']) is int and 0<p['expiresAt']-p['approvedAt']<=MAX_TTL,'recovery-ticket')
     _identity(p['priorIdentity'],current=True)
     if at is not None:require(type(at) is int and p['approvedAt']<=at<p['expiresAt'],'recovery-ticket-expired')
     return p
@@ -94,4 +94,67 @@ def diagnose(recovery,normal,raw,verify_site,enrollment,observe,clock,sign_root,
             receipt={'protocol':ROOT_PROTOCOL,'kind':'root-independent-recovery-diagnosis-v1','ticket':t,'action':'diagnose','approvalSha256':approval_sha,'profileSha256':p['profileSha256'],'parentRootReceiptSha256':p['parentRootReceiptSha256'],'failedReleaseTicket':p['failedReleaseTicket'],'failedReleaseSha256':p['failedReleaseSha256'],'planSha256':p['planSha256'],'candidateProofSha256':p['candidateProofSha256'],'codeManifestSha256':p['codeManifestSha256'],'claimedAt':at,'finishedAt':result_at,'state':result,'observation':obs,'releaseAuthority':False}
             env=signed_root(receipt,sign_root,verify_root)
             j._write(name+'-terminal.json',{'envelope':env.decode('ascii'),'envelopeSha256':sha(env)},exclusive=True)
+            return env
+
+RESTORE_PHASES=('readmitted','frozen-verified','prior-ready','telemetry-restored')
+
+def restore(recovery,normal,raw,verify_site,enrollment,observe,adapter,clock,sign_root,verify_root,progress):
+    """Independently admitted fixed restore adapter. Explicit owner ticket
+    scoped to exact prior only. The failed normal journal remains untouched.
+    A claim interrupted at any physical phase never repeats automatically.
+    """
+    require(type(recovery) is Journal and type(normal) is Journal and recovery.path!=normal.path and recovery.owner_uid==normal.owner_uid,'recovery-journals')
+    p=verify_ticket(raw,verify_site,enrollment);require(p['action']=='restore-prior','recovery-restore-action')
+    name='restore-'+p['ticket'];approval_sha=sha(raw)
+    with recovery.lock() as j:
+        if os.path.lexists(j.path/(name+'-terminal.json')):
+            row=j._checked(name+'-terminal.json');i=j._checked(name+'-intent.json')
+            env=row['envelope'].encode('ascii');rr=signed(env,ROOT_PROTOCOL,verify_root)
+            require(row['envelopeSha256']==sha(env) and rr['approvalSha256']==i['approvalSha256']==approval_sha and i['approval']==p and rr['ticket']==p['ticket'] and rr['releaseAuthority'] is False,'recovery-restore-resend')
+            return env
+        previous=[x for x in j.path.glob('restore-*-intent.json') if matches(TICKET,x.name.removeprefix('restore-').removesuffix('-intent.json'))];require(len(previous)<=128,'recovery-restore-history-bound')
+        for item in previous:
+            old=j._checked(item.name)
+            require(old['approval']['failedReleaseSha256']!=p['failedReleaseSha256'] and os.path.lexists(j.path/item.name.replace('-intent.json','-terminal.json')),'recovery-restore-attempt-preserved')
+        candidates=list(j.path.glob('diagnosis-*-terminal.json'));require(len(candidates)<=128,'recovery-diagnosis-history-bound')
+        hits=[]
+        for path in candidates:
+            d=j._checked(path.name)
+            if d['envelopeSha256']==p['diagnosisReceiptSha256']:
+                e=d['envelope'].encode('ascii');require(sha(e)==p['diagnosisReceiptSha256'],'recovery-diagnosis-digest')
+                hits.append(signed(e,ROOT_PROTOCOL,verify_root))
+        require(len(hits)==1,'recovery-diagnosis-exact')
+        d=hits[0];require(d['kind']=='root-independent-recovery-diagnosis-v1' and d['state']=='diagnosed-no-release' and d['releaseAuthority'] is False and all(d[k]==p[k] for k in ('profileSha256','parentRootReceiptSha256','failedReleaseTicket','failedReleaseSha256','planSha256','candidateProofSha256','codeManifestSha256')) and observation(d['observation'])['classification']=='same-holder-frozen','recovery-diagnosis-frozen')
+        with normal.lock():
+            f,c=verify_failed(p,normal);fresh=observation(observe(p,f,c))
+            require(fresh==d['observation'] and fresh['classification']=='same-holder-frozen','recovery-restore-physical-drift')
+            at=clock();verify_ticket(raw,verify_site,enrollment,at);require(d['finishedAt']<=p['approvedAt'],'recovery-restore-before-diagnosis')
+            j._write(name+'-intent.json',{'approval':p,'approvalSha256':approval_sha,'claimedAt':at,'releaseAuthority':False},exclusive=True)
+            receipts=[];phase='claimed';current=None;digest=None;state='refused-preserved'
+            def report():
+                progress({'kind':'recovery-root-progress-v1','profileSha256':p['profileSha256'],'codeManifestSha256':p['codeManifestSha256'],'ticket':p['ticket'],'approvalSha256':approval_sha,'phase':phase,'phaseReceipts':list(receipts),'claimedAt':at,'releaseAuthority':False})
+            try:
+                try:report()
+                except Exception:pass # reporting alone never changes physical authority
+                for step in RESTORE_PHASES:
+                    phase=step
+                    require(verify_failed(p,normal)==(f,c),'recovery-restore-journal-drift')
+                    j._write(name+'-'+step+'-intent.json',{'phase':step,'ticket':p['ticket'],'releaseAuthority':False},exclusive=True)
+                    result=adapter(step,p,f,c,normal)
+                    require(type(result) is dict and result['releaseAuthority'] is False,'recovery-restore-phase-result')
+                    entry={'phase':step,'sha256':sha(canonical(result))}
+                    j._write(name+'-'+step+'-receipt.json',result,exclusive=True);receipts.append(entry)
+                    try:report()
+                    except Exception:pass
+                # Final independent proof of actual current prior authority
+                # and V3 ordered recovery ledger, not only phase stdout.
+                phase='final-verification';current,digest=adapter('final',p,f,c,normal)
+                _identity(current,current=True)
+                require(matches(HEX64,digest) and current['claimSha256']!=p['priorIdentity']['claimSha256'] and current['enrollmentSha256']!=p['priorIdentity']['enrollmentSha256'] and all(current[k]==p['priorIdentity'][k] for k in current if k not in ('claimSha256','enrollmentSha256')) and verify_failed(p,normal)==(f,c),'recovery-final-prior')
+                state='prior-restored-no-release';phase='telemetry-restored'
+            except Exception:
+                current=None;digest=None
+            end=clock();require(type(end) is int and end>=at,'recovery-clock-drift')
+            receipt={'protocol':ROOT_PROTOCOL,'kind':'root-independent-recovery-restore-v1','ticket':p['ticket'],'action':'restore-prior','approvalSha256':approval_sha,'profileSha256':p['profileSha256'],'parentRootReceiptSha256':p['parentRootReceiptSha256'],'failedReleaseTicket':p['failedReleaseTicket'],'failedReleaseSha256':p['failedReleaseSha256'],'planSha256':p['planSha256'],'candidateProofSha256':p['candidateProofSha256'],'codeManifestSha256':p['codeManifestSha256'],'claimedAt':at,'finishedAt':end,'state':state,'diagnosisReceiptSha256':p['diagnosisReceiptSha256'],'phase':phase,'phaseReceipts':receipts,'current':current,'recoveryEvidenceSha256':digest,'releaseAuthority':False}
+            env=signed_root(receipt,sign_root,verify_root);j._write(name+'-terminal.json',{'envelope':env.decode('ascii'),'envelopeSha256':sha(env)},exclusive=True)
             return env

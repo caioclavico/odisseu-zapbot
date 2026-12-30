@@ -1,0 +1,36 @@
+"""Linux CI opt-in: actual independent transient recovery service remains
+usable with normal fixture timer stopped. No production services/volumes.
+"""
+import os,pathlib,subprocess,tempfile,uuid,unittest
+
+@unittest.skipUnless(os.environ.get('ODISSEU_RUN_SYSTEMD_FIXTURE')=='1','real systemd runner opt-in')
+class IndependentSystemdRecovery(unittest.TestCase):
+    def test_diagnose_and_resend_while_normal_timer_stopped(self):
+        self.assertEqual(os.geteuid(),0)
+        self.assertEqual(pathlib.Path('/proc/1/comm').read_text().strip(),'systemd')
+        prefix='odisseu-ci-independent-'+uuid.uuid4().hex
+        normal=prefix+'-normal'
+        def run(args,timeout=30):
+            return subprocess.check_output(args,stderr=subprocess.STDOUT,timeout=timeout)
+        def state(unit):
+            return run(['/usr/bin/systemctl','show',unit,'--property=ActiveState','--value']).decode().strip()
+        # The normal timer must never execute its fixture: delay ten minutes,
+        # stop before recovery fixture; independent root transient runs with
+        # actual systemd process ownership and isolated Python.
+        try:
+            run(['/usr/bin/systemd-run','--quiet','--unit='+normal,'--on-active=10m','/usr/bin/false'])
+            self.assertEqual(state(normal+'.timer'),'active')
+            run(['/usr/bin/systemctl','stop',normal+'.timer'])
+            self.assertEqual(state(normal+'.timer'),'inactive')
+            source=pathlib.Path(__file__).resolve().parent
+            name=prefix+'-recovery.service'
+            script="import sys,unittest;sys.path.insert(0,sys.argv[1]);sys.argv=['fixture','test_independent_recovery_machine_v1.TransportFixture'];unittest.main()"
+            out=run(['/usr/bin/systemd-run','--pipe','--wait','--collect','--unit='+name,
+                '--property=Type=exec','--property=User=root','--property=NoNewPrivileges=yes','--property=ProtectSystem=strict','--property=PrivateTmp=yes',
+                '/usr/bin/python3','-I','-B','-c',script,str(source)],timeout=40)
+            self.assertIn(b'Ran 2 tests',out);self.assertIn(b'OK',out)
+            self.assertEqual(state(normal+'.timer'),'inactive')
+            print('ACTUAL_INDEPENDENT_RECOVERY_WITH_NORMAL_TIMER_STOPPED_PASS',flush=True)
+        finally:
+            for unit in (normal+'.timer',normal+'.service',prefix+'-recovery.service'):
+                subprocess.run(['/usr/bin/systemctl','stop',unit],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10)

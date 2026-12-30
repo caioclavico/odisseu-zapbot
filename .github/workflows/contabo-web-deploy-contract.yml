@@ -27,3 +27,6 @@ jobs:
       - name: Verify actual Linux transient systemd unit unload (isolated fixture, no deploy)
         run: |
           sudo env ODISSEU_RUN_SYSTEMD_FIXTURE=1 /usr/bin/python3 -B -m unittest discover -s deploy/contabo-datomic-pro/runtime/web-deploy -p 'test_systemd_transient_controller_v2.py' -v
+      - name: Verify actual independent recovery with normal timer stopped (isolated fixture, no deploy)
+        run: |
+          sudo env ODISSEU_RUN_SYSTEMD_FIXTURE=1 /usr/bin/python3 -B -m unittest discover -s deploy/contabo-datomic-pro/runtime/web-deploy -p 'test_systemd_independent_recovery_v1.py' -v
