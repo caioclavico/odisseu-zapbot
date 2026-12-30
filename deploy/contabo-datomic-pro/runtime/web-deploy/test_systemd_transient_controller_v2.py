@@ -66,6 +66,24 @@ class TransientSystemdIntegration(unittest.TestCase):
                         result=op.revocation_service(binding)
                         self.assertEqual(result['state'],'inactive')
                         self.assertRegex(result['stopEvidenceSha256'],r'^[a-f0-9]{64}$')
+                        # The new incident-maintenance adapter must consume
+                        # the genuine collected invocation proof, not the
+                        # vanished systemd properties. Physical holders are
+                        # synthetic; real service/journal/proc are unchanged.
+                        from types import SimpleNamespace
+                        import guarded_runtime_adapter_v1 as maintenance
+                        from candidate_builder import exclusive
+                        from plan_contract import canonical
+                        f=object.__new__(maintenance.FixedRuntime)
+                        f.a=root/'incident';f.a.mkdir(mode=0o700);(f.a/'drain').mkdir(mode=0o700)
+                        exclusive(f.a/'drain'/'intent.json',canonical({'controllerBinding':binding}));f.original_stage=root/'archived-stage';f.original_stage.mkdir(mode=0o700);exclusive(f.original_stage/'REVOKED',b'authorized root lifecycle maintenance\n')
+                        f.original_claim={'fixture':'exact claim'};f.prior={'fixture':'identity'};f.app={'writer':op.writer_id};f.x={'fixture':'frozen'};f.quiet=lambda:True;f.g=SimpleNamespace(pins=pins);f.ops=op;f.drain_data={'controllerStopEvidenceSha256':result['stopEvidenceSha256']}
+                        f.h=SimpleNamespace(c=SimpleNamespace(read_root_claim=lambda:f.original_claim),verify_frozen=lambda x:f.app,marker_frozen=lambda:True,node_quiescent=lambda:True,source=lambda x:{'status':'fixture-source-retired'})
+                        with patch.object(maintenance,'ROOT',root):
+                            v=f.frozen_view();self.assertTrue(v['controllerInactive']);self.assertTrue(v['writerFrozen']);self.assertFalse(v['releaseAuthority'])
+                            f.drain_data={'controllerStopEvidenceSha256':'0'*64}
+                            with self.assertRaisesRegex(Refused,'guarded-runtime-frozen-state'):f.frozen_view()
+                        print('ACTUAL_SYSTEMD_RUNTIME_INCIDENT_STOP_EVIDENCE_PASS',flush=True)
                     else:
                         with self.assertRaisesRegex(Refused,'host-stop-manager-failed|host-stop-unit-not-clean'):op.revocation_service(binding)
                 print('ACTUAL_SYSTEMD_TRANSIENT_UNIT_UNLOADED',accepted,flush=True)
