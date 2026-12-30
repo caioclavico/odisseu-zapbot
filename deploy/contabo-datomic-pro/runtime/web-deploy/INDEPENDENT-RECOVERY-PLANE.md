@@ -156,3 +156,35 @@ while a separate normal fixture timer is stopped. Synthetic tests are
 not a substitute for a disposable physical Docker topology exercise;
 that, exact package/provenance review and owner-approved one-time
 installation are required before declaring operational web recovery.
+
+## Healthy checkpoint V5, no recurring Mac
+
+Exactly eight completed normal releases or an ancestor-segment depth
+of seven triggers a distinct healthy checkpoint review. The Site blocks
+another Prepare until the root signs a complete checkpoint with the
+same prior identity, normal and independent code manifests, builder and
+public baseline bytes (except authenticated profile field), same keys,
+and independently verified successful normal lineage. A distinct
+owner approval and activation acknowledgment bind the exact public
+review. The old epoch, including every successful release and baseline
+rotation, is archived with its original bytes. No failed-release or
+candidate receipt is invented. Existing physical holders remain READY.
+The signed checkpoint commits the digest of the verified oldest-to-newest
+ancestor segment; future verification begins at this authenticated
+checkpoint while original archived records remain immutable.
+
+The normal-advance transport alone allows a bounded 131072-byte packet
+(8 synthetic signed edges measure over 65536); all other independent
+routes keep 65536 bytes. The new authenticated profile starts a fresh
+normal lineage. CI must exercise V5 signed archive, actual web mailbox
+including exact normal-root signatures, new-profile resumption, and
+actual Linux systemd fixture. A separately opt-in disposable CI Docker
+fixture creates eight real synthetic containers, refuses observed
+physical drift, restores the same six application holders with two
+data holders unchanged, and preserves synthetic data and receipt
+idempotency. It does not simulate Datomic, real WhatsApp, source witness
+or the full production FixedRestore adapter; those remain explicit
+operational rehearsal boundaries. Unknown or partially mutated physical
+authority fails preserved and requires emergency reconciliation, not
+blind automatic retry. Routine exact frozen writer-drained recovery
+uses only typed owner-approved web phases.

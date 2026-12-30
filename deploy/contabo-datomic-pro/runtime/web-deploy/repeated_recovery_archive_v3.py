@@ -11,8 +11,9 @@ import prior_restore_activation_v2 as oldact
 import repeated_recovery_v3 as v
 import normal_prior_restore_v4 as v4
 import recovery_bootstrap_v4 as boot
+import healthy_checkpoint_v5 as checkpoint
 
-def parent_chain(base,epoch,verify_site,verify_root,uid=0,*,full=True,installed_manifest=None,baseline_public=None,baseline_pin=None):
+def parent_chain(base,epoch,verify_site,verify_root,uid=0,*,full=True,installed_manifest=None,baseline_public=None,baseline_pin=None,include_history=False):
     """Return independently authenticated profile/root/activation/current/depth.
     Every historical profile and completion must match its successor's
     archived original. Reject forks/cycles; no scan or ambiguous selection.
@@ -28,14 +29,14 @@ def parent_chain(base,epoch,verify_site,verify_root,uid=0,*,full=True,installed_
         ap,r,ack,c=[g[k].encode('ascii') for k in ('approvalEnvelope','rootReceiptEnvelope','ackEnvelope','completionEnvelope')]
         body=decode(decode(r)['payload'].encode('ascii'))
         mode=body.get('protocol')
-        require(mode in (old.ROOT_PROTOCOL,v.ROOT_PROTOCOL,v4.ROOT_PROTOCOL,boot.ROOT_PROTOCOL),'repeat-archive-domain')
+        require(mode in (old.ROOT_PROTOCOL,v.ROOT_PROTOCOL,v4.ROOT_PROTOCOL,boot.ROOT_PROTOCOL,checkpoint.ROOT_PROTOCOL),'repeat-archive-domain')
         ticket=body['ticket'];require(matches(TICKET,ticket) and ticket not in ancestors,'repeat-archive-cycle')
         ancestors.add(ticket)
         stage=base/('prior-recovery-stage-'+ticket);archive=stage/'old-epoch'
         require(g['archiveName']==str(archive) and exact(stage/'root-receipt.json',uid,0o400)==r and exact(stage/'site-activation-ack.json',uid,0o400)==ack and exact(stage/'owner-approval.json',uid,0o400)==ap and exact(stage/'activation.complete',uid,0o400)==c,'repeat-archive-stage')
         nb=exact(epoch/'public-baseline.json',uid,0o400);nm=exact(stage/'new-manifest.json',uid,0o400)
-        if mode in (v.ROOT_PROTOCOL,v4.ROOT_PROTOCOL,boot.ROOT_PROTOCOL):
-            contract={v.ROOT_PROTOCOL:v,v4.ROOT_PROTOCOL:v4,boot.ROOT_PROTOCOL:boot}[mode]
+        if mode in (v.ROOT_PROTOCOL,v4.ROOT_PROTOCOL,boot.ROOT_PROTOCOL,checkpoint.ROOT_PROTOCOL):
+            contract={v.ROOT_PROTOCOL:v,v4.ROOT_PROTOCOL:v4,boot.ROOT_PROTOCOL:boot,checkpoint.ROOT_PROTOCOL:checkpoint}[mode]
             completion=contract.verify_completion(c,verify_root,ack,verify_site,r,ap,nb,nm)
             p=contract.approval(ap,verify_site,body['claimedAt'])
         else:
@@ -43,13 +44,27 @@ def parent_chain(base,epoch,verify_site,verify_root,uid=0,*,full=True,installed_
             a=old.verify_activation_ack(ack,verify_site,r,verify_root,ap,completion['claimedAt'],nb,nm)
             p=old.approval(ap,verify_site,body['claimedAt'])
             require(fields(completion,{'protocol','kind','ticket','ackSha256','rootReceiptSha256','oldProfileSha256','newProfileSha256','newBaselineSha256','newCodeManifestSha256','oldEpochArchiveSha256','claimedAt','releaseAuthority'}) and completion['protocol']==oldact.COMPLETE_PROTOCOL and completion['kind']=='root-prior-recovery-activated-no-release' and completion['releaseAuthority'] is False and completion['ticket']==ticket and completion['ackSha256']==sha(ack) and completion['rootReceiptSha256']==sha(r) and all(completion[k]==a[k] for k in ('oldProfileSha256','newProfileSha256','newBaselineSha256','newCodeManifestSha256')),'repeat-archive-v2-complete')
-        require(completion['newProfileSha256']==sha(raw) and completion['newCodeManifestSha256']==sha(nm) and sha(exact(archive/'profile.json',uid,0o400))==completion['oldProfileSha256'],'repeat-archive-profile')
-        if mode==boot.ROOT_PROTOCOL:
+        require(completion['newProfileSha256']==sha(raw) and completion['normalCodeManifestSha256' if mode==checkpoint.ROOT_PROTOCOL else 'newCodeManifestSha256']==sha(nm) and sha(exact(archive/'profile.json',uid,0o400))==completion['oldProfileSha256'],'repeat-archive-profile')
+        if mode==checkpoint.ROOT_PROTOCOL:
+            require(profile.get('recoveryProtocol')=='v5-checkpoint' and profile['ancestorEvidenceSha256']==p['ancestorEvidenceSha256'] and profile['independentCodeManifestSha256']==p['independentCodeManifestSha256'] and not any(os.path.lexists(archive/'journal'/n) for n in ('active.json','candidate-pipeline-active.json')),'repeat-archive-checkpoint-profile')
+            history=decode(exact(stage/'ancestor-history.json',uid,0o400));require(checkpoint.history_digest(history)==p['ancestorEvidenceSha256'] and len(history)==p['ancestorDepth'],'repeat-archive-checkpoint-history')
+            older=decode(exact(archive/'prior-recovery.json',uid,0o400));orr=older['rootReceiptEnvelope'].encode('ascii');occ=older['completionEnvelope'].encode('ascii')
+            pr=decode(decode(orr)['payload'].encode('ascii'));pc=decode(decode(occ)['payload'].encode('ascii'))
+            verify_signed(orr,pr['protocol'],verify_root);verify_signed(occ,pc['protocol'],verify_root)
+            require(history[-1]['rootReceiptSha256']==sha(orr)==p['parentRootReceiptSha256'] and history[-1]['activationCompleteSha256']==sha(occ)==p['parentActivationCompleteSha256'] and history[-1]['newProfileSha256']==p['oldProfileSha256']==pc['newProfileSha256'] and history[-1]['protocol']==pr['protocol'],'repeat-archive-checkpoint-anchor')
+            anchor={'profileSha256':p['oldProfileSha256'],'rootReceiptSha256':sha(orr),'activationCompleteSha256':sha(occ),'current':pr['current'],'depth':len(history)}
+            from normal_release_lineage_v4 import verify_chain
+            from phase_journal import Journal
+            j=Journal(archive/'journal',uid)
+            require(baseline_public is not None and baseline_pin is not None,'repeat-archive-checkpoint-baseline-key')
+            with j.lock():lineage=verify_chain(archive,j,anchor['profileSha256'],anchor,baseline_public,baseline_pin)
+            require(checkpoint.predecessor(p,anchor,lineage,history)==body['current'],'repeat-archive-checkpoint-lineage')
+        elif mode==boot.ROOT_PROTOCOL:
             name='bootstrap-'+ticket
             require(profile.get('recoveryProtocol')=='v4-bootstrap' and profile['independentCodeManifestSha256']==p['independentCodeManifestSha256'] and {f.name for f in (archive/'journal').iterdir()}=={'lock',name+'-intent.json',name+'-terminal.json'} and all(not any((archive/n).iterdir()) for n in ('candidates','transactions','plans','terminal','baseline-rotations')),'repeat-archive-bootstrap-empty')
         else:
             require(profile['priorRestoreEvidenceSha256']==p['recoveryEvidenceSha256'] and sha(exact(archive/'journal'/'active.json',uid,0o600))==p['failedReleaseSha256'] and sha(exact(archive/'journal'/'candidate-pipeline-active.json',uid,0o600))==p['candidateProofSha256'] and not os.path.lexists(archive/'journal'/(p['failedReleaseTicket']+'-complete.json')),'repeat-archive-failure')
-        if not links and installed_manifest is not None:require(sha(installed_manifest)==completion['newCodeManifestSha256'],'repeat-archive-installed-manifest')
+        if not links and installed_manifest is not None:require(sha(installed_manifest)==completion['normalCodeManifestSha256' if mode==checkpoint.ROOT_PROTOCOL else 'newCodeManifestSha256'],'repeat-archive-installed-manifest')
         if full:require(inventory(archive,uid)==completion['oldEpochArchiveSha256'],'repeat-archive-inventory')
         link={'profileSha256':sha(raw),'rootReceiptSha256':sha(r),'activationCompleteSha256':sha(c),'current':body['current']}
         if links:
@@ -67,7 +82,11 @@ def parent_chain(base,epoch,verify_site,verify_root,uid=0,*,full=True,installed_
                 with j.lock():lineage=verify_chain(previous_archive,j,link['profileSha256'],link,baseline_public,baseline_pin,failed=j._checked('active.json'))
                 require(lineage['normalLineageSha256']==child['normalLineageSha256'] and lineage['normalPriorReleaseReceiptSha256']==child['normalPriorReleaseReceiptSha256'] and lineage['current']==child['normalPriorIdentity'] and sha(lineage['seedBaseline'])==child['oldBaselineSeedSha256'] and sha(lineage['effectiveBaseline'])==child['oldBaselineSha256'],'repeat-archive-v4-lineage')
         links.append((link,body,archive))
-        if mode==old.ROOT_PROTOCOL:break
+        if mode in (old.ROOT_PROTOCOL,checkpoint.ROOT_PROTOCOL):break
         require(os.path.lexists(archive/'prior-recovery.json'),'repeat-archive-parent-missing')
         epoch=archive
-    return {**links[0][0],'depth':len(links)}
+    result={**links[0][0],'depth':len(links)}
+    if include_history:
+        result['history']=[{'protocol':b['protocol'],'oldProfileSha256':sha(exact(a/'profile.json',uid,0o400)),'newProfileSha256':l['profileSha256'],'rootReceiptSha256':l['rootReceiptSha256'],'activationCompleteSha256':l['activationCompleteSha256']} for l,b,a in reversed(links)]
+        checkpoint.history_digest(result['history'])
+    return result

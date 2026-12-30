@@ -52,3 +52,19 @@ class ReconcileFixture(unittest.TestCase):
     self.assertFalse(actions)
     done=run();self.assertEqual(done['profileSha256'],p['newProfileSha256']);self.assertEqual(done['state'],'executor-resumed-no-release')
     self.assertEqual(run(clock=lambda:NOW+900),done);self.assertEqual(actions,['repin-start'])
+
+ def test_orphan_bridge_only_reemits_exact_original_signed_terminal(self):
+    self.test_review_stage_activate_and_exact_resend();t='7'*48
+    (self.j.path/('v3-complete-'+t+'-terminal.json')).unlink()
+    result=phase(self.j,self.owner_ack,verify(self.site),verify(self.root),restore_ticket=self.p['ticket'],review_sha=self.review_sha,profile_sha=self.p['profileSha256'],manifest_sha=self.p['codeManifestSha256'],clock=lambda:NOW+500,stage_call=lambda *a:self.fail('no stage'),activate_call=lambda *a:self.fail('no activation'),receipt_recover=lambda *a:{'completionEnvelope':self.complete_data['completionEnvelope']})
+    self.assertEqual(result,self.complete_data)
+ def test_resume_orphan_never_restarts_mixed_or_unknown_state(self):
+    from independent_recovery_reconcile_v1 import resume,RESUME_PROTOCOL
+    self.test_review_stage_activate_and_exact_resend();ticket='8'*48;root=self.stage_data['rootReceiptEnvelope'].encode();comp=self.complete_data['completionEnvelope'].encode()
+    p={'protocol':RESUME_PROTOCOL,'action':'resume-executor','ticket':ticket,'v3Ticket':'7'*48,'restoreTicket':self.p['ticket'],'reviewRequestSha256':self.review_sha,'rootReceiptSha256':sha(root),'activationCompleteSha256':sha(comp),'ackSha256':sha(self.owner_ack),'oldProfileSha256':self.p['profileSha256'],'newProfileSha256':self.req['newProfileSha256'],'codeManifestSha256':self.p['codeManifestSha256'],'normalCodeManifestSha256':self.req['newCodeManifestSha256'],'newBaselineSha256':self.req['newBaselineSha256'],'newBuilderTreeSha':self.req['newBuilderTreeSha'],'approvedAt':NOW,'expiresAt':NOW+60,'releaseAuthority':False}
+    raw=envelope(self.site,RESUME_PROTOCOL,p)
+    def run(verified,clock=lambda:NOW,repin=lambda *a:None):
+        return resume(self.j,raw,verify(self.site),verify(self.root),old_profile=p['oldProfileSha256'],manifest_sha=p['codeManifestSha256'],clock=clock,verify_current=lambda *a:True,repin_and_start=repin,verify_new=lambda *a:verified)
+    with self.assertRaises(Refused):run(False)
+    with self.assertRaises(Refused):run(False,clock=lambda:NOW+500,repin=lambda *a:self.fail('mixed cannot restart'))
+    done=run(True,clock=lambda:NOW+500,repin=lambda *a:self.fail('already resumed cannot restart'));self.assertEqual(done['state'],'executor-resumed-no-release')

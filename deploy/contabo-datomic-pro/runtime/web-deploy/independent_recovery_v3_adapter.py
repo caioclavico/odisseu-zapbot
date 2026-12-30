@@ -28,3 +28,13 @@ def activate(request,ticket,raw):
     forwardable('release/prior-recovery-v4-complete' if normal else 'release/prior-recovery-v3-complete',packet,int(time.time()))
     d=decode(decode(packet)['data'].encode('ascii'),131072)
     return {'completionEnvelope':d['completionEnvelope']}
+
+def recover_receipt(request,ticket,raw,phase):
+    """Read original root durable result only; never invoke stage or activate."""
+    require(matches(HEX64,request) and matches(TICKET,ticket) and phase in ('stage','complete'),'independent-v3-receipt-recovery')
+    t=stage_path(ticket)
+    if phase=='stage':
+        require(read(t/'owner-approval.json')==raw,'independent-v3-orphan-approval')
+        return {'rootReceiptEnvelope':read(t/'root-receipt.json').decode('ascii'),'newBaselineEnvelope':read(t/'new-baseline.json').decode('ascii')}
+    require(read(t/'site-activation-ack.json')==raw,'independent-v3-orphan-ack')
+    return {'completionEnvelope':read(t/'activation.complete').decode('ascii')}

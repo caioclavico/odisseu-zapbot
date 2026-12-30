@@ -34,7 +34,7 @@ class NormalLineage(unittest.TestCase):
         body={'phase':step,'planSha256':ph,'stateReceiptSha256':H('6'),'checkpoint':new['checkpoint'],'nativeLive':new['nativeLive'],'identity':new['identity'],'extra':{'repinSha256':sha(repin)} if step=='telemetry_restored' else None}
         b=canonical(body);exclusive(dest/(step+'.json'),b);receipts.append({'phase':step,'sha256':sha(b)})
     t={'ticket':str(n)*48,'planSha256':ph,'sourceSha':p['sourceSha'],'version':p['version'],'announcement':'none','claimedAt':NOW+n,'phase':'completed','state':'complete','receipts':receipts}
-    c={'prepared':{'stage':'proved','prepareTicket':str(n+3)*48,'proofTicket':str(n+5)*48,'proofsSha256':sha(canonical(p['proofs'])),**{k:p[k] for k in ('current','candidate','sourceSha','version','profileSha256','checkpoint')}},'planSha256':ph,'terminalSha256':sha(canonical(t)),'state':'consumed'}
+    c={'prepared':{'stage':'proved','prepareTicket':sha(f'normal-prepare-{n}'.encode())[:48],'proofTicket':sha(f'normal-proof-{n}'.encode())[:48],'proofsSha256':sha(canonical(p['proofs'])),**{k:p[k] for k in ('current','candidate','sourceSha','version','profileSha256','checkpoint')}},'planSha256':ph,'terminalSha256':sha(canonical(t)),'state':'consumed'}
     with self.j.lock():
       self.j._write(t['ticket']+'.json',{**t,'phase':'claimed','receipts':[]},True);self.j._write(t['ticket']+'-complete.json',t,True)
       for k in ('prepareTicket','proofTicket'):self.j._write('candidate-consumed-'+c['prepared'][k]+'.json',c,True)
