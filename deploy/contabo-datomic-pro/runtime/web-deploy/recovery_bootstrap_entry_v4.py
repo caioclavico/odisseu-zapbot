@@ -22,7 +22,10 @@ from recovery_bootstrap_activation_v4 import activate
 from recovery_bootstrap_installer_v4 import BASE as IB,UNIT_NAMES,verify_bundle,checked_token,install
 from machine_v2 import envelope
 
-CHANGE={'entry_v2.py','machine_v2.py','transport_v2.py','root_service_v2.py','prior_restore_activation_v2.py','repeated_recovery_archive_v3.py','repeated_recovery_v3.py','repeated_recovery_entry_v3.py','repeated_recovery_host_v3.py','prior_restore_relay_v2.py'}
+CHANGE={'entry_v2.py','machine_v2.py','transport_v2.py','root_service_v2.py','prior_restore_activation_v2.py','repeated_recovery_archive_v3.py','repeated_recovery_v3.py','repeated_recovery_entry_v3.py','repeated_recovery_host_v3.py','prior_restore_relay_v2.py','node_runtime_v2.py'}
+# Explicit migration of the already-reviewed #416 drain caller, not arbitrary drift.
+NODE_RUNTIME_PRE416_SHA='1a5d401497a17969bcb52fbd55a953271a8970aaf791c09083d3729c9f5c1be6'
+NODE_RUNTIME_REVIEWED_SHA='041fdc6ef7938461f7d3f533a9d1244fd9c06a6e355e523158abb31657256a82'
 ADD={'normal_release_lineage_v4.py','normal_prior_restore_v4.py','normal_prior_restore_entry_v4.py','recovery_bootstrap_v4.py','recovery_bootstrap_activation_v4.py','recovery_bootstrap_installer_v4.py','recovery_bootstrap_entry_v4.py','healthy_checkpoint_v5.py','healthy_checkpoint_entry_v5.py','healthy_checkpoint_activation_v5.py','independent_epoch_journal_v1.py','recovery_bootstrap_phase_v4.py','systemd_executor_guard_v1.py'}
 INDEPENDENT={'independent_recovery_'+n+'_v1.py' for n in ('entry','machine','transport','root','host','restore','reconcile','resume_adapter','web')}|{'independent_recovery_v1.py','independent_recovery_v3_adapter.py','independent_healthy_checkpoint_v5.py','independent_recovery_unclaimed_v1.py','independent_epoch_journal_v1.py'}
 PATH='/'.join(BUILDER_PATH)+'/'
@@ -54,7 +57,9 @@ def normal_empty(j):
 def sources(h,source,om):
     api=h.github();tree=tree_at(api,source);old=decode(om)['files']
     require(CHANGE<=set(old) and not ADD&set(old),'bootstrap-normal-code-scope')
+    require(old['node_runtime_v2.py'] in {NODE_RUNTIME_PRE416_SHA,NODE_RUNTIME_REVIEWED_SHA},'bootstrap-node-runtime-old-pin')
     src={n:get_source(api,source,PATH+n) for n in CHANGE|ADD|INDEPENDENT}
+    require(sha(src['node_runtime_v2.py'])==NODE_RUNTIME_REVIEWED_SHA,'bootstrap-node-runtime-reviewed-pin')
     normal={n:src[n] if n in src else read(CODE/n,0o444,1024*1024) for n in set(old)|ADD}
     nm=canonical({'protocol':'odisseu-root-code-v2','files':{n:sha(b) for n,b in normal.items()}})
     indep={**normal,**{n:src[n] for n in INDEPENDENT}}
