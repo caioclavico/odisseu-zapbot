@@ -129,9 +129,15 @@ def readmit(h,request,failed,candidate,normal,RECOVERY):
  put(RECOVERY/'readmitted.json',canonical(done));return done
 
 def run(code,args,marker,timeout,log):
- with log.open('xb') as f:
-  q=subprocess.run(['/usr/bin/python3','-I','-B',str(code),*args],stdout=f,stderr=subprocess.DEVNULL,timeout=timeout)
-  f.flush();os.fsync(f.fileno())
+ # A privileged phase may be launched from sudo with umask 022 or from a
+ # service with its own umask. Create the immutable evidence at its required
+ # metadata before running any subprocess, not after the physical side effect.
+ fd=os.open(log,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+ with os.fdopen(fd,'wb') as f:
+  os.fchmod(f.fileno(),0o600);os.fsync(f.fileno());sync(log.parent)
+  try:q=subprocess.run(['/usr/bin/python3','-I','-B',str(code),*args],stdout=f,stderr=subprocess.DEVNULL,timeout=timeout)
+  finally:f.flush();os.fsync(f.fileno())
+ sync(log.parent)
  raw=read(log,mode=(0o600,),limit=2*1024*1024)
  need(q.returncode==0 and re.search(marker,raw,re.M),'sealed-phase-refused-preserved');return raw
 
