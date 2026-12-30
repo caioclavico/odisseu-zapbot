@@ -5,7 +5,7 @@ from plan_contract import canonical,decode,require
 from machine_v2 import forwardable,MAX
 from release_transport import read
 from transport_v2 import send
-ROUTES={'stage':'release/prior-recovery-stage','complete':'release/prior-recovery-complete','cancel-unclaimed':'release/prior-recovery-cancel-unclaimed'}
+ROUTES={'stage':'release/prior-recovery-stage','complete':'release/prior-recovery-complete','cancel-unclaimed':'release/prior-recovery-cancel-unclaimed','v3-stage':'release/prior-recovery-v3-stage','v3-complete':'release/prior-recovery-v3-complete','v3-cancel-unclaimed':'release/prior-recovery-v3-cancel-unclaimed'}
 def relay(phase,raw,token,clock=lambda:int(time.time()),http=send):
     require(phase in ROUTES and type(raw) is bytes and len(raw)<=MAX and re.fullmatch('[A-Za-z0-9_-]{43}',token),'prior-relay-request')
     route=ROUTES[phase];forwardable(route,raw,clock())

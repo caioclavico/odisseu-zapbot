@@ -7,7 +7,7 @@ POLL={'prepare/poll':'prepare-poll','proofs/poll':'proof-poll','release/poll':'r
 ROOT={'prepare/progress':'root-prep-progress','prepare/receipt':'root-prep-receipt-v2',
       'proofs/progress':'root-proof-progress-v2','proofs/receipt':'root-proof-receipt-v2',
       'release/progress':'root-release-progress','release/receipt':'root-receipt',
-      'release/readiness':'root-readiness-v2','release/genesis':'root-genesis-v2','release/recovered-genesis':'root-recovered-genesis-v2','release/prior-recovery-stage':'root-prior-recovery-stage-v2','release/prior-recovery-complete':'root-prior-recovery-complete-v2','release/prior-recovery-cancel-unclaimed':'root-prior-recovery-unclaimed-v2','release/baseline':'root-baseline-rotation-v2','release/heartbeat':'root-v2-heartbeat','release/abandon-complete':'root-candidate-abandoned-v2'}
+      'release/readiness':'root-readiness-v2','release/genesis':'root-genesis-v2','release/recovered-genesis':'root-recovered-genesis-v2','release/prior-recovery-v3-stage':'root-prior-recovery-stage-v3','release/prior-recovery-v3-complete':'root-prior-recovery-complete-v3','release/prior-recovery-v3-cancel-unclaimed':'root-prior-recovery-unclaimed-v3','release/recovered-genesis-v3':'root-recovered-genesis-v3','release/prior-recovery-stage':'root-prior-recovery-stage-v2','release/prior-recovery-complete':'root-prior-recovery-complete-v2','release/prior-recovery-cancel-unclaimed':'root-prior-recovery-unclaimed-v2','release/baseline':'root-baseline-rotation-v2','release/heartbeat':'root-v2-heartbeat','release/abandon-complete':'root-candidate-abandoned-v2'}
 ALL={**POLL,**ROOT}
 MAX=131072
 ARTIFACT_MAX=16*1024*1024
