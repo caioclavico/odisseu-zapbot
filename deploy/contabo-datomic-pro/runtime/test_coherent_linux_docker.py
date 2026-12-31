@@ -31,6 +31,50 @@ class ActualDocker(unittest.TestCase):
    pidzero=copy.deepcopy(good);pidzero['containers'][0]['State']['Pid']=0
    self.assertEqual(co.eligible(pidzero,plan,prior),('node',))
    self.assertEqual(co.capture(sample(),plan),prior)
+   # Exercise the actual controller/emitter and physical guard composition
+   # against a synthetic policy topology populated with REAL Linux holder IDs
+   # and PIDs. The busybox fixture intentionally does not mount production
+   # volumes or use production TLS; only material/socket policy is synthetic.
+   # Every process incarnation is independently read from actual /proc.
+   import physical_topology as physical
+   import physical_claim as claim
+   from test_physical_topology import setup_application
+   from topology_cycle_guard import TopologyCycleGuard
+   from unittest.mock import patch,Mock
+   import types,importlib.util,hashlib
+   spec=importlib.util.spec_from_file_location('coherent_ci_historical_emitter',pathlib.Path(__file__).with_name('test_fixtures')/'deployed_witness_emission_19s.py')
+   witness=importlib.util.module_from_spec(spec);spec.loader.exec_module(witness)
+   fixture,receipt,projected=setup_application('active')
+   before={role:v['id'] for role,v in fixture['roles'].items()}
+   actual={role:good['containers'][i] for i,role in enumerate(roles)}
+   changes={old:actual[role]['Id'] for role,old in before.items()}
+   for role,v in fixture['roles'].items():v['id']=changes[before[role]]
+   for row in projected['containers']:
+    role=next(k for k,v in before.items() if v==row['Id']);row['Id']=actual[role]['Id']
+    row['State'].update({k:actual[role]['State'][k] for k in ('Pid','StartedAt','FinishedAt')})
+    mode=row['HostConfig']['NetworkMode']
+    if mode.startswith('container:'):row['HostConfig']['NetworkMode']='container:'+changes[mode[10:]]
+   for netrow in projected['networks']:netrow['Containers']={changes[cid]:v for cid,v in netrow['Containers'].items()}
+   receipt['claim'].update(topology_sha256=physical.digest(fixture),writer_container_id=fixture['roles']['writer']['id'],peer_container_id=fixture['roles']['peer']['id'])
+   receipt['sha256']=hashlib.sha256(claim._canonical(receipt['claim'])).hexdigest()
+   guard=TopologyCycleGuard(lambda **kw:physical.verify_local_preflight(fixture,'active',**kw))
+   marker=Mock();marker.lstat.return_value=types.SimpleNamespace(st_mode=0o100444,st_uid=0,st_nlink=1);marker.resolve.return_value=marker;marker.read_bytes.return_value=b'ODISSEU_APP_BRIDGE_V1\n'
+   pp=Mock();pp.__truediv__=Mock(return_value=marker)
+   frames=[];revoked=[];nc=[]
+   def source(pins):return {'status':'SOURCE_FENCED_AND_IMPORT_PARITY_VERIFIED_NO_AUTHORITY','source_fence_sha256':pins['source-fence-sha256'],'import_proof_sha256':pins['import-proof-sha256']}
+   def native(pins,prior):
+    nc.append(True);return {**{k:pins[k] for k in ('pokemon-db-id','platform-db-id')},'pokemon-db-basis':100+len(nc),'platform-db-basis':200+len(nc)}
+   emitter=witness.build_emitter(receipt,lambda _:b'x'*64,source,guard.observe,native,frames.append,lambda:revoked.append(True),wall=lambda:1000)
+   pid0=copy.deepcopy(projected);next(c for c in pid0['containers'] if c['Id']==ids[0])['State']['Pid']=0
+   def cycle(rows):
+    guard.begin()
+    with patch.object(physical,'collect_local_inventory',side_effect=rows) as collect:ok=emitter();guard.finish(ok);return ok,collect.call_count
+   with patch.object(physical,'read_root_claim',return_value=receipt),patch('mtls_material.verify_material',return_value=fixture['transport_material_sha256']),patch('mtls_material.verify_kernel',return_value=True),patch.object(physical,'Path',return_value=pp):
+    self.assertEqual(cycle([projected]*4),(True,4))
+    self.assertEqual(cycle([pid0,projected,projected,projected,projected]),(True,5))
+    self.assertEqual(len(frames),2);self.assertFalse(revoked)
+    self.assertEqual(cycle([pid0,pid0]),(False,2));self.assertEqual(len(frames),2);self.assertEqual(revoked,[True])
+   print('ACTUAL_LINUX_KERNEL_CONTROLLER_PID0_WITNESS_PAIR_PASS')
    wrong=copy.deepcopy(bad);wrong['networks'][0]['Containers'][ids[0]]['EndpointID']='f'*64
    self.assertFalse(co.eligible(wrong,plan,prior))
    docker('kill','--signal=STOP',ids[0])

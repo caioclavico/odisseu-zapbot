@@ -50,10 +50,11 @@ def reviewed_owner(record,normal_site):
     from runtime_incident_transition_v1 import PROTOCOL as INCIDENT
     from executor_code_transition_v1 import PROTOCOL as CODE_ONLY
     from executor_code_runtime_reconcile_v1 import PROTOCOL as RECONCILE_CODE
+    from coherent_frozen_host_upgrade_v2 import PROTOCOL as COHERENT
     from prior_restore_reconciliation_v2 import PROTOCOL as V2,signed
     from plan_contract import decode,require,matches,HEX40
     approval_raw=record['approvalEnvelope'].encode('ascii');owner=decode(decode(approval_raw)['payload'].encode('ascii'))
-    require(owner['protocol'] in (V2,V3,V4,BOOT,COLD_BOOT,V5,INCIDENT,CODE_ONLY,RECONCILE_CODE) and signed(approval_raw,owner['protocol'],normal_site)==owner and matches(HEX40,owner.get('reviewedSourceSha')),'independent-reviewed-source')
+    require(owner['protocol'] in (V2,V3,V4,BOOT,COLD_BOOT,V5,INCIDENT,CODE_ONLY,RECONCILE_CODE,COHERENT) and signed(approval_raw,owner['protocol'],normal_site)==owner and matches(HEX40,owner.get('reviewedSourceSha')),'independent-reviewed-source')
     return owner
 def main():
     need(sys.flags.isolated and sys.dont_write_bytecode and len(sys.argv)==2 and sys.argv[1] in ('root','transport') and pathlib.Path(__file__).resolve()==CODE/'independent_recovery_entry_v1.py')
@@ -95,6 +96,9 @@ def main():
     bk=load_der_private_key(read0(NORMAL/'identity'/'baseline-signing.der',0,0o600,256),None);need(isinstance(bk,Ed25519PrivateKey))
     der=bk.public_key().public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo);bp=base64.b64encode(der).decode('ascii');bpin=sha(der)
     parent=parent_chain(NORMAL,NORMAL,normal_site,normal_root,full=False,installed_manifest=nm,baseline_public=bp,baseline_pin=bpin)
+    if not changed and np.get('recoveryProtocol')=='coherent-frozen-host-upgrade-v2':
+        from coherent_frozen_resume_guard_v2 import require_resumed
+        require_resumed(NORMAL,np,normal_site,normal_root,p)
     if not changed and np.get('recoveryProtocol')=='runtime-incident-v1':
         from runtime_incident_resume_guard_v1 import require_resumed
         require_resumed(NORMAL,np,normal_site,normal_root,p)

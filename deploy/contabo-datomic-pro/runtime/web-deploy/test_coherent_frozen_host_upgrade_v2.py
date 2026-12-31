@@ -5,6 +5,7 @@ runtime=pathlib.Path(__file__).resolve().parent.parent
 sys.path.append(str(runtime))
 try:
  import coherent_frozen_host_upgrade_v2 as g
+ from topology_guard_wiring import wire_templates,OLD_TOPOLOGY_SHA,DEPLOYED_WITNESS_SHA
 finally:
  sys.path.remove(str(runtime))
 from plan_contract import canonical,sha,Refused
@@ -12,7 +13,6 @@ from phase_journal import Journal
 from candidate_builder import exclusive
 from test_prior_restore_reconciliation_v2 import envelope,verify,H
 from test_lifecycle_v2 import live
-from topology_guard_wiring import wire_templates,OLD_TOPOLOGY_SHA,DEPLOYED_WITNESS_SHA
 SYNTHETIC=b"""HASHES={}
 def run():
     require_code()
@@ -51,11 +51,12 @@ class FrozenUpgrade(unittest.TestCase):
     self.review,self.nt=g.plan(oldcode,self.ot,self.reviewed)
     old=live()['identity'];self.new={**old,'claimSha256':H('e'),'enrollmentSha256':H('f')}
     self.failed={'ticket':'1'*48,'planSha256':H('7'),'state':'failed-preserved','phase':'candidate_readmitted','reason':'manual-reconciliation-required'}
-    with self.j.lock():self.j._write('active.json',self.failed,True)
-    self.ev={'protocol':g.EVIDENCE,'kind':'root-exact-frozen-prior-no-release','profileSha256':H('1'),'parentRootReceiptSha256':H('2'),'parentActivationCompleteSha256':H('3'),'independentCodeManifestSha256':H('8'),'failedReleaseSha256':sha(canonical(self.failed)),'failedPlanSha256':H('7'),'previousIdentity':old,'frozenIdentity':self.new,'hostBootSha256':H('4'),'observedAt':100,'releaseAuthority':False,**{k:True for k in g.FLAGS}}
+    self.candidate={'stage':'proved','releaseAuthority':False}
+    with self.j.lock():self.j._write('active.json',self.failed,True);self.j._write('candidate-pipeline-active.json',self.candidate,True)
+    self.ev={'protocol':g.EVIDENCE,'kind':'root-exact-frozen-prior-no-release','profileSha256':H('1'),'parentRootReceiptSha256':H('2'),'parentActivationCompleteSha256':H('3'),'independentCodeManifestSha256':H('8'),'storageContinuitySha256':H('a'),'failedReleaseTicket':self.failed['ticket'],'candidateProofSha256':sha(canonical(self.candidate)),'failedReleaseSha256':sha(canonical(self.failed)),'failedPlanSha256':H('7'),'previousIdentity':old,'frozenIdentity':self.new,'hostBootSha256':H('4'),'checkpointFloor':live()['checkpoint'],'observedAt':100,'releaseAuthority':False,**{k:True for k in g.FLAGS}}
     exclusive(self.ij.path/'epoch-anchor.json',canonical({'profileSha256':H('1'),'parentRootReceiptSha256':H('2'),'activationCompleteSha256':H('3'),'codeManifestSha256':H('8'),'previousProfileSha256':H('9'),'releaseAuthority':False}))
     self.e= envelope(self.signer,g.EVIDENCE,self.ev);self.req={k:self.ev[k] for k in g.PINS}
-    self.req.update(protocol=g.PROTOCOL,action='install-reviewed-coherent-host-code-frozen-only',ticket=self.ticket,frozenEvidenceSha256=sha(self.e),oldHostCodeManifestSha256=sha(canonical(self.review['oldCode'])),newHostCodeManifestSha256=sha(canonical(self.review['newCode'])),oldTemplateSha256=sha(canonical(self.review['oldTemplates'])),newTemplateSha256=sha(canonical(self.review['newTemplates'])),reviewedSourceSha='a'*40,reviewedBuilderTreeSha='b'*40,approvedAt=120,expiresAt=1800,releaseAuthority=False)
+    self.req.update(protocol=g.PROTOCOL,action='install-reviewed-coherent-host-code-frozen-only',ticket=self.ticket,frozenEvidenceSha256=sha(self.e),oldHostCodeManifestSha256=sha(canonical(self.review['oldCode'])),newHostCodeManifestSha256=sha(canonical(self.review['newCode'])),oldTemplateSha256=sha(canonical(self.review['oldTemplates'])),newTemplateSha256=sha(canonical(self.review['newTemplates'])),oldNormalCodeManifestSha256=H('a'),newNormalCodeManifestSha256=H('b'),newIndependentCodeManifestSha256=H('c'),oldBaselineSha256=H('d'),oldBuilderTreeSha='c'*40,unchangedKeysSha256=H('e'),reviewedSourceSha='a'*40,reviewedBuilderTreeSha='b'*40,approvedAt=120,expiresAt=1800,releaseAuthority=False)
     self.frozen={**{k:True for k in g.FLAGS},'identity':self.new,'hostBootSha256':H('4'),'releaseAuthority':False}
  def invoke(self,probe=None,request=None,reviewed=None,provenance=None,clock=lambda:150):
     with self.j.lock(),self.ij.lock():
