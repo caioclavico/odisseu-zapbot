@@ -179,6 +179,38 @@ class ReconcileCodeArchive(unittest.TestCase):
     self.assertEqual(gen['kind'],'root-coherent-frozen-repair-genesis-v1' if self.repair_mode else 'root-coherent-frozen-host-genesis-v2');self.assertEqual(gen['current'],fresh);self.assertEqual(gen['failedReleaseSha256'],sha(canonical(failed)))
     # Future genuine normal release may follow the new authenticated prior.
     g=gg;rr=crr;nb=cnb
+    if self.repair_mode:
+        # A code-only repair correction may follow the actually authenticated
+        # and resumed coherent repair epoch without changing any holder.
+        import executor_code_transition_v1 as post
+        from executor_code_activation_v1 import activate as post_activate
+        from executor_code_resume_guard_v1 import require_resumed as post_resumed
+        oldj=Journal(x.base/"journal",uid)
+        oldij=open_epoch(self.ibase,gg["profileSha256"],sha(crr),sha(cim),uid=uid,previous=sha(old_profile),activation=sha(cdone))
+        pc=x.home/"post-repair-code";pc.mkdir(mode=0o755);pm=x.make_manifest(pc,b"post repair normal")
+        pi=x.home/"post-repair-icode";pi.mkdir(mode=0o755);pim=ibundle(pi,b"post repair independent")
+        pp={**{k:v for k,v in cnp.items() if k!="frozenEvidenceSha256"},"recoveryProtocol":"executor-code-v1","parentRootReceiptSha256":sha(crr),"parentActivationCompleteSha256":sha(cdone),"normalLineageSha256":sha(b"[]"),"normalPriorReleaseReceiptSha256":sha(crr),"independentCodeManifestSha256":sha(pim),"builderTreeSha":R("9")}
+        ppr=canonical(pp);pnb=envelope(x.bk,ENROLLMENT,{**signed(cnb,ENROLLMENT,verify(x.bk)),"profileSha256":sha(ppr)})
+        req={"oldProfileSha256":gg["profileSha256"],"newProfileSha256":sha(ppr),"parentRootReceiptSha256":sha(crr),"parentActivationCompleteSha256":sha(cdone),"priorIdentity":fresh,"normalLineageSha256":sha(b"[]"),"normalPriorReleaseReceiptSha256":sha(crr),"oldNormalCodeManifestSha256":sha(cm),"newNormalCodeManifestSha256":sha(pm),"oldIndependentCodeManifestSha256":sha(cim),"newIndependentCodeManifestSha256":sha(pim),"oldBaselineSha256":sha(cnb),"newBaselineSha256":sha(pnb),"oldBuilderTreeSha":cnp["builderTreeSha"],"newBuilderTreeSha":pp["builderTreeSha"],"reviewedSourceSha":R("a"),"physicalEvidenceSha256":st,"unchangedKeysSha256":fixture.req["unchangedKeysSha256"],"releaseAuthority":False}
+        req["newEvidenceSha256"]=post.evidence_digest(req,sha(chc),sha(cev))
+        po={**req,"protocol":post.PROTOCOL,"action":"install-reviewed-executor-code","ticket":"0"*48,"approvedAt":100,"expiresAt":400};poraw=envelope(x.site,post.PROTOCOL,po)
+        proot={**req,"protocol":post.ROOT,"kind":"root-executor-code-staged-no-release","ticket":po["ticket"],"approvalSha256":sha(poraw),"claimedAt":150,"current":fresh};prr=envelope(x.root,post.ROOT,proot)
+        ps=x.base/("prior-recovery-stage-"+po["ticket"]);ps.mkdir(mode=0o700)
+        for k,vv in (("owner-approval.json",poraw),("root-receipt.json",prr),("new-profile.json",ppr),("new-host-profile.json",chc),("new-evidence.py",cev),("new-baseline.json",pnb),("old-manifest.json",cm),("new-manifest.json",pm)):exclusive(ps/k,vv)
+        with oldj.lock():
+            oldj._write("executor-code-"+po["ticket"]+"-intent.json",{"approvalSha256":sha(poraw),"claimedAt":150,"physicalEvidenceSha256":st,"releaseAuthority":False},True)
+            oldj._write("executor-code-"+po["ticket"]+"-terminal.json",{"envelope":prr.decode(),"envelopeSha256":sha(prr),"releaseAuthority":False},True)
+        pins={k:proot[k] for k in post.PINS-{"rootReceiptSha256"}};pins["rootReceiptSha256"]=sha(prr)
+        pa=envelope(x.site,post.ACK,{**pins,"protocol":post.ACK,"action":"activate-executor-code-epoch","approvedAt":200,"expiresAt":400})
+        pdone=post_activate(ps,oldj,oldij,**common(oldj,oldij,pc,pi,pa))
+        g=parent_chain(x.base,x.base,verify(x.site),verify(x.root),uid,installed_manifest=pm,baseline_public=x.bpub,baseline_pin=x.bpin)
+        self.assertEqual(g["current"],fresh);self.assertEqual(g["depth"],gg["depth"]+1);self.assertEqual(exact(x.base/"host-profile.json",uid,0o400),chc);self.assertEqual(exact(cs/"root-receipt.json",uid,0o400),crr)
+        pind=decode(exact(self.ibase/"enrollment.json",uid,0o400))
+        with self.assertRaises(FileNotFoundError):recovered_genesis_packet(x.base,pp,g["profileSha256"],verify(x.site),verify(x.root),x.bpub,x.bpin,pm,lambda:pind,uid)
+        pres=envelope(independent_site,post.RESUME,{**pins,"protocol":post.RESUME,"action":"resume-executor-code-epoch","approvalSha256":sha(poraw),"ackSha256":sha(pa),"activationCompleteSha256":sha(pdone),"approvedAt":260,"expiresAt":500})
+        exclusive(ps/"site-resume.json",pres);exclusive(ps/"resume.intent",canonical({"permissionSha256":sha(pres),"claimedAt":270,"releaseAuthority":False}));exclusive(ps/"resume.complete",canonical({"permissionSha256":sha(pres),"timers":list((*TIMERS,*[u for u in UNIT_NAMES if u.endswith(".timer")])),"releaseAuthority":False}))
+        self.assertTrue(post_resumed(x.base,pp,verify(x.site),verify(x.root),pind,uid));gen=recovered_genesis_packet(x.base,pp,g["profileSha256"],verify(x.site),verify(x.root),x.bpub,x.bpin,pm,lambda:pind,uid);self.assertEqual(gen["kind"],"root-executor-code-genesis-v1");self.assertEqual(gen["current"],fresh)
+        rr=prr;nb=pnb
     normal=NormalLineage();normal.b=x.base;normal.j=Journal(x.base/'journal',uid);normal.key=x.bk;normal.pub=x.bpub;normal.pin=x.bpin;normal.profile=g['profileSha256'];normal.anchor=g;normal.current=live();normal.current['identity']=g['current'];normal.raw=nb;normal.baseline=signed(nb,ENROLLMENT,verify(x.bk));normal.append(2);failed=normal.fail();lineage=normal.run_chain(failed);self.assertEqual(len(lineage['edges']),1);self.assertEqual(lineage['edges'][0]['previousReceiptSha256'],sha(rr));self.assertEqual(exact(x.base/'journal'/'active.json',uid,0o600),canonical(failed));self.assertEqual(exact(t/'root-receipt.json',uid,0o400),incident_root_original)
 
 class RepairCodeArchive(ReconcileCodeArchive):

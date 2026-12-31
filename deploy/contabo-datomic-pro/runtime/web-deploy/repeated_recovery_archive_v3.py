@@ -127,6 +127,11 @@ def parent_chain(base,epoch,verify_site,verify_root,uid=0,*,full=True,installed_
             require(ev==exact(archive/'admitted_host_v2.py',uid,0o400,1024*1024) and sha(host)==prevp['hostProfileSha256'] and sha(after_raw)==profile['hostProfileSha256'] and sha(ev)==prevp['evidenceSha256']==profile['evidenceSha256'] and prevp['builderTreeSha']==p['oldBuilderTreeSha'] and profile['builderTreeSha']==p['newBuilderTreeSha'] and profile['parentRootReceiptSha256']==p['parentRootReceiptSha256'] and profile['parentActivationCompleteSha256']==p['parentActivationCompleteSha256'],'repeat-archive-executor-code-same-host')
             mutable={'recoveryProtocol','parentRootReceiptSha256','parentActivationCompleteSha256','normalLineageSha256','normalPriorReleaseReceiptSha256','independentCodeManifestSha256','builderTreeSha','bootstrapEvidenceSha256','coldEvidenceSha256','incidentEvidenceSha256','ancestorEvidenceSha256','oldBaselineSeedSha256'}
             if reconciled:mutable|={'hostProfileSha256','runtimeFenceEvidenceSha256'}
+            elif prevp.get('recoveryProtocol')=='coherent-frozen-repair-v1':
+                # The exact preceding signed frozen proof remains in the
+                # archived repair profile, never in the new code-only profile.
+                require('frozenEvidenceSha256' not in profile and matches(HEX64,prevp.get('frozenEvidenceSha256')),'repeat-archive-code-after-coherent')
+                mutable.add('frozenEvidenceSha256')
             require(set(prevp)-mutable==set(profile)-mutable and all(prevp[k]==profile[k] for k in prevp if k not in mutable) and sha(exact(archive/'code'/'manifest.json',uid,0o444))==p['oldNormalCodeManifestSha256'] and sha(exact(stage/'old-independent'/'code'/'manifest.json',uid,0o444))==p['oldIndependentCodeManifestSha256'] and (reconcile_code if reconciled else code_contract).evidence_digest(p,sha(after_raw),sha(ev))==p['newEvidenceSha256'],'repeat-archive-executor-code-evidence')
             from github_node_pack_v2 import verify_enrollment
             require(baseline_public is not None and baseline_pin is not None,'repeat-archive-executor-code-baseline-key')
