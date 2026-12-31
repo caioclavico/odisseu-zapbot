@@ -709,7 +709,7 @@ def verify_local_preflight(plan, phase, *, prior_continuity=None, absolute_deadl
                                                       for n in c["NetworkSettings"]["Networks"].values())}
                                   for c in snapshot["containers"] if not holders_only or c["Id"] in {x["id"] for x in plan["roles"].values()}), key=lambda x: x["id"]))
         from mtls_material import verify_material, verify_kernel
-        from coherent_topology_observation import capture,eligible
+        from coherent_topology_observation import capture,eligible,mismatch_categories
         coherent=phase=="active" and _app(plan) and callable(coherent_record)
         def observation():
             # Verify transport material independently of Docker inventory,
@@ -752,7 +752,12 @@ def verify_local_preflight(plan, phase, *, prior_continuity=None, absolute_deadl
             witness=continuity(second_snapshot)
             budget();need(first==second and first_digest==witness and read_root_claim()==receipt)
             if coherent:
-                need(proof_first==proof_second and (not exact_coherent or proof_second==coherent_prior))
+                if proof_first!=proof_second:
+                    print("TOPOLOGY_COHERENCE_PAIR_MISMATCH",mismatch_categories(proof_first,proof_second),flush=True)
+                    raise TopologyRefused("topology-coherence-pair-mismatch")
+                if exact_coherent and proof_second!=coherent_prior:
+                    print("TOPOLOGY_COHERENCE_PRIOR_MISMATCH",mismatch_categories(proof_second,coherent_prior),flush=True)
+                    raise TopologyRefused("topology-coherence-prior-mismatch")
                 coherent_record(proof_second)
             return dict(first,observed_twice=True,continuity_sha256=witness,holder_continuity_sha256=continuity(second_snapshot,True))
         # A single controlled reread only when the incomplete Docker network

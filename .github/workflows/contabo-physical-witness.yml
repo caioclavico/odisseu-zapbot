@@ -108,4 +108,5 @@ jobs:
           cd deploy/contabo-datomic-pro/runtime
           sudo env CI=true ODISSEU_COHERENT_DOCKER_FIXTURE=1 /usr/bin/python3 -B -m unittest -v test_coherent_linux_docker 2>&1 | tee /tmp/odisseu-ci-coherent-docker.log
           grep -Fq 'ACTUAL_DOCKER_EIGHT_KERNEL_INCARNATIONS_AND_RESTART_REFUSAL_PASS' /tmp/odisseu-ci-coherent-docker.log
+          grep -Fq 'ACTUAL_DOCKER_KEYED_COLLECTION_ORDER_AND_DRIFT_PASS' /tmp/odisseu-ci-coherent-docker.log
           grep -Fq 'ACTUAL_LINUX_KERNEL_CONTROLLER_PID0_WITNESS_PAIR_PASS' /tmp/odisseu-ci-coherent-docker.log

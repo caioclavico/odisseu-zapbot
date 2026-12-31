@@ -32,14 +32,21 @@ COHERENT_HOST_CODE={
     "holder_kernel_continuity.py":"17e4ae2c73f99d0212a1982f1cf85d424935750bc0913b8fe76396bfb129fc26",
     "coherent_topology_observation.py":"b452ac1bf40fbc00ed67a1306504726a7eefb3f19adb15b6ff06874d5f0da4b6",
 }
+# Retained exact historical coherent v1 for verification of already sealed
+# receipts; new installations must use the current reviewed four-file map.
+COHERENT_HOST_CODE_V1=dict(COHERENT_HOST_CODE)
+COHERENT_HOST_CODE=dict(COHERENT_HOST_CODE_V1,**{
+    "physical_topology.py":"e007cd14496a5ab7437f65eca1a44770ee43fae3f4016e355aebf7e2952551c2",
+    "coherent_topology_observation.py":"24bc66275e83355e74249452dc2e090bc08244555f619d67c3ca351ed5ed9fda",
+})
 def valid_host_code(code):
     if type(code) is not dict or not all(matches(HEX64,v) for v in code.values()):return False
-    if set(code)==set(HOST_CODE):return code["physical_topology.py"] not in (GUARDED_TOPOLOGY_SHA,COHERENT_HOST_CODE["physical_topology.py"])
+    if set(code)==set(HOST_CODE):return code["physical_topology.py"] not in (GUARDED_TOPOLOGY_SHA,COHERENT_HOST_CODE["physical_topology.py"],COHERENT_HOST_CODE_V1["physical_topology.py"])
     if set(code)==set(HOST_CODE)|{GUARD_MODULE}:
         return (code["physical_topology.py"]==GUARDED_TOPOLOGY_SHA and code[GUARD_MODULE]==GUARD_SHA
                 and code["witness_emission.py"]==DEPLOYED_WITNESS_19S_SHA)
     return (set(code)==set(HOST_CODE)|set(COHERENT_HOST_CODE) and
-            all(code[n]==v for n,v in COHERENT_HOST_CODE.items()) and code["witness_emission.py"]==DEPLOYED_WITNESS_19S_SHA)
+            any(all(code[n]==v for n,v in version.items()) for version in (COHERENT_HOST_CODE,COHERENT_HOST_CODE_V1)) and code["witness_emission.py"]==DEPLOYED_WITNESS_19S_SHA)
 
 def code_bytes(path,digest,limit=1024*1024):
     st=path.lstat();require(path.resolve()==path and stat.S_ISREG(st.st_mode) and st.st_uid==0 and st.st_nlink==1 and

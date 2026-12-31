@@ -8,22 +8,39 @@ class ActualDocker(unittest.TestCase):
  def test_real_eight_holder_kernel_continuity(self):
   self.assertEqual(os.uname().sysname,'Linux');self.assertEqual(os.geteuid(),0)
   self.assertEqual(os.environ.get('CI'),'true')
-  tag='odisseu-coherence-'+uuid.uuid4().hex;ids=[];net=None
+  tag='odisseu-coherence-'+uuid.uuid4().hex;ids=[];nets=[];vols=[]
   def docker(*args):
    return subprocess.check_output(['/usr/bin/docker',*args],stderr=subprocess.STDOUT,timeout=45)
   def inspect(cid):return json.loads(docker('inspect',cid))[0]
   try:
    image=json.loads(docker('image','inspect','busybox:1.36.1'))[0]['Id']
-   net=docker('network','create','--internal','--label','odisseu.test='+tag,tag).decode().strip()
+   nets=[docker('network','create','--internal','--label','odisseu.test='+tag,tag+'-'+str(i)).decode().strip() for i in range(2)]
+   vols=[docker('volume','create','--label','odisseu.test='+tag,tag+'-v'+str(i)).decode().strip() for i in range(2)]
    roles=('node','writer','writer-tunnel','peer','peer-tunnel','native-reader','postgres','transactor')
    for role in roles:
-    cid=docker('run','-d','--name',tag+'-'+role,'--label','odisseu.test='+tag,'--network',net,'--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--user','1000:1000',image,'sleep','240').decode().strip()
+    cid=docker('run','-d','--name',tag+'-'+role,'--label','odisseu.test='+tag,'--network',nets[0],'--mount','type=volume,source='+vols[0]+',target=/fixture-a,readonly','--mount','type=volume,source='+vols[1]+',target=/fixture-b,readonly','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--user','1000:1000',image,'sleep','240').decode().strip()
     ids.append(cid)
    plan={'roles':{role:{'id':cid} for role,cid in zip(roles,ids)}}
    def sample():
-    return {'host_id':tag,'host_boot_id':pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip(),'docker_root':'/var/lib/docker','containers':[inspect(cid) for cid in ids],'networks':json.loads(docker('network','inspect',net)),'volumes':[]}
+    return {'host_id':tag,'host_boot_id':pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip(),'docker_root':'/var/lib/docker','containers':[inspect(cid) for cid in ids],'networks':json.loads(docker('network','inspect',*nets)),'volumes':json.loads(docker('volume','inspect',*vols))}
    good=sample();prior=co.capture(good,plan)
    self.assertEqual(len(prior['kernel']),8)
+   # Real daemon metadata, multiple mounts/networks/volumes. Repeated
+   # independent inspect + deterministic reversal exercises ordering
+   # without changing a single row or trusting a fabricated process.
+   for i in range(3):
+    actual=sample()
+    self.assertTrue(all(len(row['Mounts'])>=2 for row in actual['containers']))
+    actual['networks'].reverse();actual['volumes'].reverse();actual['containers'].reverse()
+    for row in actual['containers']:row['Mounts'].reverse()
+    self.assertEqual(co.capture(actual,plan),prior)
+   for mutate,label in (
+    (lambda x:x['volumes'][0].update(Driver='other'),'inventory-volumes'),
+    (lambda x:x['networks'][0].update(Internal=False),'inventory-networks'),
+    (lambda x:x['containers'][0]['Mounts'][0].update(RW=True),'static-Mounts')):
+    changed=copy.deepcopy(good);mutate(changed);proof=co.capture(changed,plan)
+    self.assertIn(label,co.mismatch_categories(prior,proof));self.assertNotEqual(prior,proof)
+   print('ACTUAL_DOCKER_KEYED_COLLECTION_ORDER_AND_DRIFT_PASS')
    # Real unchanged Docker and procfs state. Inject only contradictory
    # container State response to emulate inconsistent concurrent API views.
    bad=copy.deepcopy(good);bad['containers'][0]['State'].update(Running=False,Status='exited',Pid=0)
@@ -70,7 +87,9 @@ class ActualDocker(unittest.TestCase):
     guard.begin()
     with patch.object(physical,'collect_local_inventory',side_effect=rows) as collect:ok=emitter();guard.finish(ok);return ok,collect.call_count
    with patch.object(physical,'read_root_claim',return_value=receipt),patch('mtls_material.verify_material',return_value=fixture['transport_material_sha256']),patch('mtls_material.verify_kernel',return_value=True),patch.object(physical,'Path',return_value=pp):
-    self.assertEqual(cycle([projected]*4),(True,4))
+    flipped=copy.deepcopy(projected);flipped['networks'].reverse();flipped['volumes'].reverse();flipped['containers'].reverse()
+    for row in flipped['containers']:row['Mounts'].reverse()
+    self.assertEqual(cycle([projected,flipped,projected,flipped]),(True,4))
     self.assertEqual(cycle([pid0,projected,projected,projected,projected]),(True,5))
     self.assertEqual(len(frames),2);self.assertFalse(revoked)
     self.assertEqual(cycle([pid0,pid0]),(False,2));self.assertEqual(len(frames),2);self.assertEqual(revoked,[True])
@@ -93,4 +112,5 @@ class ActualDocker(unittest.TestCase):
    print('ACTUAL_DOCKER_EIGHT_KERNEL_INCARNATIONS_AND_RESTART_REFUSAL_PASS')
   finally:
    for cid in ids:subprocess.run(['/usr/bin/docker','rm','-f',cid],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30)
-   if net:subprocess.run(['/usr/bin/docker','network','rm',net],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30)
+   for net in nets:subprocess.run(['/usr/bin/docker','network','rm',net],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30)
+   for vol in vols:subprocess.run(['/usr/bin/docker','volume','rm',vol],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30)
