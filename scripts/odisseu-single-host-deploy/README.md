@@ -173,7 +173,10 @@ não busca imagens nem artefatos de produção.
 O writer JVM usa volume descartável exclusivo, dois DBs sintéticos e
 `--network none`. Apenas um Node por vez compartilha a namespace de rede
 do writer (loopback); nenhuma porta externa, credencial real, sessão de
-WhatsApp ou Chromium. O aplicativo real deve responder `/health` com
+WhatsApp ou Chromium. Volume Node **sintético** exclusivo em `/app/data`
+preserva apenas o marcador durável de manutenção e dados de laboratório,
+jamais autenticação. A troca verifica quiescência do Node e do writer;
+reabre o Node somente após a bridge estar pronta. O aplicativo real deve responder `/health` com
 WhatsApp DISABLED e `/jvm-health` com bridge Local real conectada. O guard
 dos construtores WhatsApp continua obrigatório.
 
@@ -181,7 +184,8 @@ A fixture usa os clientes HTTP públicos reais dentro de cada imagem Node:
 trainer, kit e recibo idempotente, bloqueio na plataforma, autenticação
 inválida 401, writer congelado 503. Drena/congela, remove holder anterior,
 para writer e confirma nenhum holder do volume. Faz backup do volume parado
-por mount somente leitura, restaura em clone descartável e observa Datomic
+por mount somente leitura, compara hash exato do conjunto de arquivos,
+restaura em clone descartável e observa Datomic
 nativo no clone sem transações. Reinicia mesmo JVM no volume original,
 troca para candidata e lê dados anteriores, cria novos dados sintéticos;
 rollback da imagem Node anterior deve ler ambos os conjuntos de dados.
