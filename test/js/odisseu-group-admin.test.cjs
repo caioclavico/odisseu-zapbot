@@ -559,3 +559,30 @@ t('ban retries a missing official target pair only after refreshing exact group'
   a.equal(await resolveGroupMember(m,v,target),targetLid);
   a.equal(calls,2);
 });
+
+t('refreshed legacy collection serialization works only when the native metadata method is absent',async()=>{
+  const m=mock([member('51003@c.us',true)],{resolve:async()=>[]});
+  const previous=global.window;
+  let metadata,legacyReads=0;
+  const legacy=(rows)=>({participants:{serialize(){legacyReads++;return rows;}}});
+  global.window={WWebJS:{getChat:async(id,opts)=>{a.equal(id,gid);a.deepEqual(opts,{getAsModel:false});return {id:{_serialized:gid},groupMetadata:metadata};}},
+    require(name){if(name==='WAWebGroupQueryJob')return {queryAndUpdateGroupMetadataById:async({id})=>a.equal(id,gid)};throw Error('unexpected module');}};
+  try{
+    m.client.pupPage={evaluate:async(fn,...args)=>fn(...args)};
+    metadata=legacy([member(phone,true)]);a.equal((await inspectGroupAdmin(m)).actor,'admin');
+    metadata=legacy([member(phone,false)]);a.equal((await inspectGroupAdmin(m)).actor,'not-admin');
+    metadata=legacy([member(phone,true),member(phone,false)]);a.equal((await inspectGroupAdmin(m)).actor,'unavailable');
+    const before=legacyReads;
+    metadata={...legacy([member(phone,true)]),serialize:()=>({participants:[member(phone,false)]})};
+    a.equal((await inspectGroupAdmin(m)).actor,'not-admin');
+    metadata={...legacy([member(phone,true)]),serialize:()=>({participants:[member(phone,true),member(phone,false)]})};
+    a.equal((await inspectGroupAdmin(m)).actor,'unavailable');
+    metadata={...legacy([member(phone,true)]),serialize:()=>({participants:null})};
+    a.equal((await inspectGroupAdmin(m)).actor,'unavailable');
+    metadata={...legacy([member(phone,true)]),serialize:()=>{throw Error('native unavailable');}};
+    a.equal((await inspectGroupAdmin(m)).actor,'unavailable');
+    metadata={...legacy([member(phone,true)]),serialize:null};
+    a.equal((await inspectGroupAdmin(m)).actor,'unavailable');
+    a.equal(legacyReads,before,'never reopen native negative, ambiguous or invalid data with alternate serialization');
+  }finally{if(previous===undefined)delete global.window;else global.window=previous;}
+});
