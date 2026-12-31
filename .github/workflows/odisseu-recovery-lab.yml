@@ -1,0 +1,48 @@
+name: Odisseu recovery lab (isolated CI only)
+on:
+  push:
+    branches: [fix/odisseu-local-prior-recovery-lab-v1]
+permissions:
+  contents: read
+jobs:
+  recovery-systemd-docker:
+    if: github.repository == 'caioclavico/odisseu-zapbot' && github.repository_id == '1317446134' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify CI-only scope and public reviewed source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import subprocess
+          names=subprocess.check_output(['git','diff','--name-only','HEAD^1','HEAD']).decode().splitlines()
+          assert names and all(n.startswith('scripts/odisseu-recovery/') or n=='.github/workflows/odisseu-recovery-lab.yml' for n in names)
+          assert 'scripts/odisseu-recovery/exact_prior_adapter.py' not in names
+          assert 'scripts/odisseu-recovery/trusted_c527_public_manifest.json' not in names
+          PY
+          git cat-file -e 56405f9ac4cc6f978f114e74b7c83ef4785b8859^{commit}
+          mkdir -p "$RUNNER_TEMP/reviewed-js"
+          git archive 56405f9ac4cc6f978f114e74b7c83ef4785b8859 src/js | tar -x -C "$RUNNER_TEMP/reviewed-js"
+          test "$(sha256sum "$RUNNER_TEMP/reviewed-js/src/js/runtime/contabo-supervised-node.cjs" | cut -d' ' -f1)" = d2c1c4d4819758fa5e9d6aa16df0ca78806b826cadf3d6e001b3b063888151e5
+          test "$(sha256sum "$RUNNER_TEMP/reviewed-js/src/js/adapters/http/platform-jvm-client.cjs" | cut -d' ' -f1)" = 01da356e2b3c68fdaddbd594cdbc698e4405112317f68e1d1518cdf076f0656d
+      - name: Run durable transaction and timing tests under actual Linux systemd
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(cat /proc/1/comm)" = systemd
+          sudo systemd-run --wait --pipe --collect --property="WorkingDirectory=$GITHUB_WORKSPACE/scripts/odisseu-recovery" --property=NoNewPrivileges=yes /usr/bin/python3 -B -m unittest -v test_journal.py test_recovery.py test_recovery_transaction.py test_safe_process.py
+          sudo systemd-run --wait --pipe --collect --property="WorkingDirectory=$GITHUB_WORKSPACE/scripts/odisseu-recovery" --property=NoNewPrivileges=yes --setenv=ODISSEU_EXACT_CORRECTED_SUPERVISOR="$RUNNER_TEMP/reviewed-js/src/js/runtime/contabo-supervised-node.cjs" --setenv=ODISSEU_PLATFORM_CLIENT="$RUNNER_TEMP/reviewed-js/src/js/adapters/http/platform-jvm-client.cjs" /usr/bin/env node --test hydration.test.cjs hydration-entry.test.cjs witness-timing.test.cjs
+      - name: Build disposable lab image (no publish)
+        run: docker build -t odisseu-recovery-lab:local scripts/odisseu-recovery/lab
+      - name: Actual Docker HTTP writer lock recovery under systemd
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo systemd-run --wait --pipe --collect --property="WorkingDirectory=$GITHUB_WORKSPACE/scripts/odisseu-recovery" --property=NoNewPrivileges=yes --setenv=ODISSEU_EXACT_PLATFORM_JS="$RUNNER_TEMP/reviewed-js/src/js" /usr/bin/python3 -B lab/real_prior_fixture.py | tee "$RUNNER_TEMP/recovery-docker.log"
+          grep -Fq ACTUAL_DOCKER_SEQUENTIAL_HTTP_SINGLE_WRITER_AND_PRESERVED_ATTEMPT_PASS "$RUNNER_TEMP/recovery-docker.log"
+          grep -Fq ACTUAL_DOCKER_FAILED_HYDRATION_NO_MARKER_OR_READY_PASS "$RUNNER_TEMP/recovery-docker.log"
