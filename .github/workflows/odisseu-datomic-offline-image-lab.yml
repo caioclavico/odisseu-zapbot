@@ -1,0 +1,29 @@
+name: Odisseu actual images with disposable Datomic Local
+on:
+  push:
+    branches: [test/odisseu-datomic-offline-image-lab-v1]
+permissions:
+  contents: read
+jobs:
+  datomic-local-image-lab:
+    if: github.ref == 'refs/heads/test/odisseu-datomic-offline-image-lab-v1' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch exact public source revisions only
+        run: git fetch --no-tags --depth=1 origin 56405f9ac4cc6f978f114e74b7c83ef4785b8859 e444b9dcf67d02deab16387afcf1995391c7cb90
+      - name: Install lab verification dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-cryptography
+      - name: Static fixture-only entrypoint validation
+        run: |
+          python3 -m py_compile scripts/odisseu-single-host-deploy/datomic_application_lab.py
+          node --check scripts/odisseu-single-host-deploy/datomic_client_lab.cjs
+      - name: Actual app images and real Datomic Local bridge, isolated backup and rollback
+        env:
+          ODISSEU_DATOMIC_LAB_ONLY: "1"
+        run: /usr/bin/python3 -B scripts/odisseu-single-host-deploy/datomic_application_lab.py

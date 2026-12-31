@@ -158,3 +158,39 @@ publica imagens, nem conecta ao VPS, nem usa credenciais de produção.
   prova WhatsApp real. O segundo não testa DB/WhatsApp real. A homologação
   combinada de Odisseu + Datomic em rede descartável continua necessária
   antes de trocar qualquer imagem de produção.
+
+## Homologação combinada: aplicativo real e Datomic Local descartável
+
+Workflow separado `odisseu-datomic-offline-image-lab.yml`, exclusivamente no
+branch `test/odisseu-datomic-offline-image-lab-v1`, runner GitHub descartável
+e somente leitura do repositório. Constrói as duas imagens Node do código
+público exato (0.24.5 corrigida e 0.24.6 pública) e a imagem JVM do código
+0.24.5, com o `Dockerfile.jvm` e bridge reais, Client API Datomic Local
+1.0.301. A única alteração do Dockerfile de laboratório fixa a URL do
+instalador Clojure à versão já utilizada no CI. Não utiliza transactor Pro,
+não busca imagens nem artefatos de produção.
+
+O writer JVM usa volume descartável exclusivo, dois DBs sintéticos e
+`--network none`. Apenas um Node por vez compartilha a namespace de rede
+do writer (loopback); nenhuma porta externa, credencial real, sessão de
+WhatsApp ou Chromium. O aplicativo real deve responder `/health` com
+WhatsApp DISABLED e `/jvm-health` com bridge Local real conectada. O guard
+dos construtores WhatsApp continua obrigatório.
+
+A fixture usa os clientes HTTP públicos reais dentro de cada imagem Node:
+trainer, kit e recibo idempotente, bloqueio na plataforma, autenticação
+inválida 401, writer congelado 503. Drena/congela, remove holder anterior,
+para writer e confirma nenhum holder do volume. Faz backup do volume parado
+por mount somente leitura, restaura em clone descartável e observa Datomic
+nativo no clone sem transações. Reinicia mesmo JVM no volume original,
+troca para candidata e lê dados anteriores, cria novos dados sintéticos;
+rollback da imagem Node anterior deve ler ambos os conjuntos de dados.
+Ao final, novo clone nativo verifica bases avançadas e recibos/bloqueios
+preservados. Não sobrescreve o volume original.
+
+**Limite explícito:** o Dockerfile Pro exige a distribuição
+`.build/datomic-pro-1.0.7745/`, ausente no fonte público, e o ambiente Pro
+possui transactor, PostgreSQL, TLS e papéis separados. Não acessar material
+restrito, dados nem credenciais de produção para este lab. Um PASS de
+Datomic Local com bridge real não certifica paridade física Pro, mTLS,
+WhatsApp real, migração de schema ou deploy em produção.

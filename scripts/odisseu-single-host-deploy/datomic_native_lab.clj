@@ -1,0 +1,38 @@
+;; Read-only native queries on a disposable independent volume COPY only.
+(require '[datomic.client.api :as d])
+(require '[clojure.string :as s])
+(defn require! [x] (when-not x (throw (ex-info "fixture-native-refused" {}))))
+(defn sha [x]
+  (let [b (.digest (doto (java.security.MessageDigest/getInstance "SHA-256")
+                      (.update (.getBytes (pr-str x) "UTF-8"))))]
+    (apply str (map #(format "%02x" (bit-and % 0xff)) b))))
+(defn query [db q] (d/q {:query q :args [db]}))
+(try
+  (require! (= "1" (System/getenv "ODISSEU_DATOMIC_LAB_ONLY")))
+  (let [system (System/getenv "ODISSEU_BRIDGE_SYSTEM")
+        mode (System/getenv "ODISSEU_NATIVE_LAB_MODE")
+        _ (require! (and (re-matches #"single-host-datomic-lab-[0-9a-f]{16}" system)
+                         (#{"cutover" "final"} mode)))
+        client (d/client {:server-type :datomic-local :system system :storage-dir "/data/datomic-local"})
+        _ (require! (= #{"lab-pokemon" "lab-platform"} (set (d/list-databases client {}))))
+        pc (d/connect client {:db-name "lab-pokemon"})
+        qc (d/connect client {:db-name "lab-platform"})
+        p (d/db pc) q (d/db qc)
+        receipts (set (map first (query p '[:find ?v :where [?e :operation-receipt/id ?v]])))
+        blocks (set (query q '[:find ?cid ?flag :where [?b :platform.block/chat ?c]
+                               [?c :platform.chat/id ?cid] [?b :platform.block/bot? ?flag]]))
+        expected (if (= mode "cutover") #{"prior"} #{"prior" "candidate"})
+        wanted-receipts (set (map #(str "single-host-lab-" % "-kit") expected))
+        wanted-blocks (set (map #(vector (str "single-host-lab-" % "-platform") true) expected))
+        _ (require! (= wanted-receipts (set (filter #(s/starts-with? % "single-host-lab-") receipts))))
+        _ (require! (= wanted-blocks (set (filter #(s/starts-with? (first %) "single-host-lab-") blocks))))
+        _ (require! (not (contains? receipts "single-host-lab-denied-kit")))
+        _ (require! (= [(:t p) (:t q)] [(:t (d/db pc)) (:t (d/db qc))]))
+        ids (mapv :database-id [p q])
+        id-sha (if (every? some? ids) (sha ids) "unavailable")]
+    (println "DATOMIC_NATIVE_RESTORED_SNAPSHOT_PASS" mode (:t p) (:t q)
+             (sha [(sort wanted-receipts) (sort wanted-blocks)]) id-sha))
+  (shutdown-agents)
+  (System/exit 0)
+  (catch Throwable e (println "DATOMIC_NATIVE_RESTORED_SNAPSHOT_REFUSED" (.getSimpleName (class e)))
+         (shutdown-agents) (System/exit 2)))
