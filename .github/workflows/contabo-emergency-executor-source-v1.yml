@@ -1,0 +1,70 @@
+name: Contabo emergency executor source V1 (artifact only)
+on:
+  push:
+    branches: [fix/contabo-emergency-executor-source-v1]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  emergency-executor-source:
+    if: github.repository == 'caioclavico/odisseu-zapbot' && github.repository_id == '1317446134' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact reviewed executor source without app release
+        shell: bash
+        run: |
+          set -euo pipefail
+          source=$(git rev-parse HEAD^1)
+          test "$(git diff --name-only "$source" HEAD)" = '.github/workflows/contabo-emergency-executor-source-v1.yml'
+          git merge-base --is-ancestor 2c746b52c0d78f4a290a22b4510d59827606312b "$source"
+          test "$(sha256sum src/js/runtime/contabo-supervised-node.cjs | cut -d ' ' -f1)" = d2c1c4d4819758fa5e9d6aa16df0ca78806b826cadf3d6e001b3b063888151e5
+      - name: Full root and emergency signed transition regression
+        run: |
+          /usr/bin/python3 -c 'import cryptography' || (sudo apt-get update && sudo apt-get install -y python3-cryptography)
+          cd deploy/contabo-datomic-pro/runtime/web-deploy
+          /usr/bin/python3 -B -m unittest discover -p 'test_*.py' -q
+      - name: Actual Linux Docker emergency single COPY layer fixture
+        run: |
+          set -eo pipefail
+          cd deploy/contabo-datomic-pro/runtime/web-deploy
+          ODISSEU_ACTUAL_EMERGENCY_COPY_FIXTURE=1 /usr/bin/python3 -B -m unittest -v test_emergency_witness_image_v1 | tee "$RUNNER_TEMP/emergency-copy.log"
+          grep -Fq ACTUAL_LINUX_DOCKER_EMERGENCY_SINGLE_SUPERVISOR_COPY_LAYER_PASS "$RUNNER_TEMP/emergency-copy.log"
+      - name: Exact normal-only emergency receipt closure and real Linux root witness
+        run: |
+          set -eo pipefail
+          cd deploy/contabo-datomic-pro/runtime/web-deploy
+          /usr/bin/python3 -B -m unittest -v test_emergency_frozen_archive_v1
+          cd ../../../..
+          sudo env ODISSEU_REAL_ROOT_WITNESS_RACE=1 "$(command -v node)" --test test/js/runtime/contabo-supervised-node.test.cjs | tee "$RUNNER_TEMP/emergency-root-witness.log"
+          grep -Fq ACTUAL_ROOT_ATOMIC_WITNESS_ZERO_LINK_REPLACEMENT_PASS "$RUNNER_TEMP/emergency-root-witness.log"
+      - name: Pack immutable public executor source inventory, no release authority
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 - <<'PY'
+          from pathlib import Path
+          import hashlib,json,os,subprocess
+          def git(*args):return subprocess.check_output(['git',*args])
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          source=git('rev-parse','HEAD^1').decode().strip();prefix='deploy/contabo-datomic-pro/runtime/web-deploy';tree=git('rev-parse',source+':'+prefix).decode().strip()
+          target=Path(os.environ['RUNNER_TEMP'])/'emergency-executor';target.mkdir();(target/'source').mkdir()
+          paths={p.name:prefix+'/'+p.name for p in Path(prefix).glob('*.py') if not p.name.startswith('test_')};paths['topology_guard_wiring.py']='deploy/contabo-datomic-pro/runtime/topology_guard_wiring.py'
+          files={n:git('show',source+':'+p) for n,p in paths.items()}
+          for n,b in files.items():(target/'source'/n).write_bytes(b)
+          m={'protocol':'odisseu-contabo-emergency-executor-public-source-v1','repository':'caioclavico/odisseu-zapbot','repositoryId':1317446134,'sourceSha':source,'builderTreeSha':tree,'workflowSourceSha':os.environ['GITHUB_SHA'],'workflowSha256':sha(Path('.github/workflows/contabo-emergency-executor-source-v1.yml').read_bytes()),'runId':int(os.environ['GITHUB_RUN_ID']),'runAttempt':int(os.environ['GITHUB_RUN_ATTEMPT']),'files':{k:sha(v) for k,v in files.items()},'releaseAuthority':False}
+          (target/'manifest.json').write_bytes(json.dumps(m,sort_keys=True,separators=(',',':'),ensure_ascii=True).encode('ascii'))
+          print('source='+source,file=open(os.environ['GITHUB_ENV'],'a'))
+          PY
+      - name: Upload immutable public executor artifact (no deployment)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: contabo-emergency-executor-v1-${{ env.source }}
+          path: ${{ runner.temp }}/emergency-executor/
+          if-no-files-found: error
+          retention-days: 90
