@@ -13,8 +13,10 @@ class TopologyCycleGuard:
         self.verify=verify
         self.mono=mono
         self.previous=None
+        self.coherent_previous=None
         self.deadline=None
         self.pending=[]
+        self.coherent_pending=[]
         self.resampled=False
         self.fenced=False
 
@@ -24,6 +26,7 @@ class TopologyCycleGuard:
         # Existing *deployed* cycle budget, not a new lease or extension.
         self.deadline=self.mono()+15.5
         self.pending=[]
+        self.coherent_pending=[]
         self.resampled=False
 
     def consume_resample(self):
@@ -35,8 +38,17 @@ class TopologyCycleGuard:
     def observe(self):
         if self.fenced or self.deadline is None or len(self.pending)>=2:
             raise TopologyRefused("topology-cycle-observation-state")
+        private=[]
+        def record(proof):
+            if private:raise TopologyRefused("topology-cycle-duplicate-private-proof")
+            private.append(proof)
         result=self.verify(prior_continuity=self.previous,absolute_deadline=self.deadline,
-                           consume_resample=self.consume_resample)
+                           consume_resample=self.consume_resample,coherent_prior=self.coherent_previous,
+                           coherent_record=record)
+        if private:
+            if self.coherent_pending and private[0]["kernel"]!=self.coherent_pending[0]["kernel"]:
+                raise TopologyRefused("topology-cycle-kernel-continuity")
+            self.coherent_pending.append(private[0])
         digest=result.get("holder_continuity_sha256")
         if not sha(digest):
             raise TopologyRefused("topology-cycle-continuity")
@@ -56,5 +68,11 @@ class TopologyCycleGuard:
             raise TopologyRefused("topology-cycle-not-exact")
         else:
             self.previous=self.pending[0]
+            if self.coherent_pending:
+                if len(self.coherent_pending)!=2:
+                    self.fenced=True
+                    raise TopologyRefused("topology-cycle-kernel-pair")
+                self.coherent_previous=self.coherent_pending[1]
         self.deadline=None
         self.pending=[]
+        self.coherent_pending=[]

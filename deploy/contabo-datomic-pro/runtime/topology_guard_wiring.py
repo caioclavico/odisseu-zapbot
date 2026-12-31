@@ -79,3 +79,43 @@ def wire_templates(controller,proof,start,expected,new_topology_sha,guard_sha):
     replace_exact_literal(s,expected['prove-release.py'],sha(pr),'topology-wiring-start-proof')
     st=encode_tree(s)
     return {'controller.py':c,'prove-release.py':pr,'start-frozen.py':st}
+
+def upgrade_guarded_templates(controller,proof,start,expected,old_code,new_code):
+    """Replace only manifest pins in the already wired first-guard templates.
+    The fixed controller and existing witness callback/lease remain unchanged.
+    Both helper imports are covered by the entire independently signed host
+    manifest before any controller invocation. No filesystem/runtime actions.
+    """
+    require(set(expected)=={'controller.py','prove-release.py','start-frozen.py'} and
+        all(type(v) is str and HEX.fullmatch(v) for v in tuple(old_code.values())+tuple(new_code.values())) and
+        set(new_code)==set(old_code)|{'holder_kernel_continuity.py','coherent_topology_observation.py'} and
+        all(old_code[n]==new_code[n] for n in old_code if n not in ('physical_topology.py','topology_cycle_guard.py')) and
+        old_code['witness_emission.py']==new_code['witness_emission.py']==DEPLOYED_WITNESS_SHA and
+        all(old_code[n]!=new_code[n] for n in ('physical_topology.py','topology_cycle_guard.py')),'coherent-template-code-scope')
+    c=checked_tree(controller,expected['controller.py'])
+    h=one((n for n in c.body if assign(n,'HASHES')),'coherent-controller-manifest')
+    require(ast.literal_eval(h.value)==old_code and len(h.value.keys)==len(old_code),'coherent-controller-old-pins')
+    run=one((n for n in c.body if isinstance(n,ast.FunctionDef) and n.name=='run'),'coherent-controller-run')
+    require(sum(isinstance(n,ast.Call) and same(n.func,expr('topology_guard.begin')) for n in ast.walk(run))==1 and
+        sum(isinstance(n,ast.Call) and same(n.func,expr('topology_guard.finish')) for n in ast.walk(run))==1 and
+        sum(isinstance(n,ast.Attribute) and same(n,expr('topology_guard.observe')) for n in ast.walk(run))==1 and
+        sum(isinstance(n,ast.Call) and same(n.func,expr('w.build_emitter')) for n in ast.walk(run))==1,'coherent-controller-existing-guard')
+    h.value=expr(repr(new_code));craw=encode_tree(c)
+    p=checked_tree(proof,expected['prove-release.py'])
+    one((n for n in ast.walk(p) if isinstance(n,ast.Constant) and n.value==DEPLOYED_WITNESS_SHA),'coherent-proof-witness-pin')
+    replace_exact_literal(p,old_code['physical_topology.py'],new_code['physical_topology.py'],'coherent-proof-collector')
+    praw=encode_tree(p)
+    s=checked_tree(start,expected['start-frozen.py'])
+    hn=one((n for n in ast.walk(s) if assign(n,'expected_hashes')),'coherent-start-manifest')
+    # The historical protected start preflight pinned exactly these four
+    # host modules, independently of the full manifest enforced by the
+    # controller and enrolled host. Accept that exact inherited map (or
+    # the already-full map), never an arbitrary subset or a changed pin.
+    historical={'host_controller.py','physical_topology.py','topology_cycle_guard.py','witness_emission.py'}
+    inherited=ast.literal_eval(hn.value)
+    require(isinstance(hn.value,ast.Dict) and type(inherited) is dict and len(hn.value.keys)==len(inherited) and
+        (inherited==old_code or historical<=set(old_code) and inherited=={n:old_code[n] for n in historical}),'coherent-start-old-pins')
+    hn.value=expr(repr(new_code))
+    replace_exact_literal(s,expected['controller.py'],sha(craw),'coherent-start-controller')
+    replace_exact_literal(s,expected['prove-release.py'],sha(praw),'coherent-start-proof')
+    return {'controller.py':craw,'prove-release.py':praw,'start-frozen.py':encode_tree(s)}

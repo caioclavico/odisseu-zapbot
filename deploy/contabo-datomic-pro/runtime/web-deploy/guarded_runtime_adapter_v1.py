@@ -105,7 +105,8 @@ class FixedRuntime:
     def telemetry(self,p,previous,at):
         from root_node_controls_v2 import HostPins,exact_exec_start,TIMER,EXPORT
         S=pathlib.Path('/opt/odisseu-site-telemetry-v1');h=self.h;top=self.top
-        old={'node':top['roles']['node']['id'],'nodeImage':top['roles']['node']['image_id'],**{k:self.prior[k] for k in ('claimSha256','enrollmentSha256','topologySha256')}};new={**old,**{k:self.current[k] for k in ('claimSha256','enrollmentSha256')}}
+        exporter_identity=getattr(self,'exporter_identity',self.prior);require(all(exporter_identity[k]==self.prior[k] for k in ('images','topologySha256','version','revision','schemaSha256')),'guarded-telemetry-old-exporter-identity')
+        old={'node':top['roles']['node']['id'],'nodeImage':top['roles']['node']['image_id'],**{k:exporter_identity[k] for k in ('claimSha256','enrollmentSha256','topologySha256')}};new={**old,**{k:self.current[k] for k in ('claimSha256','enrollmentSha256')}}
         proof=module_from(self.dest/'prove-release.py',self.rr['releaseProofSha256'],'guarded_telemetry_proof');steady=module_from(self.dest/'controller.py',self.rr['controllerSha256'],'guarded_telemetry_controller')
         hp=HostPins(h.cfg['hostSha256'],new['enrollmentSha256'],new['claimSha256'],new['topologySha256'],self.dest.name,self.rr['controllerSha256'],self.rr['releaseProofSha256'],self.old_exporter,h.cfg['telemetrySchemaSha256']);ops=LinuxOps(hp,top['roles']['writer']['id'])
         def current_ready():

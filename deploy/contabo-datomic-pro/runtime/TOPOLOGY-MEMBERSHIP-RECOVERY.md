@@ -56,3 +56,37 @@ verified same-holder READY, telemetry and independent signed reconciliation.
 Do not repeat an ambiguous operation or treat the old profile as current
 after a physical readmission. No automatic deployment is authorized by this
 source change.
+
+## Enrolled runtime disagreement (second, independently corroborated class)
+
+A protected network member outside the running inspect set is not a generic
+retryable error. Classify unknown ID and enrolled wrong-network membership as
+immediate hard fences; diagnostics expose only network, category, role and
+SHA256 of the holder ID. An enrolled member on its exact expected network
+whose other Docker view says stopped is a distinct contradiction, not proof
+that the process is healthy.
+
+Only the production eight-role guarded controller with a previously accepted
+complete pair may discard such an observation. The previous pair records
+root-local private evidence in memory: exact role/ID/PID mapping, process
+birth tick, seven Linux namespace inode identities, exact full-ID Docker
+cgroup membership, mountinfo/root identity, static container digest and
+complete network/volume inventory digest. The contradictory sample must match
+the previous complete static inventory, preserve every original endpoint,
+and differ only in a stopped/PID0 runtime report with unchanged lifecycle
+timestamps and no OOM/restart/pause flag. Independent procfs continuity must
+still prove all eight original processes. No raw Docker config, procfs data,
+credentials or network identifiers leave this path.
+
+One bounded retry may discard that sample. Both fresh complete observations
+must independently pass all original topology, mTLS, kernel socket, native
+and source checks and match the prior exact physical continuity; no
+fabricated snapshot, cached witness or timer extension. The existing 15.5s
+budget and 19s witness contract remain unchanged. Genuine container stop or
+restart, unknown member, wrong endpoint/network, missing prior kernel proof,
+unreadable procfs, changed host boot, and persistent contradiction all fence.
+The mandatory isolated CI fixture uses eight real Linux Docker processes and
+proves actual procfs incarnation, then stops/restarts an exact test holder to
+prove refusal. It does not touch production. Deployment of this source
+requires a separately reviewed signed host manifest/template transition with
+both new Python helper files pinned; it is not a live patch.
