@@ -1,0 +1,26 @@
+name: Odisseu single-host deployment lab
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  single-host-lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install fixture dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-cryptography util-linux
+      - name: Verify local signed journal and real Linux isolation
+        env:
+          PYTHONPATH: deploy/contabo-datomic-pro/runtime/web-deploy
+        run: |
+          sudo env PYTHONPATH="$PWD/deploy/contabo-datomic-pro/runtime/web-deploy" /usr/bin/python3 -B -W error::ResourceWarning -m unittest discover -s scripts/odisseu-single-host-deploy -v
+      - name: Pull disposable PostgreSQL lab image
+        run: docker pull postgres:17-bookworm
+      - name: Verify actual PostgreSQL credential and network fencing
+        run: |
+          export ODISSEU_LAB_POSTGRES_IMAGE="$(docker image inspect postgres:17-bookworm --format '{{.Id}}')"
+          /usr/bin/python3 -I -B scripts/odisseu-single-host-deploy/docker_writer_fixture.py

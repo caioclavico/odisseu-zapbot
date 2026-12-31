@@ -1,0 +1,53 @@
+name: Odisseu isolated image replacement lab
+on:
+  push:
+    branches: [test/odisseu-single-host-image-lab-v1]
+permissions:
+  contents: read
+jobs:
+  isolated-image-swap:
+    if: github.ref == 'refs/heads/test/odisseu-single-host-image-lab-v1' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install lab-only test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-cryptography util-linux
+      - name: Exact signed coordinator and Linux isolation regression
+        run: sudo env PYTHONPATH="$PWD/deploy/contabo-datomic-pro/runtime/web-deploy" /usr/bin/python3 -B -W error::ResourceWarning -m unittest discover -s scripts/odisseu-single-host-deploy -v
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Actual local offline HTTP and constructor guard regression
+        run: node --test scripts/odisseu-single-host-deploy/offline_app.test.cjs
+      - name: Pull public disposable fixture bases
+        run: |
+          docker pull postgres:17-bookworm
+          docker pull node:22-bookworm-slim
+      - name: Real Docker image switch rollback and SIGKILL reconciliation (zero WhatsApp)
+        env:
+          ODISSEU_IMAGE_LAB_ONLY: "1"
+        run: /usr/bin/python3 -B scripts/odisseu-single-host-deploy/docker_application_lab.py
+  actual-public-disabled-transport:
+    if: github.ref == 'refs/heads/test/odisseu-single-host-image-lab-v1' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch exact public source revisions only
+        run: |
+          git fetch --no-tags --depth=1 origin 56405f9ac4cc6f978f114e74b7c83ef4785b8859 e444b9dcf67d02deab16387afcf1995391c7cb90
+      - name: Install fixture verification dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-cryptography
+      - name: Actual public application images sequential HTTP-only boot, no network or session
+        env:
+          ODISSEU_IMAGE_LAB_ONLY: "1"
+        run: /usr/bin/python3 -B scripts/odisseu-single-host-deploy/actual_app_smoke.py
