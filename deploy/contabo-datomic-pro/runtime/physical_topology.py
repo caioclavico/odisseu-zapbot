@@ -79,6 +79,12 @@ class NetworkRuntimeDisagreement(TopologyRefused):
     """Known enrolled network member with contradictory stopped inspect."""
     pass
 
+class RolePidDisagreement(TopologyRefused):
+    """Enrolled role reports running but PID 0; not a valid observation."""
+    def __init__(self, role):
+        super().__init__("enrolled-running-role-zero-pid")
+        self.role=role
+
 class NetworkMembershipOmission(TopologyRefused):
     # Raised only after every other topology predicate passed. No ID or
     # endpoint data in the exception; continuity digest remains root-local.
@@ -321,7 +327,21 @@ def _role(container, role, plan, networks, phase, network_names):
     # v1 native reader stays stopped. v2 permits only the credential-limited
     # persistent native observer, pinned to its exact own role and mounts.
     need(type(container["RestartCount"]) is int and container["RestartCount"] == 0)
-    need(type(state["Pid"]) is int and (state["Pid"] > 0 if running else state["Pid"] == 0))
+    pid=state["Pid"]
+    if not (type(pid) is int and (pid > 0 if running else pid == 0)):
+        # Diagnostic only: no PIDs, container identifiers or raw inspect.
+        pid_class=("zero" if type(pid) is int and pid==0 else
+                   "positive" if type(pid) is int and pid>0 else "invalid")
+        report_running=state.get("Running")
+        state_status=state.get("Status")
+        print("TOPOLOGY_ROLE_PID_REFUSAL",role,"expected-running" if running else "expected-stopped",
+              pid_class,report_running if type(report_running) is bool else "invalid",
+              state_status if state_status in ("running","exited","created","paused","restarting","dead") else "unknown",flush=True)
+        if (phase=="active" and _app(plan) and running and type(pid) is int and pid==0 and
+                report_running is True and state_status=="running" and state.get("OOMKilled") is False and
+                state.get("Restarting") is False and state.get("Paused") is False):
+            raise RolePidDisagreement(role)
+        raise TopologyRefused("physical_topology_refused")
     for field in ("StartedAt", "FinishedAt"):
         need(isinstance(state[field], str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z", state[field]))
     need(state["Running"] is running and state["OOMKilled"] is False
@@ -713,8 +733,9 @@ def verify_local_preflight(plan, phase, *, prior_continuity=None, absolute_deadl
                 if phase=="active" and plan["version"]==2:verify_kernel(snapshot,plan)
                 exc.continuity=continuity(snapshot,True)
                 raise
-            except NetworkRuntimeDisagreement as exc:
+            except (NetworkRuntimeDisagreement,RolePidDisagreement) as exc:
                 exc.roles=eligible(snapshot,plan,coherent_prior) if coherent and coherent_prior is not None else ()
+                if isinstance(exc,RolePidDisagreement) and exc.role not in exc.roles:exc.roles=()
                 raise
             if phase=="active" and plan["version"]==2:verify_kernel(snapshot,plan)
             proof=capture(snapshot,plan) if coherent else None
@@ -754,7 +775,7 @@ def verify_local_preflight(plan, phase, *, prior_continuity=None, absolute_deadl
             result=fresh_pair(prior_continuity)
             print("TOPOLOGY_EXPECTED_MEMBERSHIP_RESAMPLED_EXACT",flush=True)
             return result
-        except NetworkRuntimeDisagreement as exc:
+        except (NetworkRuntimeDisagreement,RolePidDisagreement) as exc:
             if not (coherent and exc.roles and sha(prior_continuity) and
                     absolute_deadline is not None and time.monotonic()<absolute_deadline
                     and read_root_claim()==receipt and callable(consume_resample) and consume_resample() is True):

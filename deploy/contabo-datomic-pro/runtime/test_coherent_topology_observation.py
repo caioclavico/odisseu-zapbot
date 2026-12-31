@@ -9,6 +9,9 @@ class Coherence(unittest.TestCase):
   bad=copy.deepcopy(good);node=next(x for x in bad['containers'] if x['Id']==plan['roles']['node']['id'])
   node['State'].update(Running=False,Status='exited',Pid=0)
   self.assertEqual(c.eligible(bad,plan,prior,k),('node',))
+  pidzero=copy.deepcopy(good);next(x for x in pidzero['containers'] if x['Id']==node['Id'])['State']['Pid']=0
+  self.assertEqual(c.eligible(pidzero,plan,prior,k),('node',))
+  self.assertFalse(c.eligible(pidzero,plan,prior,lambda m:{}))
   self.assertFalse(c.eligible(bad,plan,prior,lambda m:{}))
   for mutate in (
     lambda x:x['State'].update(OOMKilled=True),

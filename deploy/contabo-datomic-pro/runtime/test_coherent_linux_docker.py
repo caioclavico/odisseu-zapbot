@@ -28,6 +28,8 @@ class ActualDocker(unittest.TestCase):
    # container State response to emulate inconsistent concurrent API views.
    bad=copy.deepcopy(good);bad['containers'][0]['State'].update(Running=False,Status='exited',Pid=0)
    self.assertEqual(co.eligible(bad,plan,prior),('node',))
+   pidzero=copy.deepcopy(good);pidzero['containers'][0]['State']['Pid']=0
+   self.assertEqual(co.eligible(pidzero,plan,prior),('node',))
    self.assertEqual(co.capture(sample(),plan),prior)
    wrong=copy.deepcopy(bad);wrong['networks'][0]['Containers'][ids[0]]['EndpointID']='f'*64
    self.assertFalse(co.eligible(wrong,plan,prior))
@@ -35,7 +37,7 @@ class ActualDocker(unittest.TestCase):
    deadline=time.monotonic()+5;pid=prior['mapping']['node'][1]
    while pathlib.Path('/proc',str(pid),'stat').read_bytes().rsplit(b')',1)[1].split()[0]!=b'T':
     self.assertLess(time.monotonic(),deadline);time.sleep(.05)
-   self.assertFalse(co.eligible(bad,plan,prior))
+   self.assertFalse(co.eligible(bad,plan,prior));self.assertFalse(co.eligible(pidzero,plan,prior))
    docker('kill','--signal=CONT',ids[0])
    deadline=time.monotonic()+5
    while pathlib.Path('/proc',str(pid),'stat').read_bytes().rsplit(b')',1)[1].split()[0]==b'T':

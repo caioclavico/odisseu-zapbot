@@ -49,7 +49,9 @@ def eligible(snapshot,plan,prior,kernel=prove):
             # exact previously observed process incarnation and endpoint can
             # support a new observation. A new timestamp, PID or status has
             # never been accepted and is not a plausible snapshot omission.
-            need(actual['Running'] is False and actual['Status'] in ('exited','created') and type(actual['Pid']) is int and actual['Pid']==0)
+            need(type(actual['Pid']) is int and actual['Pid']==0 and
+                 ((actual['Running'] is False and actual['Status'] in ('exited','created')) or
+                  (actual['Running'] is True and actual['Status']=='running')))
             need(actual['StartedAt']==old['StartedAt'] and actual['FinishedAt']==old['FinishedAt'])
             contradictions.append(role)
         need(contradictions and kernel(prior['mapping'])==prior['kernel'])
