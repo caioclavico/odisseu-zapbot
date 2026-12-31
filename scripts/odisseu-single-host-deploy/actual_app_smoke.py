@@ -38,7 +38,7 @@ def smoke():
    # Exactly one container in this smoke at a time. No session mount and
    # network=none; scratch data only, no real credentials or published ports.
    call('run','-d','--pull','never','--name',name,'--label',label+'='+ident,'--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--tmpfs','/tmp:rw,noexec,nosuid,size=64m,uid=1000,gid=1000','--tmpfs','/app/data:rw,noexec,nosuid,size=16m,uid=1000,gid=1000','--mount','type=bind,source='+str(guard)+',target=/fixture/no-whatsapp.cjs,readonly','-e','WHATSAPP_TRANSPORT=disabled','-e','APP_ENV=staging','-e','POKEMON_RAID_AUTO_TICK=false','-e','NODE_OPTIONS=--require=/fixture/no-whatsapp.cjs',tag)
-   row=inspect('container',name);require(row['Image']==im['Id'] and row['HostConfig']['NetworkMode']=='none' and not row['HostConfig']['PortBindings'] and row['HostConfig']['ReadonlyRootfs'] and not row['HostConfig']['Privileged'],'actual-offline-isolation')
+   row=inspect('container',name);require(row['Image']==im['Id'] and row['HostConfig']['NetworkMode']=='none' and not row['HostConfig']['PortBindings'] and row['HostConfig']['ReadonlyRootfs'] and not row['HostConfig']['Privileged'] and row['HostConfig']['PidMode'] in ('','private'),'actual-offline-isolation')
    require(all((m['Type']=='bind' and m['Destination']=='/fixture/no-whatsapp.cjs' and not m['RW']) or (m['Type']=='tmpfs' and m['Destination'] in ('/tmp','/app/data')) for m in row['Mounts']),'actual-no-session-mount')
    deadline=time.monotonic()+180
    health=None
@@ -54,9 +54,14 @@ def smoke():
    # stdout only contains fixed expected guard marker checks, not raw app logs.
    require(health and health.get('status')=='ok' and health.get('whatsapp')=='DISABLED' and health.get('chromium') is False,'actual-disabled-health')
    require(b'OFFLINE_SMOKE_CONSTRUCTOR_GUARD_ARMED' in logs and b'OFFLINE_SMOKE_WHATSAPP_IMPORT_GUARDED' in logs and b'OFFLINE_SMOKE_WHATSAPP_CONSTRUCTOR_REFUSED' not in logs,'actual-wa-constructor-not-used')
-   top=call('top',name,'-eo','comm').stdout.decode().splitlines()
-   require(all(not re.search('chrom(e|ium)|puppeteer',x,re.I) for x in top),'actual-no-chromium-process')
-   require(call('exec',name,'node','-p',"require('./package.json').version").stdout.decode().strip()==version,'actual-version')
+   # Inspect the actual container PID namespace, never host ps syntax.
+   # Only a disappearing PID is ignored; any other read failure refuses.
+   proc="const fs=require('node:fs');let node=0,browser=0,count=0;for(const p of fs.readdirSync('/proc')){if(!/^[0-9]+$/.test(p))continue;try{const n=fs.readFileSync('/proc/'+p+'/comm','utf8').trim();count++;if(n==='node')node++;if(/chrom(e|ium)|puppeteer/i.test(n))browser++;}catch(e){if(e.code!=='ENOENT'&&e.code!=='ESRCH')throw e;}}console.log(JSON.stringify({node,browser,count}));"
+   lines=call('exec',name,'node','-e',proc).stdout.decode().splitlines()
+   require(lines[0]=='OFFLINE_SMOKE_CONSTRUCTOR_GUARD_ARMED','actual-proc-guard')
+   inventory=json.loads(lines[-1]);require(set(inventory)=={'node','browser','count'} and inventory['node']>=1 and inventory['browser']==0 and inventory['count']>=1,'actual-no-chromium-process')
+   lines=call('exec',name,'node','-p',"require('./package.json').version").stdout.decode().splitlines()
+   require(lines==['OFFLINE_SMOKE_CONSTRUCTOR_GUARD_ARMED',version],'actual-version')
    print('ACTUAL_PUBLIC_SOURCE_DISABLED_TRANSPORT_PASS',version,source,im['Id'],flush=True)
   finally:
    row=inspect('container',name)

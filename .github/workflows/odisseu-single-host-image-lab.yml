@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   isolated-image-swap:
-    if: github.ref == 'refs/heads/test/odisseu-single-host-image-lab-v1' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/test/odisseu-single-host-image-lab-v1' && github.event_name == 'push' && github.event.head_commit.message != 'CI-only: smoke process inventory'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -33,7 +33,7 @@ jobs:
           ODISSEU_IMAGE_LAB_ONLY: "1"
         run: /usr/bin/python3 -B scripts/odisseu-single-host-deploy/docker_application_lab.py
   actual-public-disabled-transport:
-    if: github.ref == 'refs/heads/test/odisseu-single-host-image-lab-v1' && github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000'
+    if: github.ref == 'refs/heads/test/odisseu-single-host-image-lab-v1' && github.event_name == 'push' && (github.event.before == '0000000000000000000000000000000000000000' || github.event.head_commit.message == 'CI-only: smoke process inventory')
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
