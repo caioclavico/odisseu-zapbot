@@ -22,6 +22,56 @@ function readRoot(path, max) {
     return b.subarray(0, s.size);
   } finally { fs.closeSync(fd); }
 }
+// The controller publishes frame.edn by atomic rename of an immutable file.
+// An already-open replaced inode can legitimately have zero links. Never use
+// its bytes; only a distinct, currently linked immutable frame can be retried.
+// All non-witness readers retain the original strict single-link policy.
+function readWitness(path, max = 8192) {
+  function immutable(s) {
+    return s.isFile() && s.uid === 0 && (s.mode & 0o7777) === 0o444 && s.size > 0 && s.size <= max;
+  }
+  function same(a, b) { return a.dev === b.dev && a.ino === b.ino; }
+  let replaced = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    // ENOENT on a replacement retry must be a permanent refusal, even before
+    // first admission; never treat an observed lost frame as startup waiting.
+    try { need(fs.realpathSync(path) === path); }
+    catch (e) { if (replaced) need(false); throw e; }
+    let fd;
+    try { fd = fs.openSync(path, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); }
+    catch (e) { if (e.code === 'ENOENT' || replaced) need(false); throw e; }
+    try {
+      const before = fs.fstatSync(fd);
+      need(immutable(before));
+      if (replaced) need(!same(before, replaced) && before.nlink === 1);
+      else need(before.nlink === 0 || before.nlink === 1);
+      let bytes = null;
+      if (before.nlink === 1) {
+        bytes = Buffer.alloc(before.size + 1);
+        need(fs.readSync(fd, bytes, 0, bytes.length, 0) === before.size);
+      }
+      const after = fs.fstatSync(fd);
+      need(immutable(after) && same(before, after) && before.size === after.size && before.mtimeMs === after.mtimeMs);
+      const current = fs.lstatSync(path);
+      need(immutable(current) && current.nlink === 1);
+      if (before.nlink === 1 && after.nlink === 1 && same(after, current)) {
+        need(current.size === after.size && current.mtimeMs === after.mtimeMs);
+        return bytes.subarray(0, before.size);
+      }
+      // Confirm actual retirement, not a hardlink or metadata drift. A rename
+      // immediately after the final stat can only return a previously linked,
+      // signed frame; the lease tracker never extends an identical sequence.
+      need(attempt === 0 && !same(after, current));
+      const retired = fs.fstatSync(fd);
+      need(immutable(retired) && same(after, retired) && retired.nlink === 0 && retired.size === before.size && retired.mtimeMs === before.mtimeMs);
+      replaced = retired;
+    } catch (e) {
+      if (e.code === 'ENOENT') need(false);
+      throw e;
+    } finally { fs.closeSync(fd); }
+  }
+  need(false);
+}
 function decode64(value, max) {
   const b = Buffer.from(value, 'base64');
   need(b.length > 0 && b.length <= max && b.toString('base64') === value);
@@ -112,7 +162,7 @@ async function main() {
   validateEnvironment(process.env);
   const key = crypto.createPublicKey({key: readRoot('/witness/public.der',128),format:'der',type:'spki'});
   need(key.asymmetricKeyType === 'ed25519');
-  const tracker = new LeaseTracker(); let child = null, stopping = false;
+  const tracker = new LeaseTracker(); let child = null, stopping = false, admissionPhase = 'WITNESS_READ';
   const stop = () => {
     if (stopping) return; stopping = true;
     if (!child) return process.exit(2);
@@ -121,12 +171,16 @@ async function main() {
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
   while (!stopping) {
     try {
+      admissionPhase = 'WITNESS_READ';
       let raw, release;
-      try { raw = readRoot('/witness/frame.edn',8192); } catch (e) { if (e.code === 'ENOENT' && !tracker.current) { await new Promise(r=>setTimeout(r,150)); continue; } throw e; }
+      try { raw = readWitness('/witness/frame.edn'); } catch (e) { if (e.code === 'ENOENT' && !tracker.current) { await new Promise(r=>setTimeout(r,150)); continue; } throw e; }
+      admissionPhase = 'WITNESS_VERIFY';
       const f = tracker.accept(raw,key);
+      admissionPhase = 'RELEASE_VERIFY';
       try { release = readRoot('/node-release/release.json',1024); } catch (e) { if (e.code === 'ENOENT' && !child) { await new Promise(r=>setTimeout(r,150)); continue; } throw e; }
       releaseMatches(release,f);
       if (!child) {
+        admissionPhase = 'CHILD_START';
         // Reuse the source LocalAuth client ID; never create a replacement
         // profile or start with a missing copied session.
         const profile='/app/.wwebjs_auth_a6_cutover/session-core';
@@ -135,11 +189,11 @@ async function main() {
         const token=readRoot('/run/secrets/bridge_http_token',128).toString('ascii').trim(); need(HEX.test(token));
         const aiSecrets=aiProviderSecrets(process.env);
         child=spawn(process.execPath,['/app/target/main.js'],{stdio:'inherit',env:{...process.env,...aiSecrets,WHATSAPP_TRANSPORT:'enabled',POKEMON_JVM_TOKEN:token,PLATFORM_JVM_TOKEN:token}});
-        child.once('error',()=>process.exit(2)); child.once('exit',()=>process.exit(2));
+        child.once('error',()=>{ console.error('CONTABO_NODE_CHILD_ERROR'); process.exit(2); }); child.once('exit',()=>{ console.error('CONTABO_NODE_CHILD_EXIT'); process.exit(2); });
       }
-    } catch (_) { console.error('CONTABO_NODE_FENCED'); stop(); break; }
+    } catch (_) { console.error('CONTABO_NODE_FENCE_PHASE_' + admissionPhase); console.error('CONTABO_NODE_FENCED'); stop(); break; }
     await new Promise(r=>setTimeout(r,150));
   }
 }
 if (require.main === module) main().catch(()=>{ console.error('CONTABO_NODE_REFUSED'); process.exit(2); });
-module.exports={parseFrame,LeaseTracker,releaseMatches,validateEnvironment,aiProviderSecrets,PIN_FIELDS,VAR_FIELDS};
+module.exports={readWitness,parseFrame,LeaseTracker,releaseMatches,validateEnvironment,aiProviderSecrets,PIN_FIELDS,VAR_FIELDS};
