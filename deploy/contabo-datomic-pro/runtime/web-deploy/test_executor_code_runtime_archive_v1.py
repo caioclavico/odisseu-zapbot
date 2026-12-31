@@ -29,6 +29,7 @@ from prior_restore_host_v2 import TIMERS
 from recovery_bootstrap_installer_v4 import UNIT_NAMES
 
 class ReconcileCodeArchive(unittest.TestCase):
+ repair_mode=False
  def test_real_signed_runtime_reconcile_and_future_normal_release(self):
     cb=ColdBootstrap();cb.setUp();self.addCleanup(cb.doCleanups);x=cb.x;uid=os.getuid()
     self.ibase=x.home/'independent';self.icode=x.home/'icode';self.icfg=x.home/'icfg';self.ii=x.home/'ii';self.io=x.home/'io'
@@ -136,12 +137,36 @@ class ReconcileCodeArchive(unittest.TestCase):
     phases=[{'phase':n,'current':fresh,'checkpoint':fixture.newcp,'releaseAuthority':False} for n in ('frozen','prior-ready','telemetry')]
     cpb={**{k:cop[k] for k in REQUEST-{'protocol','action','approvedAt','expiresAt'}},'protocol':cf.PREPARED,'kind':'root-coherent-prior-readmitted-frozen-no-release','approvalSha256':sha(coa),'claimedAt':150,'oldProfileSha256':g['profileSha256'],'current':fresh,'checkpoint':fixture.newcp,'stage':cnewhost['initialStage'],'startSha256':H('a'),'releaseProofSha256':H('b'),'controllerSha256':H('c'),'sealSha256':H('d'),'maintenanceEvidenceSha256':sha(canonical(maint)),'newProfileSha256':sha(cnr),'newBaselineSha256':sha(cnb),'newHostProfileSha256':sha(chc),'newEvidenceCodeSha256':sha(cev),'newExporterSha256':cnewhost['initialExporterSha256']};cpr=envelope(x.root,cf.PREPARED,cpb)
     csb={'protocol':cf.START,'action':'start-exact-frozen-prior-only','ticket':cticket,'preparedReceiptSha256':sha(cpr),'oldProfileSha256':g['profileSha256'],'newProfileSha256':sha(cnr),'claimSha256':fresh['claimSha256'],'enrollmentSha256':fresh['enrollmentSha256'],'stage':cpb['stage'],'startSha256':cpb['startSha256'],'releaseProofSha256':cpb['releaseProofSha256'],'approvedAt':160,'expiresAt':400,'releaseAuthority':False};csr=envelope(x.site,cf.START,csb)
-    cr={**cpb,'protocol':cf.READY,'kind':'root-coherent-prior-ready-no-candidate','preparedReceiptSha256':sha(cpr),'startApprovalSha256':sha(csr),'startClaimedAt':170,'readyEvidenceSha256':sha(canonical(phases)),'physicalEvidenceSha256':st,'ready':True,'writerOpen':True,'sourceRetired':True,'telemetryReady':True};crr=envelope(x.root,cf.READY,cr)
+    if self.repair_mode:
+        old_stage=x.base/('prior-recovery-stage-'+cticket);old_stage.mkdir(mode=0o700)
+        for k,vv in (('owner-approval.json',coa),('frozen-evidence.json',ceraw),('review.json',canonical(crv)),('prepared-receipt.json',cpr),('start-approval.json',csr),('new-host-profile.json',chc)):exclusive(old_stage/k,vv)
+        old_intent=canonical({'approvalSha256':sha(csr),'preparedReceiptSha256':sha(cpr),'claimedAt':170,'releaseAuthority':False})
+        exclusive(old_stage/'start.intent',old_intent);exclusive(old_stage/'frozen.intent',canonical({'phase':'frozen','identity':fresh,'releaseAuthority':False}))
+        log=b'ACTIVE_TOPOLOGY_AND_KERNEL_PASS\nSTEADY_CONTROLLER_FENCED_NO_RELEASE\nFROZEN_START_REFUSED_PRESERVED ValueError\n';exclusive(phys/'start-frozen.log',log,0o600)
+        supersession={'supersededTicket':cticket,'supersededPreparedReceiptSha256':sha(cpr),'supersededStartApprovalSha256':sha(csr),'supersededStartIntentSha256':sha(old_intent),'supersededStartLogSha256':sha(log),'supersededProfileSha256':sha(cnr)}
+        with cj.lock():cj._write('coherent-frozen-'+cticket+'-prepared.json',{'envelope':cpr.decode(),'envelopeSha256':sha(cpr),'releaseAuthority':False},True)
+        import coherent_frozen_repair_transition_v1 as cf
+        from coherent_frozen_repair_v1 import EVIDENCE as CFE,PROTOCOL as CFP,REQUEST
+        from coherent_frozen_repair_activation_v1 import activate as activate_coherent
+        from coherent_frozen_repair_resume_guard_v1 import require_resumed as coherent_resumed
+        superseded_current=fresh;frozen=fresh;fresh={**g['current'],'claimSha256':H('6'),'enrollmentSha256':H('7')};cticket='f'*48
+        ce={**ce,**supersession,'protocol':CFE,'frozenIdentity':frozen,'observedAt':180};ceraw=envelope(x.root,CFE,ce)
+        cnewhost={**cnewhost,'initial':fresh,'initialStage':'release-'+H('8'),'initialExporterSha256':H('9'),'hostCode':{'physical_topology.py':H('a')},'template':{'hashes':{'controller.py':H('b')}}}
+        crv={'oldCode':decode(chc)['hostCode'],'newCode':cnewhost['hostCode'],'oldTemplates':decode(chc)['template']['hashes'],'newTemplates':cnewhost['template']['hashes'],'releaseAuthority':False}
+        chc=canonical(cnewhost);cnp={**cnp,'recoveryProtocol':'coherent-frozen-repair-v1','frozenEvidenceSha256':sha(ceraw),'hostProfileSha256':sha(chc),'builderTreeSha':R('6')};cnr=canonical(cnp);cnb=envelope(x.bk,ENROLLMENT,{**signed(old_baseline,ENROLLMENT,verify(x.bk)),'profileSha256':sha(cnr)})
+        cop={**cop,**supersession,'protocol':CFP,'ticket':cticket,'frozenIdentity':frozen,'frozenEvidenceSha256':sha(ceraw),'oldHostCodeManifestSha256':sha(canonical(crv['oldCode'])),'newHostCodeManifestSha256':sha(canonical(crv['newCode'])),'oldTemplateSha256':sha(canonical(crv['oldTemplates'])),'newTemplateSha256':sha(canonical(crv['newTemplates'])),'reviewedBuilderTreeSha':R('6'),'approvedAt':181,'expiresAt':400};coa=envelope(x.site,CFP,cop)
+        phys=x.base/('coherent-frozen-repair-'+cticket);phys.mkdir(mode=0o700)
+        for n,vv in mf.items():exclusive(phys/n,vv)
+        maint={'readmission':{'current':fresh,'checkpoint':fixture.newcp},'files':{n:sha(vv) for n,vv in mf.items()},'releaseAuthority':False}
+        phases=[{'phase':n,'current':fresh,'checkpoint':fixture.newcp,'releaseAuthority':False} for n in ('frozen','prior-ready','telemetry')]
+        cpb={**cpb,**{k:cop[k] for k in REQUEST-{'protocol','action','approvedAt','expiresAt'}},'protocol':cf.PREPARED,'approvalSha256':sha(coa),'claimedAt':185,'current':fresh,'stage':cnewhost['initialStage'],'maintenanceEvidenceSha256':sha(canonical(maint)),'newProfileSha256':sha(cnr),'newBaselineSha256':sha(cnb),'newHostProfileSha256':sha(chc),'newExporterSha256':cnewhost['initialExporterSha256']};cpr=envelope(x.root,cf.PREPARED,cpb)
+        csb={**csb,'protocol':cf.START,'ticket':cticket,'preparedReceiptSha256':sha(cpr),'newProfileSha256':sha(cnr),'claimSha256':fresh['claimSha256'],'enrollmentSha256':fresh['enrollmentSha256'],'stage':cpb['stage'],'approvedAt':190};csr=envelope(x.site,cf.START,csb)
+    cr={**cpb,'protocol':cf.READY,'kind':'root-coherent-prior-ready-no-candidate','preparedReceiptSha256':sha(cpr),'startApprovalSha256':sha(csr),'startClaimedAt':195 if self.repair_mode else 170,'readyEvidenceSha256':sha(canonical(phases)),'physicalEvidenceSha256':st,'ready':True,'writerOpen':True,'sourceRetired':True,'telemetryReady':True};crr=envelope(x.root,cf.READY,cr)
     cs=x.base/('prior-recovery-stage-'+cticket);cs.mkdir(mode=0o700)
     for k,vv in (('owner-approval.json',coa),('root-receipt.json',crr),('new-profile.json',cnr),('new-host-profile.json',chc),('new-evidence.py',cev),('new-baseline.json',cnb),('old-manifest.json',nm),('new-manifest.json',cm),('frozen-evidence.json',ceraw),('review.json',canonical(crv)),('prepared-receipt.json',cpr),('start-approval.json',csr)):exclusive(cs/k,vv)
     exclusive(cs/'maintenance-evidence.json',canonical(maint))
     for qphase in phases:exclusive(cs/(qphase['phase']+'.complete'),canonical(qphase))
-    with cj.lock():cj._write('coherent-frozen-'+cticket+'-ready.json',{'envelope':crr.decode(),'envelopeSha256':sha(crr),'releaseAuthority':False},True)
+    with cj.lock():cj._write(('coherent-frozen-repair-' if self.repair_mode else 'coherent-frozen-')+cticket+'-ready.json',{'envelope':crr.decode(),'envelopeSha256':sha(crr),'releaseAuthority':False},True)
     ca=envelope(x.site,cf.ACK,{**cf.pins(cr),'protocol':cf.ACK,'action':'activate-coherent-prior-epoch','readyReceiptSha256':sha(crr),'approvedAt':200,'expiresAt':400})
     cdone=activate_coherent(cs,cj,newj,**common(cj,newj,cn,ci,ca))
     gg=parent_chain(x.base,x.base,verify(x.site),verify(x.root),uid,installed_manifest=cm,baseline_public=x.bpub,baseline_pin=x.bpin)
@@ -151,7 +176,10 @@ class ReconcileCodeArchive(unittest.TestCase):
     cp=envelope(independent_site,cf.RESUME,{**cf.pins(cr),'protocol':cf.RESUME,'action':'resume-coherent-prior-epoch','readyReceiptSha256':sha(crr),'activationCompleteSha256':sha(cdone),'approvedAt':260,'expiresAt':500})
     exclusive(cs/'site-resume.json',cp);exclusive(cs/'resume.intent',canonical({'permissionSha256':sha(cp),'claimedAt':270,'releaseAuthority':False}));exclusive(cs/'resume.complete',canonical({'permissionSha256':sha(cp),'timers':list((*TIMERS,*[u for u in UNIT_NAMES if u.endswith('.timer')])),'releaseAuthority':False}))
     self.assertTrue(coherent_resumed(x.base,cnp,verify(x.site),verify(x.root),ind,uid));gen=recovered_genesis_packet(x.base,cnp,gg['profileSha256'],verify(x.site),verify(x.root),x.bpub,x.bpin,cm,lambda:ind,uid)
-    self.assertEqual(gen['kind'],'root-coherent-frozen-host-genesis-v2');self.assertEqual(gen['current'],fresh);self.assertEqual(gen['failedReleaseSha256'],sha(canonical(failed)))
+    self.assertEqual(gen['kind'],'root-coherent-frozen-repair-genesis-v1' if self.repair_mode else 'root-coherent-frozen-host-genesis-v2');self.assertEqual(gen['current'],fresh);self.assertEqual(gen['failedReleaseSha256'],sha(canonical(failed)))
     # Future genuine normal release may follow the new authenticated prior.
     g=gg;rr=crr;nb=cnb
     normal=NormalLineage();normal.b=x.base;normal.j=Journal(x.base/'journal',uid);normal.key=x.bk;normal.pub=x.bpub;normal.pin=x.bpin;normal.profile=g['profileSha256'];normal.anchor=g;normal.current=live();normal.current['identity']=g['current'];normal.raw=nb;normal.baseline=signed(nb,ENROLLMENT,verify(x.bk));normal.append(2);failed=normal.fail();lineage=normal.run_chain(failed);self.assertEqual(len(lineage['edges']),1);self.assertEqual(lineage['edges'][0]['previousReceiptSha256'],sha(rr));self.assertEqual(exact(x.base/'journal'/'active.json',uid,0o600),canonical(failed));self.assertEqual(exact(t/'root-receipt.json',uid,0o400),incident_root_original)
+
+class RepairCodeArchive(ReconcileCodeArchive):
+ repair_mode=True

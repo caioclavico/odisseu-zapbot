@@ -21,7 +21,7 @@ from coherent_frozen_host_upgrade_v2 import plan,approval,reviewed_source,EVIDEN
 from coherent_frozen_runtime_v2 import observe_frozen,FixedFrozenRuntime
 from coherent_frozen_transition_v2 import PREPARED,sign,prepared
 PATH='/'.join(BUILDER_PATH)+'/'
-ADD={'coherent_frozen_host_upgrade_v2.py','coherent_frozen_runtime_v2.py','coherent_frozen_transition_v2.py','coherent_frozen_entry_v2.py','coherent_frozen_activation_v2.py','coherent_frozen_resume_guard_v2.py','coherent_frozen_phase_v2.py'}
+ADD={'coherent_frozen_host_upgrade_v2.py','coherent_frozen_runtime_v2.py','coherent_frozen_transition_v2.py','coherent_frozen_entry_v2.py','coherent_frozen_activation_v2.py','coherent_frozen_resume_guard_v2.py','coherent_frozen_phase_v2.py'}|{'coherent_frozen_repair_v1.py','coherent_frozen_repair_transition_v1.py','coherent_frozen_repair_runtime_v1.py','coherent_frozen_repair_entry_v1.py','coherent_frozen_repair_activation_v1.py','coherent_frozen_repair_phase_v1.py','coherent_frozen_repair_resume_guard_v1.py'}
 CHANGE={'admitted_host_v2.py','topology_guard_wiring.py','guarded_runtime_adapter_v1.py','repeated_recovery_archive_v3.py','entry_v2.py','machine_v2.py','prior_restore_relay_v2.py'}
 
 def clock():return int(time.time())

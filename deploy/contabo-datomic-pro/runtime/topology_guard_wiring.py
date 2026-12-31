@@ -119,3 +119,23 @@ def upgrade_guarded_templates(controller,proof,start,expected,old_code,new_code)
     replace_exact_literal(s,expected['controller.py'],sha(craw),'coherent-start-controller')
     replace_exact_literal(s,expected['prove-release.py'],sha(praw),'coherent-start-proof')
     return {'controller.py':craw,'prove-release.py':praw,'start-frozen.py':encode_tree(s)}
+
+def repair_coherent_templates(controller,proof,start,expected,old_code,new_code):
+    """Already-coherent immutable templates: two exact source pins only.
+    The initial post-first-guard transition expanded start to the full map.
+    """
+    require(set(expected)=={'controller.py','prove-release.py','start-frozen.py'} and set(old_code)==set(new_code) and
+        all(type(v) is str and HEX.fullmatch(v) for v in tuple(old_code.values())+tuple(new_code.values())) and
+        {n for n in old_code if old_code[n]!=new_code[n]}=={'physical_topology.py','coherent_topology_observation.py'} and
+        old_code['witness_emission.py']==new_code['witness_emission.py']==DEPLOYED_WITNESS_SHA,'coherent-repair-template-scope')
+    c=checked_tree(controller,expected['controller.py']);h=one((n for n in c.body if assign(n,'HASHES')),'coherent-repair-controller-manifest')
+    require(ast.literal_eval(h.value)==old_code and len(h.value.keys)==len(old_code),'coherent-repair-controller-pins')
+    run=one((n for n in c.body if isinstance(n,ast.FunctionDef) and n.name=='run'),'coherent-repair-controller-run')
+    require(sum(isinstance(n,ast.Call) and same(n.func,expr('topology_guard.begin')) for n in ast.walk(run))==1 and sum(isinstance(n,ast.Call) and same(n.func,expr('topology_guard.finish')) for n in ast.walk(run))==1 and sum(isinstance(n,ast.Attribute) and same(n,expr('topology_guard.observe')) for n in ast.walk(run))==1 and sum(isinstance(n,ast.Call) and same(n.func,expr('w.build_emitter')) for n in ast.walk(run))==1,'coherent-repair-controller-guard')
+    h.value=expr(repr(new_code));craw=encode_tree(c)
+    p=checked_tree(proof,expected['prove-release.py']);one((n for n in ast.walk(p) if isinstance(n,ast.Constant) and n.value==DEPLOYED_WITNESS_SHA),'coherent-repair-proof-witness')
+    replace_exact_literal(p,old_code['physical_topology.py'],new_code['physical_topology.py'],'coherent-repair-proof-collector');praw=encode_tree(p)
+    st=checked_tree(start,expected['start-frozen.py']);hn=one((n for n in ast.walk(st) if assign(n,'expected_hashes')),'coherent-repair-start-manifest')
+    require(ast.literal_eval(hn.value)==old_code and len(hn.value.keys)==len(old_code),'coherent-repair-start-pins');hn.value=expr(repr(new_code))
+    replace_exact_literal(st,expected['controller.py'],sha(craw),'coherent-repair-start-controller');replace_exact_literal(st,expected['prove-release.py'],sha(praw),'coherent-repair-start-proof')
+    return {'controller.py':craw,'prove-release.py':praw,'start-frozen.py':encode_tree(st)}
