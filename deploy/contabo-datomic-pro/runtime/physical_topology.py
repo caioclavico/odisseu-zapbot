@@ -75,6 +75,16 @@ VOLUME_ROOT = PurePosixPath("/var/lib/docker/volumes")
 class TopologyRefused(RuntimeError):
     pass
 
+class NetworkRuntimeDisagreement(TopologyRefused):
+    """Known enrolled network member with contradictory stopped inspect."""
+    pass
+
+class RolePidDisagreement(TopologyRefused):
+    """Enrolled role reports running but PID 0; not a valid observation."""
+    def __init__(self, role):
+        super().__init__("enrolled-running-role-zero-pid")
+        self.role=role
+
 class NetworkMembershipOmission(TopologyRefused):
     # Raised only after every other topology predicate passed. No ID or
     # endpoint data in the exception; continuity digest remains root-local.
@@ -317,7 +327,21 @@ def _role(container, role, plan, networks, phase, network_names):
     # v1 native reader stays stopped. v2 permits only the credential-limited
     # persistent native observer, pinned to its exact own role and mounts.
     need(type(container["RestartCount"]) is int and container["RestartCount"] == 0)
-    need(type(state["Pid"]) is int and (state["Pid"] > 0 if running else state["Pid"] == 0))
+    pid=state["Pid"]
+    if not (type(pid) is int and (pid > 0 if running else pid == 0)):
+        # Diagnostic only: no PIDs, container identifiers or raw inspect.
+        pid_class=("zero" if type(pid) is int and pid==0 else
+                   "positive" if type(pid) is int and pid>0 else "invalid")
+        report_running=state.get("Running")
+        state_status=state.get("Status")
+        print("TOPOLOGY_ROLE_PID_REFUSAL",role,"expected-running" if running else "expected-stopped",
+              pid_class,report_running if type(report_running) is bool else "invalid",
+              state_status if state_status in ("running","exited","created","paused","restarting","dead") else "unknown",flush=True)
+        if (phase=="active" and _app(plan) and running and type(pid) is int and pid==0 and
+                report_running is True and state_status=="running" and state.get("OOMKilled") is False and
+                state.get("Restarting") is False and state.get("Paused") is False):
+            raise RolePidDisagreement(role)
+        raise TopologyRefused("physical_topology_refused")
     for field in ("StartedAt", "FinishedAt"):
         need(isinstance(state[field], str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z", state[field]))
     need(state["Running"] is running and state["OOMKilled"] is False
@@ -420,7 +444,24 @@ def verify_topology(plan, receipt, snapshot, phase):
             # Never resample an unexpected member. For missing entries, keep
             # validating all role/foreign/network/kernel-side predicates.
             extra=set(entries)-required
-            if extra:raise TopologyRefused("unexpected-protected-network-member")
+            if extra:
+                # Distinguish an unknown holder or wrong-network attachment
+                # from disagreement between the two enrolled Docker views.
+                # The diagnostic is intentionally public-safe; none of these
+                # classes authorizes retry or acceptance by itself.
+                role_by_id={v:k for k,v in role_ids.items()}
+                categories=[]
+                for cid in sorted(extra):
+                    role=role_by_id.get(cid)
+                    category=("unknown-holder" if role is None else
+                              "wrong-network" if kind not in _role_nets(role,plan) else
+                              "enrolled-runtime-disagreement")
+                    categories.append(category)
+                    identifier=hashlib.sha256(cid.encode("ascii")).hexdigest() if isinstance(cid,str) and sha(cid) else "invalid"
+                    print("TOPOLOGY_EXTRA_MEMBER_REFUSAL",kind,category,role or "unknown",identifier,flush=True)
+                if phase=="active" and _app(plan) and all(x=="enrolled-runtime-disagreement" for x in categories):
+                    raise NetworkRuntimeDisagreement("unexpected-protected-network-member")
+                raise TopologyRefused("unexpected-protected-network-member")
             missing=required-set(entries)
             if missing:
                 need(phase=="active")
@@ -647,7 +688,7 @@ def collect_local_inventory(plan, absolute_deadline=None):
         raise TopologyRefused("physical_topology_refused") from None
 
 
-def verify_local_preflight(plan, phase, *, prior_continuity=None, absolute_deadline=None, consume_resample=None):
+def verify_local_preflight(plan, phase, *, prior_continuity=None, absolute_deadline=None, consume_resample=None, coherent_prior=None, coherent_record=None):
     """Root-only actual read-only inventory composition, intentionally no grant.
 
     Trusted root may invoke this only with the independently reviewed exact
@@ -668,6 +709,8 @@ def verify_local_preflight(plan, phase, *, prior_continuity=None, absolute_deadl
                                                       for n in c["NetworkSettings"]["Networks"].values())}
                                   for c in snapshot["containers"] if not holders_only or c["Id"] in {x["id"] for x in plan["roles"].values()}), key=lambda x: x["id"]))
         from mtls_material import verify_material, verify_kernel
+        from coherent_topology_observation import capture,eligible,mismatch_categories
+        coherent=phase=="active" and _app(plan) and callable(coherent_record)
         def observation():
             # Verify transport material independently of Docker inventory,
             # then bind the exact live kernel sockets to that same snapshot.
@@ -681,25 +724,41 @@ def verify_local_preflight(plan, phase, *, prior_continuity=None, absolute_deadl
                 if _app(plan):
                     m=app_marker.lstat();need(app_marker.resolve(strict=True)==app_marker and stat.S_ISREG(m.st_mode) and m.st_uid==0 and m.st_nlink==1 and stat.S_IMODE(m.st_mode)==0o444 and app_marker.read_bytes()==b"ODISSEU_APP_BRIDGE_V1\n")
                 else:need(not app_marker.exists() and not app_marker.is_symlink())
-                if phase == "active":
-                    verify_kernel(snapshot, plan)
+
             else:
                 snapshot = collect_local_inventory(plan,absolute_deadline)
             try:
                 result=verify_topology(plan, receipt, snapshot, phase)
             except NetworkMembershipOmission as exc:
+                if phase=="active" and plan["version"]==2:verify_kernel(snapshot,plan)
                 exc.continuity=continuity(snapshot,True)
                 raise
-            return snapshot,result
+            except (NetworkRuntimeDisagreement,RolePidDisagreement) as exc:
+                exc.roles=eligible(snapshot,plan,coherent_prior) if coherent and coherent_prior is not None else ()
+                if isinstance(exc,RolePidDisagreement) and exc.role not in exc.roles:exc.roles=()
+                raise
+            if phase=="active" and plan["version"]==2:verify_kernel(snapshot,plan)
+            proof=capture(snapshot,plan) if coherent else None
+            if coherent_prior is not None and coherent:
+                need(proof["kernel"]==coherent_prior["kernel"] and proof["mapping"]==coherent_prior["mapping"])
+            return snapshot,result,proof
         def budget():
             need(absolute_deadline is None or time.monotonic()<absolute_deadline)
-        def fresh_pair(known=None):
-            budget();first_snapshot,first=observation()
+        def fresh_pair(known=None,exact_coherent=False):
+            budget();first_snapshot,first,proof_first=observation()
             first_digest=continuity(first_snapshot)
             if known is not None:need(continuity(first_snapshot,True)==known)
-            budget();second_snapshot,second=observation()
+            budget();second_snapshot,second,proof_second=observation()
             witness=continuity(second_snapshot)
             budget();need(first==second and first_digest==witness and read_root_claim()==receipt)
+            if coherent:
+                if proof_first!=proof_second:
+                    print("TOPOLOGY_COHERENCE_PAIR_MISMATCH",mismatch_categories(proof_first,proof_second),flush=True)
+                    raise TopologyRefused("topology-coherence-pair-mismatch")
+                if exact_coherent and proof_second!=coherent_prior:
+                    print("TOPOLOGY_COHERENCE_PRIOR_MISMATCH",mismatch_categories(proof_second,coherent_prior),flush=True)
+                    raise TopologyRefused("topology-coherence-prior-mismatch")
+                coherent_record(proof_second)
             return dict(first,observed_twice=True,continuity_sha256=witness,holder_continuity_sha256=continuity(second_snapshot,True))
         # A single controlled reread only when the incomplete Docker network
         # view contradicts no other predicate, the complete container-side
@@ -720,6 +779,15 @@ def verify_local_preflight(plan, phase, *, prior_continuity=None, absolute_deadl
             # Discard all previous observations; no cache/partial authority.
             result=fresh_pair(prior_continuity)
             print("TOPOLOGY_EXPECTED_MEMBERSHIP_RESAMPLED_EXACT",flush=True)
+            return result
+        except (NetworkRuntimeDisagreement,RolePidDisagreement) as exc:
+            if not (coherent and exc.roles and sha(prior_continuity) and
+                    absolute_deadline is not None and time.monotonic()<absolute_deadline
+                    and read_root_claim()==receipt and callable(consume_resample) and consume_resample() is True):
+                raise
+            print("TOPOLOGY_ENROLLED_CONTRADICTION_KERNEL_CORROBORATED",exc.roles,flush=True)
+            result=fresh_pair(prior_continuity,exact_coherent=True)
+            print("TOPOLOGY_ENROLLED_CONTRADICTION_RESAMPLED_EXACT",flush=True)
             return result
     except (ClaimRefused, OSError, TypeError, ValueError, KeyError, AttributeError):
         raise TopologyRefused("physical_topology_refused") from None

@@ -33,7 +33,41 @@ def codefolder(q):return CODE.with_name(CODE.name+'-executor-code-'+q)
 def icodefolder(q):return IC.with_name(IC.name+'-executor-code-'+q)
 def stagefolder(t):require(matches(TICKET,t),'executor-code-ticket');return BASE/('prior-recovery-stage-'+t)
 
+# The repair epoch already includes every code-transition module. Do not
+# re-add/overwrite arbitrary files: the exact preceding six pins are the
+# only admissible update scope, with every other installed byte unchanged.
+POST_COHERENT_OLD={
+    "claim_promotion_v2.py":"ddb57d725a221862194f23979eba158a338aeaa484e59ab90b280e1b8c269756",
+    "root_node_controls_v2.py":"2d05ac49700cf194fc846c1b7b6bcc9f6f96765829d2052050767a3c4df6d087",
+    "root_service_v2.py":"7a33d4bfaab3c607daaff825da90af84a5faa80ab48d14f69e5ec5a446197e39",
+    "executor_code_entry_v1.py":"daad0e19cb8b641a1040e5d6a2c6dc4fad538b2d08ad8fb1274024a05e399847",
+    "repeated_recovery_archive_v3.py":"2cfd9f1c7f72edde93fb00b6a52fcba68cb3b490dfd3891fadde7159647ebf65",
+    "coherent_frozen_repair_v1.py":"8dfeef8fcc826b471a76ec5412e6326e3124280c8145dabdb9149e7a214a2abe",
+}
+POST_COHERENT_NEW={
+    "claim_promotion_v2.py":"a1c1de39f341ef2570567d6c9e72d72e40d987ca6db329f2c0987335cc356ff0",
+    "root_node_controls_v2.py":"0a47e535f2b3a54ded555fcb0452d8bd81d9288e943d11aa2cdd0fb295030ba0",
+    "root_service_v2.py":"36058377418c9d96d8ee88242e65c87961b792d8529352ef628b9f1ff8e376a7",
+    "repeated_recovery_archive_v3.py":"b28c2e3ddf4abd6f8d2abc6fbf292f52a315e0eb78f4d0fc4b20e61e22fba308",
+    "coherent_frozen_repair_v1.py":"f57bcae6571c6ff04bc4567df9d3cbc98163841e57aed5038d6faabd689ebffc",
+}
+def post_coherent_bundle(h,source,om,im):
+    api=h.github();tree=tree_at(api,source);oldn=decode(om)["files"];oldi=decode(im)["files"]
+    require(set(oldn)<=set(oldi) and all(oldn[n]==oldi[n] for n in oldn) and "coherent_frozen_repair_entry_v1.py" in oldn and all(oldn.get(n)==v for n,v in POST_COHERENT_OLD.items()),"executor-code-post-coherent-old-scope")
+    ni={}
+    for n,old in oldi.items():
+        b=get_source(api,source,"deploy/contabo-datomic-pro/runtime/"+n if n=="topology_guard_wiring.py" else PATH+n)
+        require((sha(b)!=old) if n in POST_COHERENT_OLD else (sha(b)==old),"executor-code-post-coherent-change-scope")
+        require(n not in POST_COHERENT_NEW or sha(b)==POST_COHERENT_NEW[n],"executor-code-post-coherent-reviewed-fix-pin")
+        ni[n]=b
+    nn={n:ni[n] for n in oldn}
+    nm=canonical({"protocol":"odisseu-root-code-v2","files":{n:sha(b) for n,b in nn.items()}})
+    imn=canonical({"protocol":"odisseu-independent-recovery-code-v1","files":{n:sha(b) for n,b in ni.items()}})
+    return tree,nn,nm,ni,imn,get_source(api,source,WORKFLOW)
+
 def source_bundle(h,source,om,im):
+    if "coherent_frozen_repair_entry_v1.py" in decode(om)["files"]:
+        return post_coherent_bundle(h,source,om,im)
     api=h.github();tree=tree_at(api,source);oldn=decode(om)['files'];oldi=decode(im)['files'];require(NORMAL_CHANGE<=set(oldn) and set(oldn)<=set(oldi) and INDEPENDENT_CHANGE<=set(oldi) and not ADD&set(oldi),'executor-code-old-scope')
     nn={};ni={}
     for k in set(oldi)|ADD:
@@ -50,12 +84,14 @@ def source_bundle(h,source,om,im):
 
 def context():
     oldraw,old,om,h,hc,a,vs,root,bp,bpin=current()
-    require(old.get('recoveryProtocol') in ('runtime-incident-v1','executor-code-v1') and a['depth']<7,'executor-code-current-epoch')
+    require(old.get('recoveryProtocol') in ('runtime-incident-v1','executor-code-v1','coherent-frozen-repair-v1') and a['depth']<7,'executor-code-current-epoch')
     im=read(IC/'manifest.json',0o444);verify_bundle(IC,sha(im));en=decode(read(IB/'enrollment.json'));it=decode(read(IP/'transport-profile.json',0o444))
     require(en['profileSha256']==it['profileSha256']==sha(oldraw) and en['codeManifestSha256']==it['codeManifestSha256']==sha(im) and en['normalCodeManifestSha256']==sha(om) and en['parentRootReceiptSha256']==a['rootReceiptSha256'] and en['mode']==it['mode']=='full-recovery','executor-code-old-independent')
     from runtime_incident_resume_guard_v1 import require_resumed as incident_resumed
     from executor_code_resume_guard_v1 import require_resumed as code_resumed
-    (incident_resumed if old['recoveryProtocol']=='runtime-incident-v1' else code_resumed)(BASE,old,vs,verifier(root),en)
+    from coherent_frozen_repair_resume_guard_v1 import require_resumed as repair_resumed
+    guard={'runtime-incident-v1':incident_resumed,'executor-code-v1':code_resumed,'coherent-frozen-repair-v1':repair_resumed}[old['recoveryProtocol']]
+    guard(BASE,old,vs,verifier(root),en)
     j=Journal(BASE/'journal');ij=open_epoch(IB,sha(oldraw),a['rootReceiptSha256'],sha(im),previous=it.get('previousProfileSha256'),activation=a['activationCompleteSha256'] if it.get('previousProfileSha256') else None)
     return oldraw,old,om,h,hc,a,vs,root,bp,bpin,im,j,ij
 
@@ -68,7 +104,7 @@ def derive(source,ctx,extra=()):
     oldraw,old,om,h,hc,a,vs,root,bp,bpin,im,j,ij=ctx;l,st,live=actual(h,j,ij,oldraw,a,bp,bpin,extra)
     tree,nn,nm,ni,imn,wf=source_bundle(h,source,om,im)
     ev=read(BASE/'admitted_host_v2.py',limit=1024*1024);require(sha(ev)==old['evidenceSha256'] and sha(wf)==old['workflowSha256'],'executor-code-unchanged-host-workflow')
-    n={**{k:v for k,v in old.items() if k not in ('bootstrapEvidenceSha256','coldEvidenceSha256','incidentEvidenceSha256','ancestorEvidenceSha256','oldBaselineSeedSha256','normalLineageSha256','normalPriorReleaseReceiptSha256','independentCodeManifestSha256')},'recoveryProtocol':'executor-code-v1','parentRootReceiptSha256':a['rootReceiptSha256'],'parentActivationCompleteSha256':a['activationCompleteSha256'],'normalLineageSha256':l['normalLineageSha256'],'normalPriorReleaseReceiptSha256':l['normalPriorReleaseReceiptSha256'],'independentCodeManifestSha256':sha(imn),'builderTreeSha':tree};nr=canonical(n)
+    n={**{k:v for k,v in old.items() if k not in ('bootstrapEvidenceSha256','coldEvidenceSha256','incidentEvidenceSha256','ancestorEvidenceSha256','oldBaselineSeedSha256','frozenEvidenceSha256','normalLineageSha256','normalPriorReleaseReceiptSha256','independentCodeManifestSha256')},'recoveryProtocol':'executor-code-v1','parentRootReceiptSha256':a['rootReceiptSha256'],'parentActivationCompleteSha256':a['activationCompleteSha256'],'normalLineageSha256':l['normalLineageSha256'],'normalPriorReleaseReceiptSha256':l['normalPriorReleaseReceiptSha256'],'independentCodeManifestSha256':sha(imn),'builderTreeSha':tree};nr=canonical(n)
     b,policy=verify_enrollment(l['effectiveBaseline'],bp,bpin);nb=canonical(_signed(ENROLLMENT,{**b,'profileSha256':sha(nr)},key('baseline-signing.der').sign,bp,bpin))
     require(verify_enrollment(nb,bp,bpin)[0]=={**b,'profileSha256':sha(nr)} and {k:sha(slot_reader(h,live)(k,policy)) for k in policy.slots}==b['baselineFileHashes'],'executor-code-baseline-slot-proof')
     p={'oldProfileSha256':sha(oldraw),'parentRootReceiptSha256':a['rootReceiptSha256'],'parentActivationCompleteSha256':a['activationCompleteSha256'],'priorIdentity':a['current'],'normalLineageSha256':l['normalLineageSha256'],'normalPriorReleaseReceiptSha256':l['normalPriorReleaseReceiptSha256'],'oldNormalCodeManifestSha256':sha(om),'newNormalCodeManifestSha256':sha(nm),'oldIndependentCodeManifestSha256':sha(im),'newIndependentCodeManifestSha256':sha(imn),'oldBaselineSha256':sha(l['effectiveBaseline']),'newBaselineSha256':sha(nb),'oldBuilderTreeSha':old['builderTreeSha'],'newBuilderTreeSha':tree,'reviewedSourceSha':source,'newProfileSha256':sha(nr),'physicalEvidenceSha256':st,'unchangedKeysSha256':keys_digest(old,root,bpin),'releaseAuthority':False}

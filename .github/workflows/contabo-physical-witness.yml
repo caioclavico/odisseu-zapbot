@@ -29,6 +29,10 @@ on:
       - 'deploy/contabo-datomic-pro/runtime/topology_cycle_guard.py'
       - 'deploy/contabo-datomic-pro/runtime/topology_guard_wiring.py'
       - 'deploy/contabo-datomic-pro/runtime/test_topology_*.py'
+      - 'deploy/contabo-datomic-pro/runtime/holder_kernel_continuity.py'
+      - 'deploy/contabo-datomic-pro/runtime/coherent_topology_observation.py'
+      - 'deploy/contabo-datomic-pro/runtime/test_holder_kernel_continuity.py'
+      - 'deploy/contabo-datomic-pro/runtime/test_coherent_*.py'
       - 'deploy/contabo-datomic-pro/runtime/test_fixtures/deployed_witness_emission_19s.py'
       - '.github/workflows/contabo-physical-witness.yml'
   push:
@@ -60,6 +64,10 @@ on:
       - 'deploy/contabo-datomic-pro/runtime/topology_cycle_guard.py'
       - 'deploy/contabo-datomic-pro/runtime/topology_guard_wiring.py'
       - 'deploy/contabo-datomic-pro/runtime/test_topology_*.py'
+      - 'deploy/contabo-datomic-pro/runtime/holder_kernel_continuity.py'
+      - 'deploy/contabo-datomic-pro/runtime/coherent_topology_observation.py'
+      - 'deploy/contabo-datomic-pro/runtime/test_holder_kernel_continuity.py'
+      - 'deploy/contabo-datomic-pro/runtime/test_coherent_*.py'
       - 'deploy/contabo-datomic-pro/runtime/test_fixtures/deployed_witness_emission_19s.py'
       - '.github/workflows/contabo-physical-witness.yml'
 permissions:
@@ -90,6 +98,15 @@ jobs:
       - name: Durable claim, no authority
         run: |
           cd deploy/contabo-datomic-pro/runtime
-          python3 -m unittest -v test_physical_claim test_physical_topology test_mtls_material test_native_observation test_witness_emission test_host_controller test_topology_membership test_topology_cycle_guard test_topology_guard_wiring
+          python3 -m unittest -v test_physical_claim test_physical_topology test_mtls_material test_native_observation test_witness_emission test_host_controller test_topology_membership test_topology_cycle_guard test_topology_guard_wiring test_holder_kernel_continuity test_coherent_topology_observation test_coherent_preflight
       - name: Mutually authenticated tunnel (disposable fixture, no deploy)
         run: bash deploy/contabo-datomic-pro/runtime/mtls-proof/test.sh
+      - name: Real Linux Docker eight-holder process coherence (disposable CI only)
+        run: |
+          set -o pipefail
+          docker pull busybox:1.36.1
+          cd deploy/contabo-datomic-pro/runtime
+          sudo env CI=true ODISSEU_COHERENT_DOCKER_FIXTURE=1 /usr/bin/python3 -B -m unittest -v test_coherent_linux_docker 2>&1 | tee /tmp/odisseu-ci-coherent-docker.log
+          grep -Fq 'ACTUAL_DOCKER_EIGHT_KERNEL_INCARNATIONS_AND_RESTART_REFUSAL_PASS' /tmp/odisseu-ci-coherent-docker.log
+          grep -Fq 'ACTUAL_DOCKER_KEYED_COLLECTION_ORDER_AND_DRIFT_PASS' /tmp/odisseu-ci-coherent-docker.log
+          grep -Fq 'ACTUAL_LINUX_KERNEL_CONTROLLER_PID0_WITNESS_PAIR_PASS' /tmp/odisseu-ci-coherent-docker.log

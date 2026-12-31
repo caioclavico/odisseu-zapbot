@@ -200,6 +200,9 @@ class RootCoordinator:
                 q=decode(read_exact(self.plans/(terminal['planSha256']+'.json'),self.uid,0o400,MAX),MAX)
                 # No new release side effect; durable consumption is separate.
                 self.runtime.pipeline.consume(q,terminal);s=self.active()
+            # Re-sign the exact durable failed state on each root cycle. A
+            # missed ephemeral progress packet cannot strand a failed release.
+            if status=='failed-preserved':self.progress(terminal)
             self.save_receipt('release/receipt',data)
             if status=='completed' and s is None:
                 raw=self.runtime.baseline_rotation(terminal)
@@ -275,9 +278,22 @@ class RootCoordinator:
         # Stale previously consumed ticket or wrong plan never invokes adapter.
         verify_ticket(ticket,q,digest,now=self.clock(),verify_site=self.runtime.verify)
         try:self.runtime.engine(q,self.progress).execute(raw,ticket,self.clock)
-        except Exception:
+        except Exception as exc:
             t,state=self.terminal_journal()
             if state=='failed-preserved':
+                if t['phase']=='candidate_readmitted':
+                    # Diagnostic only, no additional authority or replay. The
+                    # durable terminal already exists; its exact phase names
+                    # the immutable transaction path.
+                    try:
+                        from root_node_controls_v2 import readmit_refusal
+                        directory_path=self.runtime.root/'transactions'/t['planSha256']
+                        directory(directory_path,self.uid,0o700)
+                        raw=canonical(readmit_refusal(exc))
+                        exclusive(directory_path/'readmit-refusal.json',raw);sync(directory_path)
+                        print('V2_READMISSION_REFUSAL',raw.decode('ascii'),flush=True)
+                    except BaseException:pass
+                self.progress(t)
                 self.save_receipt('release/receipt',{'kind':'root-receipt','ticket':t['ticket'],'planSha256':t['planSha256'],
                   'state':state,'receiptSha256':sha(canonical(t))})
             raise

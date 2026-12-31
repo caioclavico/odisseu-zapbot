@@ -88,6 +88,22 @@ class RootServiceTest(unittest.TestCase):
   self.assertEqual(self.out('release/receipt')['state'],'failed-preserved')
   self.assertEqual(self.c.cycle(),'V2_RELEASE_FAILED_PRESERVED')
   self.assertEqual(self.h.calls.count((p['version'],'release_attempted')),1)
+ def test_failed_readmission_progress_renewed_from_journal_never_replays(self):
+  ready=self.prepare_and_prove();p=decode(ready['plan'].encode(),MAX);self.h.fail='candidate_readmitted';self.now+=1
+  transactions=self.root/'transactions';transactions.mkdir(mode=0o700)
+  tx=transactions/sha(canonical(p));tx.mkdir(mode=0o700)
+  self.put('release-ticket.json',release_ticket(p,'9',now=self.now))
+  with self.assertRaises(ValueError):self.c.cycle()
+  orig=self.out('release/progress');self.assertEqual(orig['state'],'failed-preserved')
+  diagnostic=(tx/'readmit-refusal.json').read_bytes();d=decode(diagnostic)
+  self.assertEqual(d['status'],'ROOT_READMISSION_REFUSED_DIAGNOSTIC_NO_AUTHORITY');self.assertFalse(d['releaseAuthority'])
+  raw0=(self.root/'outbox'/filename('release/progress')).read_bytes()
+  self.now+=60;self.assertEqual(self.c.cycle(),'V2_RELEASE_FAILED_PRESERVED')
+  raw=(self.root/'outbox'/filename('release/progress')).read_bytes()
+  self.assertNotEqual(raw,raw0);self.assertEqual(forwardable('release/progress',raw,self.now),raw)
+  self.assertEqual(self.out('release/progress'),orig)
+  self.assertEqual(self.out('release/receipt')['receiptSha256'],orig['receiptSha256'])
+  self.assertEqual(self.h.calls.count((p['version'],'candidate_readmitted')),1);self.assertEqual((tx/'readmit-refusal.json').read_bytes(),diagnostic)
  def test_expired_plan_renewal_keeps_all_non_time_fields(self):
   r=self.prepare_and_prove();p=decode(r['plan'].encode(),MAX);self.now+=301
   self.c.cycle();q=decode(self.out('release/readiness')['plan'].encode(),MAX)

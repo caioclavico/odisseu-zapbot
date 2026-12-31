@@ -1,4 +1,4 @@
-import copy,os,pathlib,sys,tempfile,unittest
+import copy,os,pathlib,sys,tempfile,unittest,subprocess
 from claim_promotion_v2 import *
 from test_lifecycle_v2 import live,plan,candidate,H,I
 from root_node_controls_v2 import ROLES
@@ -42,7 +42,13 @@ class PromotionTest(unittest.TestCase):
       'sourceFenceSha256':c['source_fence_sha256'],'targetImportSha256':c['import_proof_sha256'],'releaseAuthority':False}
   release={'claimSha256':self.oldclaim['sha256'],'topologySha256':en['topologySha256'],'releaseAuthority':True}
   attempt={'claimSha256':self.oldclaim['sha256'],'topologySha256':en['topologySha256'],'sourceFrozen':True}
-  payload={'topology':canonical(self.oldtop),'enrollment':canonical(en),'attempt':canonical(attempt),'before':canonical({'phase':'quiescent'}),'release':canonical(release),'pins':pin_edn(pins)}
+  # Real unchanged deployed Node emitter, not a synthetic canonical marker.
+  marker=self.d/'actual-node-marker.json';source=pathlib.Path(__file__).resolve().parents[4]/'scripts/lib/a6-maintenance.cjs'
+  subprocess.run(['node','-e',"const {create}=require(process.argv[1]);create({file:process.argv[2]}).enter().catch(e=>{process.exitCode=1;});",str(source),str(marker)],check=True,timeout=10,capture_output=True)
+  before=marker.read_bytes()
+  with self.assertRaisesRegex(Refused,'not-canonical'):decode(before)
+  payload={'topology':canonical(self.oldtop),'enrollment':canonical(en),'attempt':canonical(attempt),'before':before,'release':canonical(release),'pins':pin_edn(pins)}
+  self.before=before
   for k,(path,mode) in published(self.paths).items():exclusive(path,payload[k],mode)
   self.p=plan(live(),candidate(live('v0.24.5','d','d')));self.p['current'].update(topologySha256=sha(payload['topology']),enrollmentSha256=sha(payload['enrollment']),claimSha256=self.oldclaim['sha256'])
   self.cp=copy.deepcopy(self.p['checkpoint']);self.src={'instance_id':'synth','name':'source','zone':'zone'}
@@ -71,7 +77,14 @@ class PromotionTest(unittest.TestCase):
   self.assertEqual(physical_claim._read_claim(archived,os.getuid()),self.oldclaim)
   self.assertEqual(new['claim']['writer_container_id'],self.oldclaim['claim']['writer_container_id'])
   self.assertEqual(self.docker.removed,[self.old['node']]);self.assertFalse(published(self.paths)['release'][0].exists())
+  self.assertEqual((self.d/'archive'/'preserved-before').read_bytes(),self.before)
   with self.assertRaises(Refused):self.run_promotion()
+ def test_malformed_marker_never_removes_or_rotates(self):
+  from cold_bootstrap_host_v4 import archived_node_marker
+  for b in (canonical(archived_node_marker(self.before)),self.before+b'\n',self.before.replace(b'quiescent"',b'open"'),self.before.replace(b'{',b'{"phase":"quiescent",',1)):
+   f=published(self.paths)['before'][0];f.unlink();exclusive(f,b)
+   with self.assertRaises(Refused):self.run_promotion()
+   self.assertEqual(self.docker.removed,[]);self.assertEqual(self.api.read_root_claim(),self.oldclaim);self.assertFalse((self.d/'archive').exists())
  def test_fail_after_remove_preserves_intent_and_does_not_retry(self):
   self.docker.fail=True
   with self.assertRaises(ValueError):self.run_promotion()
