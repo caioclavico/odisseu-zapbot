@@ -1,0 +1,61 @@
+name: Contabo emergency witness source V1 (artifact only)
+on:
+  push:
+    branches: [fix/contabo-emergency-witness-source-v1]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  emergency-supervisor-source:
+    if: github.repository == 'caioclavico/odisseu-zapbot' && github.repository_id == '1317446134' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact emergency source and prior application unchanged
+        shell: bash
+        run: |
+          set -euo pipefail
+          source=56405f9ac4cc6f978f114e74b7c83ef4785b8859
+          base=7529fe2aa9ca20906ae59d421015230072454eb0
+          test "$(git rev-parse "$source^1")" = "$base"
+          test "$(git diff --name-only "$base" "$source" | LC_ALL=C sort)" = $'src/js/runtime/contabo-supervised-node.cjs\ntest/js/runtime/contabo-supervised-node.test.cjs'
+          test "$(git rev-parse HEAD^1)" = "$source"
+          test "$(git diff --name-only "$source" HEAD)" = '.github/workflows/contabo-emergency-witness-source-v1.yml'
+          test "$(git show "$base:src/js/runtime/contabo-supervised-node.cjs" | sha256sum | cut -d ' ' -f1)" = 3efb499c20f94504d851aa604fff49ea617a0eb001b20a128e22030e0450d216
+          test "$(sha256sum src/js/runtime/contabo-supervised-node.cjs | cut -d ' ' -f1)" = d2c1c4d4819758fa5e9d6aa16df0ca78806b826cadf3d6e001b3b063888151e5
+          test "$(node -p 'require("./package.json").version')" = 0.24.5
+      - name: Real Linux root-owned atomic replacement and refusal regression
+        shell: bash
+        run: |
+          set -eo pipefail
+          sudo env ODISSEU_REAL_ROOT_WITNESS_RACE=1 "$(command -v node)" --test test/js/runtime/contabo-supervised-node.test.cjs | tee "$RUNNER_TEMP/witness-race.log"
+          grep -Fq ACTUAL_ROOT_ATOMIC_WITNESS_ZERO_LINK_REPLACEMENT_PASS "$RUNNER_TEMP/witness-race.log"
+      - name: Pack exact public supervisor bytes, no release authority
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 - <<'PY'
+          from pathlib import Path
+          import hashlib,json,os,subprocess
+          source='56405f9ac4cc6f978f114e74b7c83ef4785b8859';prior='7529fe2aa9ca20906ae59d421015230072454eb0'
+          def git(*args):return subprocess.check_output(['git',*args])
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          target=Path(os.environ['RUNNER_TEMP'])/'emergency-supervisor';target.mkdir()
+          paths={'supervisor.cjs':'src/js/runtime/contabo-supervised-node.cjs','supervisor.test.cjs':'test/js/runtime/contabo-supervised-node.test.cjs'}
+          files={name:git('show',source+':'+path) for name,path in paths.items()}
+          for name,raw in files.items():(target/name).write_bytes(raw)
+          manifest={'protocol':'odisseu-contabo-emergency-supervisor-public-source-v1','repository':'caioclavico/odisseu-zapbot','repositoryId':1317446134,'sourceSha':source,'sourceTreeSha':git('rev-parse',source+'^{tree}').decode().strip(),'priorSourceSha':prior,'version':'v0.24.5','priorSupervisorSha256':sha(git('show',prior+':'+paths['supervisor.cjs'])),'workflowSourceSha':os.environ['GITHUB_SHA'],'workflowSha256':sha(Path('.github/workflows/contabo-emergency-witness-source-v1.yml').read_bytes()),'runId':int(os.environ['GITHUB_RUN_ID']),'runAttempt':int(os.environ['GITHUB_RUN_ATTEMPT']),'files':{k:sha(v) for k,v in files.items()},'releaseAuthority':False}
+          (target/'manifest.json').write_bytes(json.dumps(manifest,sort_keys=True,separators=(',',':'),ensure_ascii=True).encode('ascii'))
+          PY
+      - name: Upload immutable public source artifact (no deployment)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: contabo-emergency-supervisor-v1-56405f9ac4cc6f978f114e74b7c83ef4785b8859
+          path: ${{ runner.temp }}/emergency-supervisor/
+          if-no-files-found: error
+          retention-days: 90
