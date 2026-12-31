@@ -13,6 +13,7 @@ from github_node_provenance_v2 import BASE,REPO_ID,WORKFLOW,repository,identifie
 from canonical_lineage_v2 import ARTIFACT,ARTIFACT_SOURCE,TREE,MANIFEST as CANONICAL_MANIFEST,CORRECTION_BLOBS
 
 CANONICAL_BASELINE='7529fe2aa9ca20906ae59d421015230072454eb0'
+EMERGENCY_BASELINE='56405f9ac4cc6f978f114e74b7c83ef4785b8859'
 CANONICAL_CORRECTED_TREE='5ed3b92e04c114aac27f56f17df59c3971d57641'
 CANONICAL_ARTIFACT_ID=18164235185
 CANONICAL_RUN_ID=52564886437
@@ -133,10 +134,30 @@ def successor_files(raw,policy,enrollment):
         result[k]=b
     return result
 
+def verify_emergency_baseline(api,download,git_read):
+    """The emergency image changed only its fixed supervisor outside the
+    ordinary five slots. Verify the exact separately authorized public patch,
+    its immediate Git parent and byte scope, then use the original immutable
+    canonical slot artifact. No general ancestor or missing-artifact fallback.
+    """
+    from emergency_supervisor_provenance_v1 import verify,ARTIFACT as ID,SIZE,ZIP_SHA,TREE,TEST_SHA
+    from emergency_witness_image_v1 import FIXED_SOURCE,BASE_SOURCE,OLD,NEW
+    require(BASE_SOURCE==CANONICAL_BASELINE and FIXED_SOURCE==EMERGENCY_BASELINE and git_read('rev-parse',FIXED_SOURCE+'^1').strip().decode()==BASE_SOURCE and git_read('rev-parse',FIXED_SOURCE+'^{tree}').strip().decode()==TREE,'previous-emergency-source-lineage')
+    path='src/js/runtime/contabo-supervised-node.cjs';test='test/js/runtime/contabo-supervised-node.test.cjs'
+    changed=git_read('diff','--no-renames','--name-only','-z',BASE_SOURCE,FIXED_SOURCE).decode().strip('\0').split('\0')
+    require(set(changed)=={path,test} and sha(git_read('show',BASE_SOURCE+':'+path))==OLD and sha(git_read('show',FIXED_SOURCE+':'+path))==NEW and sha(git_read('show',FIXED_SOURCE+':'+test))==TEST_SHA,'previous-emergency-only-supervisor')
+    supervisor,manifest=verify(download(ID,SIZE,ZIP_SHA),api)
+    require(sha(supervisor)==NEW,'previous-emergency-supervisor')
+    return {'emergencySupervisorArtifactId':ID,'emergencySupervisorArtifactSha256':ZIP_SHA,'emergencySupervisorManifestSha256':manifest,'canonicalSlotSourceSha':BASE_SOURCE}
+
 def restore_previous(enrollment,policy,target,*,api,download=download_by_id,git_read=git):
     need_source=enrollment['previousSourceSha']
     require(repository(api(BASE)),'previous-repository')
-    if need_source==CANONICAL_BASELINE:
+    emergency=None
+    if need_source==EMERGENCY_BASELINE:
+        require(enrollment['previousVersion']=='v0.24.5','previous-emergency-version')
+        emergency=verify_emergency_baseline(api,download,git_read);verify_canonical_git(git_read=git_read);d=canonical_descriptor(api)
+    elif need_source==CANONICAL_BASELINE:
         require(enrollment['previousVersion']=='v0.24.5','previous-canonical-version')
         verify_canonical_git(git_read=git_read);d=canonical_descriptor(api)
     else:d=successor_descriptor(api,need_source)
@@ -144,10 +165,10 @@ def restore_previous(enrollment,policy,target,*,api,download=download_by_id,git_
     require(type(raw) is bytes and len(raw)==size and sha(raw)==digest,'previous-artifact-download-pin')
     # No extraction to arbitrary archive-specified paths. Only reviewed
     # immutable NodePolicy slots are allocated after every signed hash passes.
-    files=canonical_files(raw,policy) if need_source==CANONICAL_BASELINE else successor_files(raw,policy,enrollment)
+    files=canonical_files(raw,policy) if need_source in (CANONICAL_BASELINE,EMERGENCY_BASELINE) else successor_files(raw,policy,enrollment)
     require({k:sha(v) for k,v in files.items()}==enrollment['baselineFileHashes'],'previous-signed-baseline-file-pin')
     path=pathlib.Path(target);require(not os.path.lexists(path),'previous-tree-exists')
     path.mkdir(mode=0o700)
     for k,v in policy.slots.items():
         p=path/v.removeprefix('/app/');p.parent.mkdir(parents=True,exist_ok=True);exclusive(p,files[k])
-    return {'sourceSha':need_source,'artifactId':a,'artifactSha256':digest,'slotsVerified':len(files),'releaseAuthority':False}
+    return {'sourceSha':need_source,'artifactId':a,'artifactSha256':digest,'slotsVerified':len(files),'releaseAuthority':False,**(emergency or {})}

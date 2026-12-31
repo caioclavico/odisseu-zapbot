@@ -5,7 +5,7 @@ from emergency_witness_image_v1 import *
 
 class Fixture(unittest.TestCase):
  def setUp(self):
-  root=Path(__file__).resolve().parents[4];self.new=(root/PATH.removeprefix('app/')).read_bytes();self.old=subprocess.check_output(['git','show',BASE_SOURCE+':'+PATH.removeprefix('app/')],cwd=root)
+  root=Path(__file__).resolve().parents[4];self.new=(root/PATH.removeprefix('app/')).read_bytes();self.old=(Path(__file__).resolve().parent/'test_fixtures/emergency-prior-supervisor.cjs').read_bytes();self.assertEqual(sha(self.old),OLD)
   self.req={k:'a'*64 for k in FIELDS if k.endswith('Sha256')};self.req.update(protocol=PROTOCOL,priorSourceSha=BASE_SOURCE,reviewedSourceSha=FIXED_SOURCE,version='v0.24.5',oldNodeImage=BASE_IMAGE,oldSupervisorSha256=OLD,newSupervisorSha256=NEW,releaseAuthority=False)
   self.parent={'Id':BASE_IMAGE,'Architecture':'amd64','Os':'linux','RootFS':{'Layers':['sha256:'+'a'*64]},'Config':{'User':'1000:1000'}}
   self.child=copy.deepcopy(self.parent);self.child['Id']='sha256:'+'b'*64

@@ -58,3 +58,23 @@ class ImmutablePreviousTest(unittest.TestCase):
    with self.assertRaises(Refused):canonical_descriptor(get)
    obj[k]=old
 if __name__=='__main__':unittest.main()
+
+class EmergencyBaseline(unittest.TestCase):
+ def test_only_exact_emergency_predecessor_uses_original_signed_slots(self):
+  from unittest.mock import patch,Mock
+  import baseline_ci_artifact_v2 as m
+  f=fixture_module.GitHubNodeArtifact();f.setUp();e={**f.enrollment,'previousSourceSha':m.EMERGENCY_BASELINE,'previousVersion':'v0.24.5','baselineFileHashes':{k:sha(v) for k,v in f.new.items()}};policy=f.policy
+  with tempfile.TemporaryDirectory() as d:
+   path=pathlib.Path(d)/'previous';api=lambda p:f.repo
+   with patch.object(m,'verify_emergency_baseline',return_value={'canonicalSlotSourceSha':m.CANONICAL_BASELINE}) as em,patch.object(m,'verify_canonical_git'),patch.object(m,'canonical_descriptor',return_value=(99,len(f.raw),sha(f.raw))),patch.object(m,'canonical_files',return_value=f.new),patch.object(m,'successor_descriptor',side_effect=AssertionError('ordinary successor must not be used for exact emergency')):
+    r=m.restore_previous(e,policy,path,api=api,download=lambda *a:f.raw);self.assertEqual(r['sourceSha'],m.EMERGENCY_BASELINE);self.assertEqual(r['canonicalSlotSourceSha'],m.CANONICAL_BASELINE);em.assert_called_once()
+    bad={**e,'baselineFileHashes':{**e['baselineFileHashes'],'bundle':'0'*64}};with_path=pathlib.Path(d)/'bad'
+    with self.assertRaises(Refused):m.restore_previous(bad,policy,with_path,api=api,download=lambda *a:f.raw)
+    self.assertFalse(with_path.exists())
+    with self.assertRaises(Refused):m.restore_previous({**e,'previousVersion':'v0.24.6'},policy,with_path,api=api,download=lambda *a:f.raw)
+ def test_no_general_fallback_on_other_source(self):
+  from unittest.mock import patch
+  import baseline_ci_artifact_v2 as m
+  f=fixture_module.GitHubNodeArtifact();f.setUp();e={**f.enrollment,'previousSourceSha':'f'*40,'previousVersion':'v0.24.5'}
+  with tempfile.TemporaryDirectory() as d,patch.object(m,'verify_emergency_baseline',side_effect=AssertionError('other source cannot use emergency fallback')),patch.object(m,'successor_descriptor',side_effect=Refused('missing ordinary artifact')):
+   with self.assertRaises(Refused):m.restore_previous(e,f.policy,pathlib.Path(d)/'previous',api=lambda p:f.repo)
