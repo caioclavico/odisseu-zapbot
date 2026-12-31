@@ -12,11 +12,11 @@ class LocalClaim:
  _canonical=staticmethod(physical_claim._canonical)
  witness_pins=staticmethod(physical_claim.witness_pins)
 class Docker:
- def __init__(self,ids,new):
-  self.ids=dict(ids);self.ids['staged-node']=new;self.removed=[];self.fail=False
+ def __init__(self,ids,new,old_image=I('a')):
+  self.old_image=old_image;self.ids=dict(ids);self.ids['staged-node']=new;self.removed=[];self.fail=False
  def inspect(self,k,cid):
   role=next(r for r,v in self.ids.items() if v==cid)
-  return {'Id':cid,'Image':I('a') if role=='node' else I('d') if role=='staged-node' else I('b'),
+  return {'Id':cid,'Image':self.old_image if role=='node' else I('d') if role=='staged-node' else I('b'),
     'State':{'Status':'exited','Running':False,'Pid':0,'OOMKilled':False},'RestartCount':0,'Config':{'User':'1000'}}
  def call(self,cmd,cid):
   assert cmd=='rm' and self.ids['node']==cid
@@ -24,6 +24,7 @@ class Docker:
   if self.fail:raise ValueError('synthetic interrupted after removal')
   return cid.encode()
 class PromotionTest(unittest.TestCase):
+ old_image=I('a')
  def setUp(self):
   t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);self.d=pathlib.Path(t.name).resolve()
   root=self.d/'root';root.mkdir(mode=0o700)
@@ -31,8 +32,8 @@ class PromotionTest(unittest.TestCase):
   journal=self.d/'claim';journal.mkdir(mode=0o700);self.paths=Paths(root,journal);self.api=LocalClaim(journal)
   self.oldstage=root/'cutover'/'ban-0244-v1';self.oldstage.mkdir(mode=0o700)
   self.proof=self.d/'proof';self.proof.mkdir(mode=0o700)
-  self.oldtop={'roles':{k:{'id':H(str(i+1)),'image_id':I('a') if k=='node' else I('b')} for i,k in enumerate(ROLES)}}
-  self.old=roles(self.oldtop);self.new_node=H('9');self.docker=Docker(self.old,self.new_node)
+  self.oldtop={'roles':{k:{'id':H(str(i+1)),'image_id':self.old_image if k=='node' else I('b')} for i,k in enumerate(ROLES)}}
+  self.old=roles(self.oldtop);self.new_node=H('9');self.docker=Docker(self.old,self.new_node,self.old_image)
   c={'version':2,'generation':1,'host_id':'synthetic-source','host_boot_id':str(uuid.uuid4()),'storage_id':'synthetic-storage',
    'source_fence_sha256':H('1'),'import_proof_sha256':H('2'),'topology_sha256':sha(canonical(self.oldtop)),
    'instance_id':str(uuid.uuid4()),'lease_id':str(uuid.uuid4()),'writer_container_id':self.old['writer'],'peer_container_id':self.old['peer'],
@@ -55,7 +56,7 @@ class PromotionTest(unittest.TestCase):
   self.ret={**self.src,'status':'TERMINATED','attachedDiskCount':0}
   oldret={'claimSha256':self.oldclaim['sha256'],'sourceFenceSha256':c['source_fence_sha256'],'targetImportSha256':c['import_proof_sha256'],'bases':{'pokemon-db-basis':1,'platform-db-basis':2}}
   r=exclusive(self.oldstage/'retirement.json',canonical(oldret));cs=exclusive(self.oldstage/'controller.py',b'# old controller');ps=exclusive(self.oldstage/'prove-release.py',b'# old proof');exclusive(self.oldstage/'seal.json',canonical({'claimSha256':self.oldclaim['sha256'],'retirementSha256':r,'controllerSha256':cs}))
-  exclusive(self.oldstage/'readmission.json',canonical({'enrollmentSha256':self.p['current']['enrollmentSha256'],'newNode':self.old['node'],'newWriter':self.old['writer'],'newWriterTunnel':self.old['writer-tunnel'],'nodeImage':I('a'),'writerImage':I('b'),'controllerSha256':cs,'releaseProofSha256':ps}))
+  exclusive(self.oldstage/'readmission.json',canonical({'enrollmentSha256':self.p['current']['enrollmentSha256'],'newNode':self.old['node'],'newWriter':self.old['writer'],'newWriterTunnel':self.old['writer-tunnel'],'nodeImage':self.old_image,'writerImage':I('b'),'controllerSha256':cs,'releaseProofSha256':ps}))
   exclusive(self.oldstage/'REVOKED',b'revoked\n');self.probe=exclusive(self.oldstage/'probe-node-hydration.cjs',b'// synthetic\n')
   self.newtop=copy.deepcopy(self.oldtop);self.newtop['roles']['node'].update(id=self.new_node,image_id=I('d'))
   new_digest=exclusive(self.proof/'candidate-topology.json',canonical(self.newtop))
@@ -102,3 +103,33 @@ class PromotionTest(unittest.TestCase):
   with self.assertRaises(Refused):self.run_promotion()
   self.assertEqual(self.docker.removed,[])
 if __name__=='__main__':unittest.main()
+
+class EmergencyPromotionTest(unittest.TestCase):
+ from emergency_witness_image_v1 import BASE_IMAGE
+ old_image=BASE_IMAGE
+ setUp=PromotionTest.setUp
+ observed=PromotionTest.observed
+ def test_distinct_signed_emergency_cas_and_no_normal_journal(self):
+  from emergency_frozen_authority_v1 import FrozenPromotion,EVIDENCE,OWNER,PHASE,PROTOCOL,PINS,O_FIELDS
+  from emergency_witness_image_v1 import BASE_SOURCE,FIXED_SOURCE,BASE_IMAGE,OLD,NEW,FIELDS
+  from test_emergency_frozen_authority_v1 import sign,verify
+  from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+  i={**self.p['current'],'revision':BASE_SOURCE,'version':'v0.24.5','images':{'node':BASE_IMAGE,'writer':I('b')}}
+  newstage=self.oldstage.with_name('release-'+'a'*64);self.oldstage.rename(newstage);self.oldstage=newstage
+  (self.oldstage/'REVOKED').unlink();exclusive(self.oldstage/'REVOKED',b'authorized root lifecycle maintenance\n')
+  root,site=Ed25519PrivateKey.generate(),Ed25519PrivateKey.generate()
+  e={k:'a'*64 for k in PINS if k.endswith('Sha256')};e.update(protocol=EVIDENCE,kind='root-exact-runtime-fence-no-release',priorIdentity=i,stage=self.oldstage.name,checkpointFloor=self.cp,nodeId=self.old['node'],writerId=self.old['writer'],observedAt=90,releaseAuthority=False,sealSha256=sha((self.oldstage/'seal.json').read_bytes()),priorReleaseSha256=sha(published(self.paths)['release'][0].read_bytes()),priorReleaseAttemptSha256=sha(published(self.paths)['attempt'][0].read_bytes()),priorNodeMarkerSha256=sha(self.before))
+  er=sign(root,EVIDENCE,e);p={k:'a'*64 for k in O_FIELDS if k.endswith('Sha256')};p.update(protocol=PROTOCOL,oldBuilderTreeSha='a'*40,reviewedBuilderTreeSha='b'*40,reviewedExecutorSourceSha='c'*40,action='stage-supervisor-only-frozen',ticket='7'*48,approvedAt=95,expiresAt=125,priorSourceSha=BASE_SOURCE,reviewedSourceSha=FIXED_SOURCE,version='v0.24.5',oldNodeImage=BASE_IMAGE,oldSupervisorSha256=OLD,newSupervisorSha256=NEW,frozenEvidenceSha256=sha(er),releaseAuthority=False,**{k:i[k] for k in ('claimSha256','topologySha256','enrollmentSha256')})
+  proof={'status':'EMERGENCY_SUPERVISOR_ONLY_IMAGE_VERIFIED_NO_RELEASE','sourceSha':FIXED_SOURCE,'version':'v0.24.5','oldImage':BASE_IMAGE,'newImage':I('d'),'oldSupervisorSha256':OLD,'newSupervisorSha256':NEW,'copyLayerSha256':'b'*64,'releaseAuthority':False}
+  owner_raw=sign(site,OWNER,p)
+  from emergency_frozen_transition_v1 import IMAGE_DOMAIN
+  image_raw=sign(root,IMAGE_DOMAIN,{**proof,'protocol':IMAGE_DOMAIN,'kind':'root-emergency-supervisor-only-image-verified','ticket':p['ticket'],'ownerApprovalSha256':sha(owner_raw),'frozenEvidenceSha256':sha(er),'artifactSha256':p['artifactSha256']})
+  cap=FrozenPromotion(owner_raw,verify(site),er,verify(root),lambda:100,image_raw,self.cp);self.p=cap.plan
+  new=self.stage.with_name('release-'+sha(canonical(self.p)));self.stage.rename(new);self.stage=new
+  (self.stage/'stage-code.json').unlink();hashes={n:sha((self.stage/n).read_bytes()) for n in ('controller.py','prove-release.py','start-frozen.py')};exclusive(self.stage/'stage-code.json',canonical({'status':'NODE_SUCCESSOR_STAGE_CODE_PREPARED_NO_RELEASE','stage':self.stage.name,'planSha256':sha(canonical(self.p)),'releaseAuthority':False,'sourceFenceUnchanged':True,'stageHashes':hashes}))
+  calls=[]
+  def journal(p,n):calls.append(n);return p==cap.plan and n==PHASE
+  def run(emergency):return promote(self.p,self.cp,self.paths,self.d/'archive',self.stage,self.proof,self.oldstage,self.src,lambda:copy.deepcopy(self.ret),self.observed,lambda:copy.deepcopy(self.native),self.api,self.docker,lambda t,c,old:t==self.newtop and c['claim']['writer_container_id']==self.old['writer'],journal,lambda *a:True,self.probe,owner_uid=os.getuid(),emergency=emergency)
+  with self.assertRaises(Refused):run(None)
+  self.assertEqual(self.docker.removed,[])
+  self.assertTrue(matches(HEX64,run(cap)));self.assertTrue(calls and set(calls)=={PHASE});self.assertNotEqual(self.api.read_root_claim()['sha256'],self.oldclaim['sha256']);self.assertEqual(self.docker.removed,[self.old['node']]);self.assertFalse(published(self.paths)['release'][0].exists())

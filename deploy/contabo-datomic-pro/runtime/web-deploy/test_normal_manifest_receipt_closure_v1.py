@@ -17,7 +17,10 @@ def materialize(folder,old=False):
     observed={}
     for n,h in m.items():
         file=HERE.parent/n if n=='topology_guard_wiring.py' else HERE/n
-        b=file.read_bytes();observed[n]=sha(b);(d/n).write_bytes(b)
+        historical=HERE/'test_fixtures'/'post-coherent-429-normal'/n
+        # Keep the exact independently validated #429 compatibility fixture;
+        # altered files in later protocols must not redefine that old delta.
+        b=historical.read_bytes() if historical.is_file() else file.read_bytes();observed[n]=sha(b);(d/n).write_bytes(b)
     require({n for n,h in observed.items() if h!=m[n]}==POST_COHERENT_OLD.keys() and all(m[n]==h for n,h in POST_COHERENT_OLD.items()) and all(observed[n]==h for n,h in POST_COHERENT_NEW.items()),'normal-fixture-reviewed-delta')
     if old:
         b=(HERE/'test_fixtures'/'coherent-repair-old-receipt-module.py').read_bytes()

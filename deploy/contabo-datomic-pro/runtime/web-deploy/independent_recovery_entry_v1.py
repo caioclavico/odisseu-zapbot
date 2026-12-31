@@ -52,10 +52,11 @@ def reviewed_owner(record,normal_site):
     from executor_code_runtime_reconcile_v1 import PROTOCOL as RECONCILE_CODE
     from coherent_frozen_host_upgrade_v2 import PROTOCOL as COHERENT
     from coherent_frozen_repair_v1 import PROTOCOL as REPAIR
+    from emergency_frozen_authority_v1 import PROTOCOL as EMERGENCY,OWNER as EMERGENCY_OWNER
     from prior_restore_reconciliation_v2 import PROTOCOL as V2,signed
     from plan_contract import decode,require,matches,HEX40
     approval_raw=record['approvalEnvelope'].encode('ascii');owner=decode(decode(approval_raw)['payload'].encode('ascii'))
-    require(owner['protocol'] in (V2,V3,V4,BOOT,COLD_BOOT,V5,INCIDENT,CODE_ONLY,RECONCILE_CODE,COHERENT,REPAIR) and signed(approval_raw,owner['protocol'],normal_site)==owner and matches(HEX40,owner.get('reviewedSourceSha')),'independent-reviewed-source')
+    require(owner['protocol'] in (V2,V3,V4,BOOT,COLD_BOOT,V5,INCIDENT,CODE_ONLY,RECONCILE_CODE,COHERENT,REPAIR,EMERGENCY) and signed(approval_raw,EMERGENCY_OWNER if owner['protocol']==EMERGENCY else owner['protocol'],normal_site)==owner and matches(HEX40,owner.get('reviewedExecutorSourceSha' if owner['protocol']==EMERGENCY else 'reviewedSourceSha')),'independent-reviewed-source')
     return owner
 def main():
     need(sys.flags.isolated and sys.dont_write_bytecode and len(sys.argv)==2 and sys.argv[1] in ('root','transport') and pathlib.Path(__file__).resolve()==CODE/'independent_recovery_entry_v1.py')
@@ -97,6 +98,9 @@ def main():
     bk=load_der_private_key(read0(NORMAL/'identity'/'baseline-signing.der',0,0o600,256),None);need(isinstance(bk,Ed25519PrivateKey))
     der=bk.public_key().public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo);bp=base64.b64encode(der).decode('ascii');bpin=sha(der)
     parent=parent_chain(NORMAL,NORMAL,normal_site,normal_root,full=False,installed_manifest=nm,baseline_public=bp,baseline_pin=bpin)
+    if not changed and np.get('recoveryProtocol')=='emergency-witness-image-v1':
+        from emergency_frozen_resume_guard_v1 import require_resumed
+        require_resumed(NORMAL,np,normal_site,normal_root,p)
     if not changed and np.get('recoveryProtocol')=='coherent-frozen-repair-v1':
         from coherent_frozen_repair_resume_guard_v1 import require_resumed
         require_resumed(NORMAL,np,normal_site,normal_root,p)
@@ -192,7 +196,7 @@ def main():
     if pending_checkpoint or checkpoint_transition or (not changed and active is None and (len(lineage['edges'])>=8 or parent['depth']>=7)):
         from independent_healthy_checkpoint_v5 import cycle as checkpoint_cycle
         print(checkpoint_cycle(j,enrollment,key,site,normal_site,normal_root,IN,OUT,transport_uid=uid,clock=clock,normal_profile=sha(normal),resume_adapter=ResumeAdapter(normal_site,normal_root)),flush=True);return
-    print(web_cycle(j,normal_j,enrollment,site,key,verify_root,observer,restore_adapter,IN,OUT,transport_uid=uid,clock=clock,normal_profile=sha(normal),normal_manifest=sha(nm),normal_builder=np['builderTreeSha'],normal_source=owner['reviewedSourceSha'],parent_activation=parent['activationCompleteSha256'],normal_site=normal_site,normal_root=normal_root,review_call=lambda source:prior_review(source,normal=bool(lineage and lineage['edges'])),stage_call=stage,activate_call=activate,resume_adapter=ResumeAdapter(normal_site,normal_root),receipt_recover=recover_receipt),flush=True)
+    print(web_cycle(j,normal_j,enrollment,site,key,verify_root,observer,restore_adapter,IN,OUT,transport_uid=uid,clock=clock,normal_profile=sha(normal),normal_manifest=sha(nm),normal_builder=np['builderTreeSha'],normal_source=owner['reviewedExecutorSourceSha'] if np.get('recoveryProtocol')=='emergency-witness-image-v1' else owner['reviewedSourceSha'],parent_activation=parent['activationCompleteSha256'],normal_site=normal_site,normal_root=normal_root,review_call=lambda source:prior_review(source,normal=bool(lineage and lineage['edges'])),stage_call=stage,activate_call=activate,resume_adapter=ResumeAdapter(normal_site,normal_root),receipt_recover=recover_receipt),flush=True)
 if __name__=='__main__':
     try:main()
     except Exception as exc:print('INDEPENDENT_RECOVERY_REFUSED_PRESERVED',type(exc).__name__,flush=True);raise SystemExit(2)

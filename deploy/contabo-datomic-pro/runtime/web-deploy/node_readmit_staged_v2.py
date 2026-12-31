@@ -39,15 +39,19 @@ def check_node(x,node_id,image):
        all(type(v) is str and '=' in v and '\x00' not in v and '\n' not in v for v in c['Env']),'readmit-env')
     return c['Env']
 
-def stage_node(p,old_topology,root,observe,source_expected,docker,validate_prepared,verify_inverse,verify_seccomp,*,owner_uid=0):
+def stage_node(p,old_topology,root,observe,source_expected,docker,validate_prepared,verify_inverse,verify_seccomp,*,owner_uid=0,emergency=None):
     root=Path(root);directory(root,owner_uid,0o700)
+    if emergency is not None:
+        from emergency_frozen_authority_v1 import FrozenPromotion,OPERATION
+        require(type(emergency) is FrozenPromotion and p['operation']==OPERATION and emergency.check(p),'readmit-emergency-authority')
+    else:require(p['operation'] in ('publish','rollback'),'readmit-normal-operation')
     require(p['changedRoles']==['node'] and p['schemaChange'] is False and p['announcement']['mode']=='none' and
             p['current']['images']['writer']==p['candidate']['images']['writer'],'readmit-node-scope')
     require(sha(canonical(old_topology))==p['current']['topologySha256'],'readmit-topology-pin')
     old=roles(old_topology);n=old['node'];require(all(matches(HEX64,x) for x in old.values()),'readmit-node-ids')
     def safe():
         s=observe();verify_source(s['source'],source_expected)
-        require(s['controllerInactive'] is True and s['frameAbsent'] is True and s['drainVerified'] is True and
+        require(s['controllerInactive'] is True and s['frameAbsent'] is True and s.get('fenceVerified' if emergency is not None else 'drainVerified') is True and
                s['topologySha256']==p['current']['topologySha256'] and s['enrollmentSha256']==p['current']['enrollmentSha256'] and
                s['claimSha256']==p['current']['claimSha256'] and s['holdersStopped']==old,'readmit-incumbent-drift')
     safe()
@@ -58,7 +62,7 @@ def stage_node(p,old_topology,root,observe,source_expected,docker,validate_prepa
     image=p['candidate']['images']['node'];require(matches(IMAGE,image),'readmit-image')
     parent=docker.inspect('image',p['current']['images']['node']);candidate=docker.inspect('image',image)
     require(candidate['Id']==image and parent['Id']==p['current']['images']['node'],'readmit-image-drift')
-    if p['operation']=='publish':require(same_runtime_config(parent,candidate),'readmit-image-config')
+    if p['operation']=='publish' or emergency is not None:require(same_runtime_config(parent,candidate),'readmit-image-config')
     else:require(p['operation']=='rollback' and verify_inverse(p,parent,candidate) is True,'readmit-rollback-inverse')
     # No spec from remote input. Preserve the exact immutable incumbent topology.
     nets=old_topology['networks'];app,egress=nets['app'],nets['egress']

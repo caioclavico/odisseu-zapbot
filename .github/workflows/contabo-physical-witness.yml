@@ -94,7 +94,10 @@ jobs:
         run: |
           clojure -J-Xmx1024m -M -e "(require 'pokemon.tests.host-witness-test 'pokemon.tests.pro-runtime-test 'pokemon.tests.pro-supervised-test)(let [r (clojure.test/run-tests 'pokemon.tests.host-witness-test 'pokemon.tests.pro-runtime-test 'pokemon.tests.pro-supervised-test)] (shutdown-agents) (System/exit (+ (:fail r) (:error r))))"
       - name: Node transport admission and fail-closed witness
-        run: node --test test/js/runtime/contabo-supervised-node.test.cjs
+        run: |
+          set -o pipefail
+          sudo env ODISSEU_REAL_ROOT_WITNESS_RACE=1 "$(command -v node)" --test test/js/runtime/contabo-supervised-node.test.cjs | tee /tmp/odisseu-witness-race.log
+          grep -Fq ACTUAL_ROOT_ATOMIC_WITNESS_ZERO_LINK_REPLACEMENT_PASS /tmp/odisseu-witness-race.log
       - name: Durable claim, no authority
         run: |
           cd deploy/contabo-datomic-pro/runtime

@@ -203,6 +203,8 @@ print("NORMAL_ONLY_AUTHENTIC_REPAIR_LINEAGE_AND_GENESIS_PASS")
 """
             result=child(isolated,script,x.base,x.code/"manifest.json",self.ibase/"enrollment.json",ss,sp,rs,rp,x.bpub,x.bpin,sha(crr))
             self.assertEqual(result.returncode,0,result.stderr);self.assertIn("NORMAL_ONLY_AUTHENTIC_REPAIR_LINEAGE_AND_GENESIS_PASS",result.stdout)
+        if getattr(self,'emergency_mode',False):
+            self.emergency_transition(x,gg,cnp,cm,cim,cnb,crr,cdone,cs,independent_site,common);return
         # A code-only repair correction may follow the actually authenticated
         # and resumed coherent repair epoch without changing any holder.
         import executor_code_transition_v1 as post

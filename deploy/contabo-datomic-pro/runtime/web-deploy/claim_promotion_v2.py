@@ -72,7 +72,7 @@ def check_native(row,cp,claim):
 
 def promote(p,frozen,paths,archive,stage_dir,proof_dir,old_stage,source_expected,source_observe,
             observe_stopped,native_observe,claim_api,docker,verify_inventory,check_journal,
-            historical_closure,probe_sha,*,owner_uid=0):
+            historical_closure,probe_sha,*,owner_uid=0,emergency=None):
     """Root-local single-holder promotion; only a prepared enrollment returned.
 
     claim_api is the installed physical_claim module, pinned outside this
@@ -80,12 +80,18 @@ def promote(p,frozen,paths,archive,stage_dir,proof_dir,old_stage,source_expected
     verify_inventory must validate all containers, network, mounts and native
     stores via exact physical_topology; no filtering permitted on final call.
     """
+    phase_name='candidate_readmitted'
+    if emergency is not None:
+        from emergency_frozen_authority_v1 import FrozenPromotion,OPERATION,PHASE
+        require(type(emergency) is FrozenPromotion and p['operation']==OPERATION and emergency.check(p),'promotion-emergency-authority')
+        phase_name=PHASE
+    else:require(p.get('operation','publish') in ('publish','rollback'),'promotion-normal-operation')
     root=paths.root;archive,stage_dir,proof_dir,old_stage=map(Path,(archive,stage_dir,proof_dir,old_stage))
     require(root.is_absolute() and paths.journal.is_absolute() and claim_api.ROOT_JOURNAL==paths.journal,'promotion-path')
     require(p['changedRoles']==['node'] and p['schemaChange'] is False and p['announcement']['mode']=='none' and
       p['current']['images']['writer']==p['candidate']['images']['writer'] and
       covers(frozen,p['checkpoint']),'promotion-node-scope')
-    require(check_journal(p,'candidate_readmitted') is True,'promotion-journal')
+    require(check_journal(p,phase_name) is True,'promotion-journal')
     safe_dir(archive.parent,owner_uid,0o700);safe_dir(stage_dir,owner_uid,0o700);safe_dir(proof_dir,owner_uid,0o700)
     safe_dir(old_stage,owner_uid,0o700)
     require(old_stage.parent==root/'cutover' and old_stage.name!=stage_dir.name and
@@ -134,7 +140,9 @@ def promote(p,frozen,paths,archive,stage_dir,proof_dir,old_stage,source_expected
         oldret['claimSha256']==oldclaim['sha256'] and oldret['sourceFenceSha256']==oc['source_fence_sha256'] and
         oldret['targetImportSha256']==oc['import_proof_sha256'] and historical_closure(oldpins,oldret) is True,
         'promotion-old-retirement')
-      read_exact(old_stage/'REVOKED',owner_uid,0o400,4096)
+      revoked=read_exact(old_stage/'REVOKED',owner_uid,0o400,4096)
+      if emergency is not None:
+          require(emergency.check(p) and revoked==b'authorized root lifecycle maintenance\n' and sha(oldraw['release'])==emergency.evidence['priorReleaseSha256'] and sha(oldraw['attempt'])==emergency.evidence['priorReleaseAttemptSha256'] and sha(oldraw['before'])==emergency.evidence['priorNodeMarkerSha256'] and old_stage.name==emergency.evidence['stage'] and sha(read_exact(old_stage/'seal.json',owner_uid,0o400,32768))==emergency.evidence['sealSha256'],'promotion-emergency-fence-evidence')
       probe=read_exact(old_stage/'probe-node-hydration.cjs',owner_uid,0o400,128000)
       require(matches(HEX64,probe_sha) and sha(probe)==probe_sha,'promotion-hydration-probe')
       # Read-only independently verified native identity/basis, exact frozen
@@ -143,7 +151,7 @@ def promote(p,frozen,paths,archive,stage_dir,proof_dir,old_stage,source_expected
       bases={k+'-db-basis':frozen['basis'][k] for k in ('pokemon','platform')}
       require(all(bases[k]>=oldret['bases'][k] for k in bases),'promotion-retirement-basis')
       def precheck(expected_ids,*,claim_current=True):
-        require(check_journal(p,'candidate_readmitted') is True,'promotion-journal')
+        require(check_journal(p,phase_name) is True,'promotion-journal')
         verify_source(source_observe(),source_expected)
         observed=observe_stopped()
         require(observed=={'controllerInactive':True,'frameAbsent':True,'writerFrozen':True,'nodeQuiescent':True,
@@ -177,7 +185,7 @@ def promote(p,frozen,paths,archive,stage_dir,proof_dir,old_stage,source_expected
         exclusive(archive/(k+'-metadata.json'),canonical({'id':cid,'image':item['Image'],'configSha256':sha(canonical(item['Config']))}))
       sync(archive)
       def phase(n,fn):
-        require(check_journal(p,'candidate_readmitted') is True,'promotion-journal')
+        require(check_journal(p,phase_name) is True,'promotion-journal')
         exclusive(archive/(n+'.intent'),canonical({'step':n,'claimSha256':newreceipt['sha256']}));sync(archive)
         out=fn();exclusive(archive/(n+'.done'),canonical({'step':n,'receipt':out}));sync(archive)
       d=root/'cutover'/stage_dir.name

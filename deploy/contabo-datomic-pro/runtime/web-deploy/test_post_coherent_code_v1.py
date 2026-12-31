@@ -6,7 +6,7 @@ from plan_contract import canonical,decode,sha,Refused
 class PostCoherentCode(unittest.TestCase):
  def setUp(self):
   self.src=pathlib.Path(v.__file__).parent
-  self.files={n:(self.src/n).read_bytes() for n in v.POST_COHERENT_OLD}
+  self.files={n:((self.src/'test_fixtures'/'post-coherent-429-normal'/n) if (self.src/'test_fixtures'/'post-coherent-429-normal'/n).is_file() else self.src/n).read_bytes() for n in v.POST_COHERENT_OLD}
   self.files.update({'coherent_frozen_repair_entry_v1.py':b'exact historical repair', 'other.py':b'unchanged', 'independent_recovery_entry_v1.py':b'independent only'})
   self.old={**v.POST_COHERENT_OLD,'coherent_frozen_repair_entry_v1.py':sha(self.files['coherent_frozen_repair_entry_v1.py']),'other.py':sha(self.files['other.py'])}
   self.ind={**self.old,'independent_recovery_entry_v1.py':sha(self.files['independent_recovery_entry_v1.py'])}
@@ -24,5 +24,5 @@ class PostCoherentCode(unittest.TestCase):
   with self.assertRaises(Refused):self.build()
   self.files['other.py']=b'unchanged';self.files['claim_promotion_v2.py']=b'arbitrary replacement'
   with self.assertRaises(Refused):self.build()
-  self.files['claim_promotion_v2.py']=(self.src/'claim_promotion_v2.py').read_bytes();self.old['root_service_v2.py']='d'*64;self.ind['root_service_v2.py']='d'*64
+  self.files['claim_promotion_v2.py']=(self.src/'test_fixtures'/'post-coherent-429-normal'/'claim_promotion_v2.py').read_bytes();self.old['root_service_v2.py']='d'*64;self.ind['root_service_v2.py']='d'*64
   with self.assertRaises(Refused):self.build()
