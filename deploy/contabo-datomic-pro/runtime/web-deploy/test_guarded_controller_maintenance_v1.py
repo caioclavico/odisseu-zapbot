@@ -15,7 +15,7 @@ class GuardedFiles(fixture.Incident):
     for n,b in self.old.items():exclusive(self.cr/n,b,0o400)
     self.ot={n:('old fixture template '+n).encode() for n in g.TEMPLATES};self.nt={n:('new fixture template '+n).encode() for n in g.TEMPLATES}
     for n,b in self.ot.items():exclusive(self.tr/n,b)
-    runtime=pathlib.Path(__file__).parent.parent;self.c=(runtime/'physical_topology.py').read_bytes();self.guard=(runtime/'topology_cycle_guard.py').read_bytes()
+    runtime=pathlib.Path(__file__).parent.parent;self.c=(runtime/'test_fixtures/first_guard/physical_topology.py').read_bytes();self.guard=(runtime/'test_fixtures/first_guard/topology_cycle_guard.py').read_bytes()
     with patch.object(g,'OLD_TOPOLOGY_SHA',self.oldcode['physical_topology.py']):self.review,_=g.plan(self.oldcode,self.ot,self.c,self.guard,lambda *a:self.nt)
     self.req.update(oldHostCodeManifestSha256=sha(canonical(self.review['oldCode'])),newHostCodeManifestSha256=sha(canonical(self.review['newCode'])),oldTemplateSha256=sha(canonical(self.review['oldTemplates'])),guardedTemplateSha256=sha(canonical(self.review['newTemplates'])));self.p.update(self.req);self.raw=envelope(self.site,v.PROTOCOL,self.p);self.frozen={'identity':self.repaired,'controllerInactive':True,'frameAbsent':True,'writerFrozen':True,'nodeQuiescent':True,'sourceRetired':True,'topologyVerified':True,'releaseAuthority':False}
     self.drain={'status':'ROOT_DRAIN_FROZEN_NO_RELEASE','enrollmentSha256':self.repaired['enrollmentSha256'],**{k:H('5') for k in ('drainSha256','preparedSha256','controllerBindingSha256','controllerStopEvidenceSha256')}}

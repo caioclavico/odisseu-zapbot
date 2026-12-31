@@ -1,4 +1,4 @@
-import copy,time,unittest
+import copy,time,unittest,io,contextlib,hashlib
 from unittest.mock import patch
 import physical_topology as t
 from test_physical_topology import setup,hx
@@ -34,6 +34,19 @@ class Membership(unittest.TestCase):
   self.client['Containers'][hx('e')]={'EndpointID':hx('f')}
   with self.assertRaisesRegex(t.TopologyRefused,'unexpected-protected-network-member'):self.check([self.missing,self.good,self.good])
   self.assertEqual(self.collect.call_count,1);self.assertEqual(self.consumed,0)
+ def test_extra_classification_sanitized_and_hard_fence(self):
+  for category,cid in [('unknown-holder',hx('f')),('wrong-network',self.plan['roles']['postgres']['id']),('enrolled-runtime-disagreement',self.cid)]:
+   sample=copy.deepcopy(self.good)
+   net=next(n for n in sample['networks'] if n['Name']=='client')
+   if category=='enrolled-runtime-disagreement':
+    next(c for c in sample['containers'] if c['Id']==cid)['State']['Running']=False
+   else:net['Containers'][cid]={'EndpointID':hx('e')}
+   log=io.StringIO()
+   with contextlib.redirect_stdout(log),self.assertRaisesRegex(t.TopologyRefused,'unexpected-protected-network-member'):
+    self.check([sample,self.good,self.good])
+   text=log.getvalue()
+   self.assertIn(category,text);self.assertIn(hashlib.sha256(cid.encode()).hexdigest(),text);self.assertNotIn(cid,text)
+   self.assertEqual(self.collect.call_count,1);self.assertEqual(self.consumed,0)
  def test_wrong_endpoint_never_retries(self):
   first=next(iter(self.client['Containers']));self.client['Containers'][first]['EndpointID']=hx('f')
   with self.assertRaises(t.TopologyRefused):self.check([self.missing,self.good,self.good])

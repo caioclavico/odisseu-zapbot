@@ -26,11 +26,27 @@ GUARD_MODULE="topology_cycle_guard.py"
 GUARDED_TOPOLOGY_SHA="e9e1cee6bf00f2d05af90fb4cd2cca39d920495e2918ef223fec6f67da9422c8"
 GUARD_SHA="0c5d4bcc5abacc9faf2691af033d784e876f47aa0e7e41b59c068fd79bbb8445"
 DEPLOYED_WITNESS_19S_SHA="5b77f26705dc4b30e13e3abc2a4a44f43069051dfda13d3722a83459fd086b30"
+COHERENT_HOST_CODE={
+    "physical_topology.py":"61aa73379d51d786aa48743e2c40d27819498725ae63aba4e800e197b2fdca23",
+    GUARD_MODULE:"f1a4a2d2a466fb7d7239137efb47dbcffb8b8369fe535fbb0faab4fd27619d8d",
+    "holder_kernel_continuity.py":"17e4ae2c73f99d0212a1982f1cf85d424935750bc0913b8fe76396bfb129fc26",
+    "coherent_topology_observation.py":"b452ac1bf40fbc00ed67a1306504726a7eefb3f19adb15b6ff06874d5f0da4b6",
+}
+# Retained exact historical coherent v1 for verification of already sealed
+# receipts; new installations must use the current reviewed four-file map.
+COHERENT_HOST_CODE_V1=dict(COHERENT_HOST_CODE)
+COHERENT_HOST_CODE=dict(COHERENT_HOST_CODE_V1,**{
+    "physical_topology.py":"e007cd14496a5ab7437f65eca1a44770ee43fae3f4016e355aebf7e2952551c2",
+    "coherent_topology_observation.py":"24bc66275e83355e74249452dc2e090bc08244555f619d67c3ca351ed5ed9fda",
+})
 def valid_host_code(code):
     if type(code) is not dict or not all(matches(HEX64,v) for v in code.values()):return False
-    if set(code)==set(HOST_CODE):return code["physical_topology.py"]!=GUARDED_TOPOLOGY_SHA
-    return (set(code)==set(HOST_CODE)|{GUARD_MODULE} and code["physical_topology.py"]==GUARDED_TOPOLOGY_SHA
-            and code[GUARD_MODULE]==GUARD_SHA and code["witness_emission.py"]==DEPLOYED_WITNESS_19S_SHA)
+    if set(code)==set(HOST_CODE):return code["physical_topology.py"] not in (GUARDED_TOPOLOGY_SHA,COHERENT_HOST_CODE["physical_topology.py"],COHERENT_HOST_CODE_V1["physical_topology.py"])
+    if set(code)==set(HOST_CODE)|{GUARD_MODULE}:
+        return (code["physical_topology.py"]==GUARDED_TOPOLOGY_SHA and code[GUARD_MODULE]==GUARD_SHA
+                and code["witness_emission.py"]==DEPLOYED_WITNESS_19S_SHA)
+    return (set(code)==set(HOST_CODE)|set(COHERENT_HOST_CODE) and
+            any(all(code[n]==v for n,v in version.items()) for version in (COHERENT_HOST_CODE,COHERENT_HOST_CODE_V1)) and code["witness_emission.py"]==DEPLOYED_WITNESS_19S_SHA)
 
 def code_bytes(path,digest,limit=1024*1024):
     st=path.lstat();require(path.resolve()==path and stat.S_ISREG(st.st_mode) and st.st_uid==0 and st.st_nlink==1 and

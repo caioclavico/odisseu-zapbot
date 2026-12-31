@@ -17,6 +17,7 @@ import healthy_checkpoint_v5 as checkpoint
 import runtime_incident_transition_v1 as incident_contract
 import executor_code_transition_v1 as code_contract
 import executor_code_runtime_reconcile_v1 as reconcile_code
+import coherent_frozen_transition_v2 as coherent
 from runtime_incident_evidence_v1 import PROTOCOL as INCIDENT_EVIDENCE, validate as validate_incident
 from lifecycle_v2 import covers
 
@@ -25,6 +26,7 @@ def parent_chain(base,epoch,verify_site,verify_root,uid=0,*,full=True,installed_
     Every historical profile and completion must match its successor's
     archived original. Reject forks/cycles; no scan or ambiguous selection.
     """
+    import coherent_frozen_repair_transition_v1 as repair
     base=Path(base);epoch=Path(epoch)
     ancestors=set()
     links=[]
@@ -36,13 +38,27 @@ def parent_chain(base,epoch,verify_site,verify_root,uid=0,*,full=True,installed_
         ap,r,ack,c=[g[k].encode('ascii') for k in ('approvalEnvelope','rootReceiptEnvelope','ackEnvelope','completionEnvelope')]
         body=decode(decode(r)['payload'].encode('ascii'))
         mode=body.get('protocol')
-        require(mode in (old.ROOT_PROTOCOL,v.ROOT_PROTOCOL,v4.ROOT_PROTOCOL,boot.ROOT_PROTOCOL,coldboot.ROOT_PROTOCOL,checkpoint.ROOT_PROTOCOL,incident_contract.ROOT,code_contract.ROOT,reconcile_code.ROOT),'repeat-archive-domain')
+        require(mode in (old.ROOT_PROTOCOL,v.ROOT_PROTOCOL,v4.ROOT_PROTOCOL,boot.ROOT_PROTOCOL,coldboot.ROOT_PROTOCOL,checkpoint.ROOT_PROTOCOL,incident_contract.ROOT,code_contract.ROOT,reconcile_code.ROOT,coherent.READY,repair.READY),'repeat-archive-domain')
         ticket=body['ticket'];require(matches(TICKET,ticket) and ticket not in ancestors,'repeat-archive-cycle')
         ancestors.add(ticket)
         stage=base/('prior-recovery-stage-'+ticket);archive=stage/'old-epoch'
         require(g['archiveName']==str(archive) and exact(stage/'root-receipt.json',uid,0o400)==r and exact(stage/'site-activation-ack.json',uid,0o400)==ack and exact(stage/'owner-approval.json',uid,0o400)==ap and exact(stage/'activation.complete',uid,0o400)==c,'repeat-archive-stage')
         nb=exact(epoch/'public-baseline.json',uid,0o400);nm=exact(stage/'new-manifest.json',uid,0o400)
-        if mode==incident_contract.ROOT:
+        if mode in (coherent.READY,repair.READY):
+            evraw=exact(stage/'frozen-evidence.json',uid,0o400);review=decode(exact(stage/'review.json',uid,0o400))
+            pr=exact(stage/'prepared-receipt.json',uid,0o400);start=exact(stage/'start-approval.json',uid,0o400)
+            contract=repair if mode==repair.READY else coherent
+            verified=contract.ready(r,verify_root,pr,ap,verify_site,evraw,review,start)
+            completion=contract.completion(c,verify_root,ack,verify_site,r,verified)
+            p,_=contract.approval(ap,verify_site,evraw,verify_root,body['claimedAt'],review)
+            require(sha(nb)==body['newBaselineSha256'] and sha(nm)==body['newNormalCodeManifestSha256'],'repeat-archive-coherent-stage-pins')
+            maint=decode(exact(stage/'maintenance-evidence.json',uid,0o400));require(sha(canonical(maint))==body['maintenanceEvidenceSha256'] and maint['releaseAuthority'] is False and maint['readmission']['current']==body['current'] and maint['readmission']['checkpoint']==body['checkpoint'],'repeat-archive-coherent-maintenance')
+            physical=base/(('coherent-frozen-repair-' if mode==repair.READY else 'coherent-frozen-upgrade-')+ticket)
+            require(set(maint['files'])=={'intent.json','complete.json','native-checkpoint.intent','native-checkpoint.json','old-stage-revocation.intent','recovery-statement.json','old-claim.json','new-claim.json','old-topology.json','rotate.intent','readmitted.json'} and all(matches(HEX64,v) for v in maint['files'].values()),'repeat-archive-coherent-maintenance-files')
+            if full:require(all(sha(exact(physical/n,uid,0o400,1024*1024))==v for n,v in maint['files'].items()),'repeat-archive-coherent-maintenance-bytes')
+            phases=[decode(exact(stage/(n+'.complete'),uid,0o400)) for n in ('frozen','prior-ready','telemetry')]
+            require(sha(canonical(phases))==body['readyEvidenceSha256'] and all(q['current']==body['current'] and q['checkpoint']==body['checkpoint'] and q['releaseAuthority'] is False for q in phases),'repeat-archive-coherent-ready-phases')
+        elif mode==incident_contract.ROOT:
             evraw=exact(stage/'incident-evidence.json',uid,0o400);ev=validate_incident(verify_signed(evraw,INCIDENT_EVIDENCE,verify_root))
             completion=incident_contract.completion(c,verify_root,ack,verify_site,r,ap,ev,sha(evraw));p=incident_contract.approval(ap,verify_site,body['claimedAt'],ev,sha(evraw))
             require(sha(nb)==body['newBaselineSha256'] and sha(nm)==body['newNormalCodeManifestSha256'],'repeat-archive-incident-stage-pins')
@@ -59,8 +75,34 @@ def parent_chain(base,epoch,verify_site,verify_root,uid=0,*,full=True,installed_
             a=old.verify_activation_ack(ack,verify_site,r,verify_root,ap,completion['claimedAt'],nb,nm)
             p=old.approval(ap,verify_site,body['claimedAt'])
             require(fields(completion,{'protocol','kind','ticket','ackSha256','rootReceiptSha256','oldProfileSha256','newProfileSha256','newBaselineSha256','newCodeManifestSha256','oldEpochArchiveSha256','claimedAt','releaseAuthority'}) and completion['protocol']==oldact.COMPLETE_PROTOCOL and completion['kind']=='root-prior-recovery-activated-no-release' and completion['releaseAuthority'] is False and completion['ticket']==ticket and completion['ackSha256']==sha(ack) and completion['rootReceiptSha256']==sha(r) and all(completion[k]==a[k] for k in ('oldProfileSha256','newProfileSha256','newBaselineSha256','newCodeManifestSha256')),'repeat-archive-v2-complete')
-        require(completion['newProfileSha256']==sha(raw) and completion['newNormalCodeManifestSha256' if mode in (incident_contract.ROOT,code_contract.ROOT,reconcile_code.ROOT) else 'normalCodeManifestSha256' if mode==checkpoint.ROOT_PROTOCOL else 'newCodeManifestSha256']==sha(nm) and sha(exact(archive/'profile.json',uid,0o400))==completion['oldProfileSha256'],'repeat-archive-profile')
-        if mode==incident_contract.ROOT:
+        require(completion['newProfileSha256']==sha(raw) and completion['newNormalCodeManifestSha256' if mode in (incident_contract.ROOT,code_contract.ROOT,reconcile_code.ROOT,coherent.READY,repair.READY) else 'normalCodeManifestSha256' if mode==checkpoint.ROOT_PROTOCOL else 'newCodeManifestSha256']==sha(nm) and sha(exact(archive/'profile.json',uid,0o400))==completion['oldProfileSha256'],'repeat-archive-profile')
+        if mode in (coherent.READY,repair.READY):
+            require(profile.get('recoveryProtocol')==('coherent-frozen-repair-v1' if mode==repair.READY else 'coherent-frozen-host-upgrade-v2') and profile['frozenEvidenceSha256']==p['frozenEvidenceSha256']==sha(evraw) and profile['independentCodeManifestSha256']==p['newIndependentCodeManifestSha256'],'repeat-archive-coherent-profile')
+            require(sha(exact(archive/'journal'/'active.json',uid,0o600))==p['failedReleaseSha256'] and sha(exact(archive/'journal'/'candidate-pipeline-active.json',uid,0o600))==p['candidateProofSha256'] and not os.path.lexists(archive/'journal'/(p['failedReleaseTicket']+'-complete.json')),'repeat-archive-coherent-original-failure')
+            name=('coherent-frozen-repair-' if mode==repair.READY else 'coherent-frozen-')+ticket;term=decode(exact(archive/'journal'/(name+'-ready.json'),uid,0o600));require(term['envelope'].encode('ascii')==r and term['envelopeSha256']==sha(r),'repeat-archive-coherent-terminal')
+            before=decode(exact(archive/'host-profile.json',uid,0o400));afterraw=exact(epoch/'host-profile.json',uid,0o400);after=decode(afterraw)
+            require(before['initial']==p['previousIdentity'],'repeat-archive-coherent-previous-identity')
+            if mode==repair.READY:
+                # Superseded prepared profile was never activated; authenticate
+                # its separate receipt and claimed failed start, not a fake
+                # parent genesis or successful original recovery.
+                from coherent_frozen_repair_v1 import failed_start
+                predecessor=base/('prior-recovery-stage-'+p['supersededTicket'])
+                op=exact(predecessor/'owner-approval.json',uid,0o400);oe=exact(predecessor/'frozen-evidence.json',uid,0o400);ov=decode(exact(predecessor/'review.json',uid,0o400));opr=exact(predecessor/'prepared-receipt.json',uid,0o400)
+                old_prepared=coherent.prepared(opr,verify_root,op,verify_site,oe,ov)
+                require(old_prepared['current']==p['frozenIdentity'] and old_prepared['profileSha256']==p['profileSha256'] and old_prepared['failedReleaseSha256']==p['failedReleaseSha256'] and old_prepared['checkpoint']==decode(decode(evraw)['payload'].encode('ascii'))['checkpointFloor'],'repeat-archive-repair-predecessor')
+                # Historical failed_start validates all original immutable
+                # receipt/log bytes; the original old stage remains.
+                from coherent_frozen_repair_v1 import EXTRA
+                anchors=failed_start(predecessor,op,oe,ov,opr,old_prepared,verify_site,verify_root,base=base,uid=uid)
+                require(all(anchors[k]==p[k] for k in EXTRA),'repeat-archive-repair-anchors')
+                require(sha(exact(predecessor/'new-host-profile.json',uid,0o400))==old_prepared['newHostProfileSha256'],'repeat-archive-repair-old-host')
+                before=decode(exact(predecessor/'new-host-profile.json',uid,0o400))
+                require(before['initial']==p['frozenIdentity'],'repeat-archive-repair-old-identity')
+            require(after['initial']==body['current'] and sha(canonical(before['hostCode']))==p['oldHostCodeManifestSha256'] and sha(canonical(after['hostCode']))==p['newHostCodeManifestSha256'] and sha(canonical(before['template']['hashes']))==p['oldTemplateSha256'] and sha(canonical(after['template']['hashes']))==p['newTemplateSha256'] and sha(afterraw)==body['newHostProfileSha256']==profile['hostProfileSha256'] and sha(exact(epoch/'admitted_host_v2.py',uid,0o400,1024*1024))==body['newEvidenceCodeSha256']==profile['evidenceSha256'] and after['initialExporterSha256']==body['newExporterSha256'],'repeat-archive-coherent-host')
+            require(sha(exact(archive/'public-baseline.json',uid,0o400))==p['oldBaselineSha256'] and sha(exact(archive/'code'/'manifest.json',uid,0o444))==p['oldNormalCodeManifestSha256'],'repeat-archive-coherent-old-code')
+            if full:require(inventory(stage/'old-independent',uid)==completion['oldIndependentArchiveSha256'],'repeat-archive-coherent-independent')
+        elif mode==incident_contract.ROOT:
             require(profile.get('recoveryProtocol')=='runtime-incident-v1' and profile['incidentEvidenceSha256']==p['incidentEvidenceSha256']==sha(evraw) and profile['independentCodeManifestSha256']==p['newIndependentCodeManifestSha256'] and not any(os.path.lexists(archive/'journal'/n) for n in ('active.json','candidate-pipeline-active.json')),'repeat-archive-incident-profile')
             name='runtime-incident-'+ticket;term=decode(exact(archive/'journal'/(name+'-terminal.json'),uid,0o600));require(term['envelope'].encode('ascii')==r and term['envelopeSha256']==sha(r),'repeat-archive-incident-terminal')
             before=decode(exact(archive/'host-profile.json',uid,0o400));after=decode(exact(epoch/'host-profile.json',uid,0o400));require(before['initial']==p['oldPriorIdentity'] and after['initial']==body['current'] and sha(canonical(before['hostCode']))==p['oldHostCodeManifestSha256'] and sha(canonical(after['hostCode']))==p['newHostCodeManifestSha256'],'repeat-archive-incident-host')
@@ -119,8 +161,8 @@ def parent_chain(base,epoch,verify_site,verify_root,uid=0,*,full=True,installed_
                 require(set(before)==set(after) and all(before[k]==after[k] for k in before if k not in allow) and before['initial']==p['previousPriorIdentity'] and after['initial']==p['priorIdentity'] and before['initialExporterSha256']!=after['initialExporterSha256'] and before['initialStage']!=after['initialStage'] and after['initialStatus']=='NODE_SUCCESSOR_READMITTED_NO_RELEASE','repeat-archive-cold-host')
         else:
             require(profile['priorRestoreEvidenceSha256']==p['recoveryEvidenceSha256'] and sha(exact(archive/'journal'/'active.json',uid,0o600))==p['failedReleaseSha256'] and sha(exact(archive/'journal'/'candidate-pipeline-active.json',uid,0o600))==p['candidateProofSha256'] and not os.path.lexists(archive/'journal'/(p['failedReleaseTicket']+'-complete.json')),'repeat-archive-failure')
-        if not links and installed_manifest is not None:require(sha(installed_manifest)==completion['newNormalCodeManifestSha256' if mode in (incident_contract.ROOT,code_contract.ROOT,reconcile_code.ROOT) else 'normalCodeManifestSha256' if mode==checkpoint.ROOT_PROTOCOL else 'newCodeManifestSha256'],'repeat-archive-installed-manifest')
-        if full:require(inventory(archive,uid)==completion['oldNormalArchiveSha256' if mode in (incident_contract.ROOT,code_contract.ROOT,reconcile_code.ROOT) else 'oldEpochArchiveSha256'],'repeat-archive-inventory')
+        if not links and installed_manifest is not None:require(sha(installed_manifest)==completion['newNormalCodeManifestSha256' if mode in (incident_contract.ROOT,code_contract.ROOT,reconcile_code.ROOT,coherent.READY,repair.READY) else 'normalCodeManifestSha256' if mode==checkpoint.ROOT_PROTOCOL else 'newCodeManifestSha256'],'repeat-archive-installed-manifest')
+        if full:require(inventory(archive,uid)==completion['oldNormalArchiveSha256' if mode in (incident_contract.ROOT,code_contract.ROOT,reconcile_code.ROOT,coherent.READY,repair.READY) else 'oldEpochArchiveSha256'],'repeat-archive-inventory')
         link={'profileSha256':sha(raw),'rootReceiptSha256':sha(r),'activationCompleteSha256':sha(c),'current':body['current']}
         if links:
             child=links[-1][1]
@@ -133,6 +175,7 @@ def parent_chain(base,epoch,verify_site,verify_root,uid=0,*,full=True,installed_
                 require(child['current']==child['priorIdentity']==link['current'] and child['normalLineageSha256']==sha(b'[]') and child['normalPriorReleaseReceiptSha256']==link['rootReceiptSha256'],'repeat-archive-executor-code-lineage')
             if child['protocol']==reconcile_code.ROOT:
                 require(child['previousPriorIdentity']==link['current'] and child['current']==child['priorIdentity'] and child['normalLineageSha256']==sha(b'[]') and child['normalPriorReleaseReceiptSha256']==link['rootReceiptSha256'],'repeat-archive-executor-code-runtime-lineage')
+            if child['protocol'] in (coherent.READY,repair.READY):require(child['previousIdentity']==link['current'],'repeat-archive-coherent-parent-current')
             if child['protocol']==incident_contract.ROOT:
                 from normal_release_lineage_v4 import verify_chain
                 from phase_journal import Journal
