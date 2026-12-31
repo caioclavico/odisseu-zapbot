@@ -10,14 +10,28 @@ from lifecycle_v2 import _identity,checkpoint
 from prior_restore_reconciliation_v2 import signed
 from coherent_frozen_host_upgrade_v2 import PINS as BASE_PINS,FLAGS,REQUEST as BASE_REQUEST
 from coherent_frozen_transition_v2 import sign,start as prior_start,PREPARED_FIELDS
-from coherent_frozen_runtime_v2 import storage_identity
 from candidate_builder import exclusive,sync
 from preparation_bridge import directory,read_exact
 from repeated_recovery_entry_v3 import read,verifier
 from admitted_host_v2 import ROOT,CUT,CTRL,COHERENT_HOST_CODE,COHERENT_HOST_CODE_V1,valid_host_code
 from root_node_controls_v2 import roles
-from runtime_incident_entry_v1 import quiet
-from coherent_frozen_entry_v2 import BASE,stagefolder,staged_context
+from entry_v2 import BASE
+
+# Receipt verification is used by the intentionally smaller normal root
+# manifest. Physical operations live in the independent/owner tool only;
+# importing these lazily preserves the pure verification dependency closure.
+def storage_identity(h,top):
+    from coherent_frozen_runtime_v2 import storage_identity as check
+    return check(h,top)
+def quiet(h):
+    from runtime_incident_entry_v1 import quiet as check
+    return check(h)
+def stagefolder(ticket):
+    from coherent_frozen_entry_v2 import stagefolder as check
+    return check(ticket)
+def staged_context(ticket):
+    from coherent_frozen_entry_v2 import staged_context as check
+    return check(ticket)
 PROTOCOL='odisseu-contabo-frozen-coherent-repair-v1';EVIDENCE=PROTOCOL+'-evidence'
 EXTRA={'supersededTicket','supersededPreparedReceiptSha256','supersededStartApprovalSha256','supersededStartIntentSha256','supersededStartLogSha256','supersededProfileSha256'}
 PINS=BASE_PINS|EXTRA;REQUEST=BASE_REQUEST|EXTRA

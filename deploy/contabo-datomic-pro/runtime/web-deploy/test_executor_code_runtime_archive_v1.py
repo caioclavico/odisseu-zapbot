@@ -180,6 +180,29 @@ class ReconcileCodeArchive(unittest.TestCase):
     # Future genuine normal release may follow the new authenticated prior.
     g=gg;rr=crr;nb=cnb
     if self.repair_mode:
+        # Verify actual signed archived repair and normal genesis with the
+        # authenticated normal-only code inventory (no independent-only modules
+        # or test checkout available to this isolated interpreter).
+        import tempfile
+        from test_normal_manifest_receipt_closure_v1 import materialize,child
+        with tempfile.TemporaryDirectory() as tmp:
+            isolated=materialize(tmp)
+            ss,sp=pub(x.site);rs,rp=pub(x.root)
+            script="""import pathlib,sys,os
+d=pathlib.Path(sys.argv[1]);sys.path.insert(0,str(d))
+from plan_contract import decode,pinned_ed25519_verifier,sha
+from entry_v2 import recovered_genesis_packet
+from repeated_recovery_archive_v3 import parent_chain
+b=pathlib.Path(sys.argv[2]);m=pathlib.Path(sys.argv[3]).read_bytes();ind=pathlib.Path(sys.argv[4]);vs=pinned_ed25519_verifier(sys.argv[5],sys.argv[6]);vr=pinned_ed25519_verifier(sys.argv[7],sys.argv[8]);bp,bpin=sys.argv[9:11]
+p=decode((b/"profile.json").read_bytes());a=parent_chain(b,b,vs,vr,os.getuid(),full=False,installed_manifest=m,baseline_public=bp,baseline_pin=bpin)
+g=recovered_genesis_packet(b,p,sha((b/"profile.json").read_bytes()),vs,vr,bp,bpin,m,lambda:decode(ind.read_bytes()),os.getuid())
+assert a["rootReceiptSha256"]==g["rootReceiptSha256"]==sys.argv[11]
+assert g["kind"]=="root-coherent-frozen-repair-genesis-v1"
+assert "independent_recovery_restore_v1" not in sys.modules and "coherent_frozen_runtime_v2" not in sys.modules
+print("NORMAL_ONLY_AUTHENTIC_REPAIR_LINEAGE_AND_GENESIS_PASS")
+"""
+            result=child(isolated,script,x.base,x.code/"manifest.json",self.ibase/"enrollment.json",ss,sp,rs,rp,x.bpub,x.bpin,sha(crr))
+            self.assertEqual(result.returncode,0,result.stderr);self.assertIn("NORMAL_ONLY_AUTHENTIC_REPAIR_LINEAGE_AND_GENESIS_PASS",result.stdout)
         # A code-only repair correction may follow the actually authenticated
         # and resumed coherent repair epoch without changing any holder.
         import executor_code_transition_v1 as post

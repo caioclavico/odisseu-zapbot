@@ -34,7 +34,7 @@ def icodefolder(q):return IC.with_name(IC.name+'-executor-code-'+q)
 def stagefolder(t):require(matches(TICKET,t),'executor-code-ticket');return BASE/('prior-recovery-stage-'+t)
 
 # The repair epoch already includes every code-transition module. Do not
-# re-add/overwrite arbitrary files: the exact preceding five pins are the
+# re-add/overwrite arbitrary files: the exact preceding six pins are the
 # only admissible update scope, with every other installed byte unchanged.
 POST_COHERENT_OLD={
     "claim_promotion_v2.py":"ddb57d725a221862194f23979eba158a338aeaa484e59ab90b280e1b8c269756",
@@ -42,12 +42,14 @@ POST_COHERENT_OLD={
     "root_service_v2.py":"7a33d4bfaab3c607daaff825da90af84a5faa80ab48d14f69e5ec5a446197e39",
     "executor_code_entry_v1.py":"daad0e19cb8b641a1040e5d6a2c6dc4fad538b2d08ad8fb1274024a05e399847",
     "repeated_recovery_archive_v3.py":"2cfd9f1c7f72edde93fb00b6a52fcba68cb3b490dfd3891fadde7159647ebf65",
+    "coherent_frozen_repair_v1.py":"8dfeef8fcc826b471a76ec5412e6326e3124280c8145dabdb9149e7a214a2abe",
 }
 POST_COHERENT_NEW={
     "claim_promotion_v2.py":"a1c1de39f341ef2570567d6c9e72d72e40d987ca6db329f2c0987335cc356ff0",
     "root_node_controls_v2.py":"0a47e535f2b3a54ded555fcb0452d8bd81d9288e943d11aa2cdd0fb295030ba0",
     "root_service_v2.py":"36058377418c9d96d8ee88242e65c87961b792d8529352ef628b9f1ff8e376a7",
     "repeated_recovery_archive_v3.py":"b28c2e3ddf4abd6f8d2abc6fbf292f52a315e0eb78f4d0fc4b20e61e22fba308",
+    "coherent_frozen_repair_v1.py":"f57bcae6571c6ff04bc4567df9d3cbc98163841e57aed5038d6faabd689ebffc",
 }
 def post_coherent_bundle(h,source,om,im):
     api=h.github();tree=tree_at(api,source);oldn=decode(om)["files"];oldi=decode(im)["files"]
