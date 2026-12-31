@@ -159,13 +159,14 @@ class Lab:
         require(len(self.volume_users(self.node_data))==1,'datomic-lab-exclusive-synthetic-node-data')
         require('WHATSAPP_TRANSPORT=disabled' in x['Config']['Env'] and 'ODISSEU_DATOMIC_LAB_ONLY=1' in x['Config']['Env'],'datomic-lab-wa-disabled')
         return x
-    def start_node(self,r):
+    def start_node(self,r,deadline_seconds=180):
+        require(type(deadline_seconds) is int and 1<=deadline_seconds<=180,'datomic-lab-node-deadline')
         require(self.owned('container',self.node,False) is None and not self.volume_users(self.node_data) and self.bridge_state()['State']['Running'],'datomic-lab-prior-node-absent');self.owned('volume',self.node_data)
         b=self.bridge_state();guard=HERE/'no_whatsapp_guard.cjs'
         call('run','-d','--pull','never','--name',self.node,'--label',self.label,'--network','container:'+b['Id'],'--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--tmpfs','/tmp:rw,noexec,nosuid,size=64m,uid=1000,gid=1000','--mount','type=volume,source='+self.node_data+',target=/app/data,volume-nocopy','--mount','type=bind,source='+str(guard)+',target=/fixture/no-whatsapp.cjs,readonly','-e','WHATSAPP_TRANSPORT=disabled','-e','APP_ENV=staging','-e','POKEMON_RAID_AUTO_TICK=false','-e','POKEMON_ADAPTER=jvm','-e','POKEMON_JVM_URL=http://127.0.0.1:18090','-e','POKEMON_JVM_TOKEN='+self.token,'-e','ODISSEU_DATOMIC_LAB_ONLY=1','-e','ODISSEU_NODE_MAINTENANCE_FILE=/app/data/lab-maintenance.json','-e','ODISSEU_NODE_MAINTENANCE_TOKEN='+self.node_maint,'-e','NODE_OPTIONS=--require=/fixture/no-whatsapp.cjs',self.images[r])
         self.current=r;x=self.node_state(r)
         probe="const h=require('node:http');const q=h.get('http://127.0.0.1:3001/jvm-health',r=>{let s='';r.on('data',x=>s+=x);r.on('end',()=>console.log(JSON.stringify([r.statusCode,JSON.parse(s)])));});q.on('error',()=>process.exit(4));"
-        deadline=time.monotonic()+180
+        deadline=time.monotonic()+deadline_seconds
         while time.monotonic()<deadline:
             a=call('exec',self.node,'node','scripts/healthcheck.js',check=False,timeout=12)
             j=call('exec',self.node,'node','-e',probe,check=False,timeout=12)

@@ -198,3 +198,28 @@ possui transactor, PostgreSQL, TLS e papéis separados. Não acessar material
 restrito, dados nem credenciais de produção para este lab. Um PASS de
 Datomic Local com bridge real não certifica paridade física Pro, mTLS,
 WhatsApp real, migração de schema ou deploy em produção.
+
+### Datomic Pro isolated recovery lab
+
+The dedicated `test/odisseu-datomic-pro-image-lab-v1` workflow runs only on
+GitHub-hosted Linux, never on a deploy branch. It downloads the exact public
+Datomic Pro 1.0.7745 archive through the existing reviewed SHA-256-pinned
+prepare script, uses the original SQL transactor entrypoint and restricted TLS
+PostgreSQL setup, and builds the exact two public Node source revisions. All
+runtime containers are on internal networks/private loopback; only the isolated
+bridge receives the synthetic Client-Pro credentials, and the offline Node
+uses its ordinary HTTP client. No real session, production host witness, private
+distribution, or actual WA client is used. The lab-only composition is not a
+replacement production authority or an installation entrypoint.
+
+The fixture records real Datomic writes and idempotence, durable maintenance
+drain, native backup verification/read parity, image change, same-data rollback
+and the final backup at advanced bases. Backup copies are **read** with the
+native backup database API; the fixture does not claim restore into a separate
+Pro/PostgreSQL instance. Also injects exact image startup exit, an unreachable
+loopback JVM readiness endpoint yielding 503, and local executor SIGKILL after
+a durable candidate-created receipt. The local parent verifies the candidate
+container and frozen bridge, then starts the prior image without Mac, with a
+120-second lab deadline (unknown runtime/failed prior readiness halts).
+The deadline and measured durations are for this synthetic sample only,
+not promises of production WhatsApp downtime.
