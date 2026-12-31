@@ -43,7 +43,8 @@ class FrozenUpgrade(unittest.TestCase):
     oldcode={n:sha(v) for n,v in self.old.items()};original={k:v for k,v in oldcode.items() if k!='topology_cycle_guard.py'};original['physical_topology.py']=OLD_TOPOLOGY_SHA
     c=SYNTHETIC.replace(SYNTHETIC.splitlines()[0],('HASHES='+repr(original)).encode(),1)
     proof=f"def main():\n    need(a=='{OLD_TOPOLOGY_SHA}' and b=='{DEPLOYED_WITNESS_SHA}')\n".encode()
-    start=f"def main():\n    need(controller=='{sha(c)}' and proof=='{sha(proof)}')\n    expected_hashes={original!r}\n".encode()
+    historical_start={n:original[n] for n in ('host_controller.py','physical_topology.py','witness_emission.py')}
+    start=f"def main():\n    need(controller=='{sha(c)}' and proof=='{sha(proof)}')\n    expected_hashes={historical_start!r}\n".encode()
     first={'controller.py':sha(c),'prove-release.py':sha(proof),'start-frozen.py':sha(start)}
     self.ot=wire_templates(c,proof,start,first,GUARDED_TOPOLOGY_SHA,GUARD_SHA)
     for n,v in self.ot.items():exclusive(self.tr/n,v)
@@ -61,6 +62,19 @@ class FrozenUpgrade(unittest.TestCase):
  def invoke(self,probe=None,request=None,reviewed=None,provenance=None,clock=lambda:150):
     with self.j.lock(),self.ij.lock():
      return g.install_frozen_only(self.ar,self.cr,self.tr,self.review,self.ot,self.nt,reviewed if reviewed is not None else self.reviewed,owner_raw=envelope(self.site,g.PROTOCOL,request or self.req),verify_site=verify(self.site),evidence_raw=self.e,verify_root=verify(self.signer),clock=clock,journal=self.j,independent_journal=self.ij,verify_frozen=probe or (lambda _:self.frozen),provenance=provenance or (lambda *_:self.reviewed),uid=os.getuid())
+ def test_exact_historical_start_subset_expands_to_complete_manifest(self):
+    import ast
+    from topology_guard_wiring import WiringRefused,encode_tree
+    def rewrite(mapping):
+     t=ast.parse(self.ot['start-frozen.py']);a=next(n for n in ast.walk(t) if isinstance(n,ast.Assign) and isinstance(n.targets[0],ast.Name) and n.targets[0].id=='expected_hashes');a.value=ast.parse(repr(mapping),mode='eval').body
+     return {**self.ot,'start-frozen.py':encode_tree(t)}
+    def pins(raw):
+     t=ast.parse(raw);return ast.literal_eval(next(n.value for n in ast.walk(t) if isinstance(n,ast.Assign) and isinstance(n.targets[0],ast.Name) and n.targets[0].id=='expected_hashes'))
+    historic=pins(self.ot['start-frozen.py']);self.assertEqual(set(historic),{'host_controller.py','physical_topology.py','topology_cycle_guard.py','witness_emission.py'})
+    self.assertEqual(pins(self.nt['start-frozen.py']),self.review['newCode'])
+    _,full=g.plan(self.review['oldCode'],rewrite(self.review['oldCode']),self.reviewed);self.assertEqual(pins(full['start-frozen.py']),self.review['newCode'])
+    for bad in ({k:v for k,v in historic.items() if k!='host_controller.py'},{**historic,'unknown.py':'f'*64},{**historic,'host_controller.py':'f'*64},{**historic,'native_observation.py':self.review['oldCode']['native_observation.py']}):
+     with self.assertRaises(WiringRefused):g.plan(self.review['oldCode'],rewrite(bad),self.reviewed)
  def test_exact_swap_preserve_failed_receipt_and_historical_bytes(self):
     done=self.invoke();self.assertFalse(done['releaseAuthority'])
     self.assertEqual(self.j._checked('active.json'),self.failed)

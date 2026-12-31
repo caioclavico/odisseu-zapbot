@@ -107,7 +107,14 @@ def upgrade_guarded_templates(controller,proof,start,expected,old_code,new_code)
     praw=encode_tree(p)
     s=checked_tree(start,expected['start-frozen.py'])
     hn=one((n for n in ast.walk(s) if assign(n,'expected_hashes')),'coherent-start-manifest')
-    require(ast.literal_eval(hn.value)==old_code and len(hn.value.keys)==len(old_code),'coherent-start-old-pins')
+    # The historical protected start preflight pinned exactly these four
+    # host modules, independently of the full manifest enforced by the
+    # controller and enrolled host. Accept that exact inherited map (or
+    # the already-full map), never an arbitrary subset or a changed pin.
+    historical={'host_controller.py','physical_topology.py','topology_cycle_guard.py','witness_emission.py'}
+    inherited=ast.literal_eval(hn.value)
+    require(isinstance(hn.value,ast.Dict) and type(inherited) is dict and len(hn.value.keys)==len(inherited) and
+        (inherited==old_code or historical<=set(old_code) and inherited=={n:old_code[n] for n in historical}),'coherent-start-old-pins')
     hn.value=expr(repr(new_code))
     replace_exact_literal(s,expected['controller.py'],sha(craw),'coherent-start-controller')
     replace_exact_literal(s,expected['prove-release.py'],sha(praw),'coherent-start-proof')
