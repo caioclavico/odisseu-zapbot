@@ -26,4 +26,6 @@ jobs:
       - name: Actual app images and real Datomic Local bridge, isolated backup and rollback
         env:
           ODISSEU_DATOMIC_LAB_ONLY: "1"
+          ODISSEU_DATOMIC_LAB_MODE: >-
+            ${{ github.event.head_commit.message == 'CI-only: diagnose disposable Datomic bridge' && 'bridge-only' || 'combined' }}
         run: /usr/bin/python3 -B scripts/odisseu-single-host-deploy/datomic_application_lab.py

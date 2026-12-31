@@ -66,13 +66,26 @@ class Lab:
         if r.returncode:return None
         j=json.loads(r.stdout);d=j.get('data') or {};require(j.get('ok') is True and d.get('status')=='up' and d.get('platformEnabled') is True,'datomic-lab-bridge-health')
         return d
+    def bridge_diagnostic(self):
+        x=self.bridge_state();st=x['State']
+        result=subprocess.run(D+['logs','--tail','150',self.bridge],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10,check=False)
+        raw=(result.stdout+result.stderr)[-65536:];low=raw.lower()
+        categories={k:v in low for k,v in {'readonly':b'read-only file system','permission':b'permission denied','no-class':b'could not locate','dependency':b'failed to read artifact descriptor','network':b'network is unreachable','missing-file':b'no such file','cache':b'cpcache','maven':b'maven','mount':b'mountinfo','capability':b'cap_sys_admin','oom':b'outofmemory','schema':b'schema','storage':b'storage','writer-lock':b'writer_lock_held','maintenance':b'maintenance_','reader':b'syntax error','address':b'address already in use'}.items()}
+        fixed=[x.decode() for x in re.findall(rb'\b(?:bridge_storage_forbidden|writer_lock_held|maintenance_marker_must_share_datomic_storage|maintenance_mutating_bootstrap_forbidden|maintenance_database_missing|private_bind_required|bridge_token_required)\b',raw)]
+        frames=[]
+        for line in raw.splitlines():
+            m=re.search(rb'(?:Execution error|Syntax error)(?: \(([A-Za-z0-9_.]+)\))? at ([A-Za-z0-9_.!?/-]{1,160}) \(([A-Za-z0-9_.-]{1,100}):(\d{1,8})\)',line)
+            if m:frames.append([v.decode() if v else None for v in m.groups()])
+        print('DATOMIC_LAB_BRIDGE_DIAGNOSTIC',json.dumps({'exitCode':st['ExitCode'],'oomKilled':st['OOMKilled'],'categories':categories,'fixedReasons':sorted(set(fixed)),'frames':frames[-8:],'logBytesObserved':len(raw)},sort_keys=True),flush=True)
     def wait_bridge(self):
         deadline=time.monotonic()+150
         while time.monotonic()<deadline:
             h=self.health_bridge()
             if h:return h
-            require(self.bridge_state()['State']['Running'],'datomic-lab-bridge-exited');time.sleep(1)
-        raise ValueError('datomic-lab-bridge-timeout')
+            if not self.bridge_state()['State']['Running']:
+                self.bridge_diagnostic();raise ValueError('datomic-lab-bridge-exited')
+            time.sleep(1)
+        self.bridge_diagnostic();raise ValueError('datomic-lab-bridge-timeout')
     def start_bridge(self):
         require(self.owned('container',self.node,False) is None and self.owned('container',self.bridge,False) is None and not self.volume_users(self.volume),'datomic-lab-no-concurrent-volume-holder')
         self.owned('volume',self.volume)
@@ -156,6 +169,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix='odisseu-datomic-local-lab-') as td:
         l=Lab(td)
         try:
+            mode=os.getenv('ODISSEU_DATOMIC_LAB_MODE','combined');require(mode in ('combined','bridge-only'),'datomic-lab-mode')
+            if mode=='bridge-only':
+                l.build('jvm',*SOURCES[0]);call('volume','create','--label',l.label,l.volume);l.start_bridge();l.phase('open');l.freeze();l.stop_bridge();print('DATOMIC_LOCAL_BRIDGE_ONLY_DIAGNOSTIC_PASS',flush=True);return
             l.setup();l.phase('open');old=l.start_node('prior');l.client('initial')
             l.freeze();l.client('frozen');l.stop_node();l.stop_bridge()
             before=l.snapshot('cutover');l.start_bridge();l.phase('frozen')
