@@ -43,7 +43,8 @@ def stage_node(p,old_topology,root,observe,source_expected,docker,validate_prepa
     root=Path(root);directory(root,owner_uid,0o700)
     if emergency is not None:
         from emergency_frozen_authority_v1 import FrozenPromotion,OPERATION
-        require(type(emergency) is FrozenPromotion and p['operation']==OPERATION and emergency.check(p),'readmit-emergency-authority')
+        from emergency_oci_continuation_contract_v1 import ContinuationPromotion
+        require(type(emergency) in (FrozenPromotion,ContinuationPromotion) and p['operation']==OPERATION and emergency.check(p),'readmit-emergency-authority')
     else:require(p['operation'] in ('publish','rollback'),'readmit-normal-operation')
     require(p['changedRoles']==['node'] and p['schemaChange'] is False and p['announcement']['mode']=='none' and
             p['current']['images']['writer']==p['candidate']['images']['writer'],'readmit-node-scope')
@@ -86,6 +87,7 @@ def stage_node(p,old_topology,root,observe,source_expected,docker,validate_prepa
     finally:
         env_file.unlink();sync(root)
     require(matches(HEX64,cid) and cid not in old.values(),'readmit-created-id')
+    if emergency is not None:require(emergency.check(p),'readmit-emergency-live-authority')
     docker.call('network','connect',app,cid)
     new=docker.inspect('container',cid);require(sorted(check_node(new,cid,image))==sorted(env) and
         new['HostConfig']['SecurityOpt']==old_node['HostConfig']['SecurityOpt'],'readmit-created-env')

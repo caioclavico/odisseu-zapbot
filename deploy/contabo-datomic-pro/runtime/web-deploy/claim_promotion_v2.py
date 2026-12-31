@@ -83,7 +83,8 @@ def promote(p,frozen,paths,archive,stage_dir,proof_dir,old_stage,source_expected
     phase_name='candidate_readmitted'
     if emergency is not None:
         from emergency_frozen_authority_v1 import FrozenPromotion,OPERATION,PHASE
-        require(type(emergency) is FrozenPromotion and p['operation']==OPERATION and emergency.check(p),'promotion-emergency-authority')
+        from emergency_oci_continuation_contract_v1 import ContinuationPromotion
+        require(type(emergency) in (FrozenPromotion,ContinuationPromotion) and p['operation']==OPERATION and emergency.check(p),'promotion-emergency-authority')
         phase_name=PHASE
     else:require(p.get('operation','publish') in ('publish','rollback'),'promotion-normal-operation')
     root=paths.root;archive,stage_dir,proof_dir,old_stage=map(Path,(archive,stage_dir,proof_dir,old_stage))
@@ -160,6 +161,7 @@ def promote(p,frozen,paths,archive,stage_dir,proof_dir,old_stage,source_expected
           item=docker.inspect('container',cid);require(item['Id']==cid and stopped(item),'promotion-holder-running')
         check_native(native_observe(),frozen,oc)
         if claim_current:require(claim_api.read_root_claim()==oldclaim,'promotion-claim-drift')
+        if emergency is not None:require(emergency.check(p),'promotion-emergency-live-authority')
       all_ids={**old,'staged-node':new_node};new_ids=roles(newtop)
       precheck(all_ids)
       new=copy.deepcopy(oc);new.update(instance_id=str(uuid.uuid4()),lease_id=str(uuid.uuid4()),topology_sha256=sha(canonical(newtop)))
