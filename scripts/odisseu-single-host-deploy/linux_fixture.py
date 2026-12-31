@@ -14,10 +14,15 @@ class Worker:
     sentinel=socket.socket();sentinel.bind(('127.0.0.1',0));sentinel.listen();port=sentinel.getsockname()[1]
     a,b=socket.socketpair();self.sock=a;a.settimeout(5);self.f=a.makefile('rwb',buffering=0)
     code=pathlib.Path(__file__).with_name('fixture_worker.py').resolve()
+    # The runner checkout may be inside a private home directory. Pass
+    # exact public fixture source as a bounded argument to Python -c,
+    # without granting filesystem traversal or additional capabilities.
+    raw=code.read_bytes();require(0<len(raw)<65536,'fixture-worker-source-size')
+    program=raw.decode('utf-8')
     # Each child has its own network and PID namespace, masked volume, and
     # dropped capabilities; only the inherited Unix socket provides access.
-    shell='mount -t tmpfs -o size=4096,mode=000 tmpfs "$1" && exec setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs python3 -I -B "$2" "$3" "$1" "$4" "$5"'
-    self.proc=subprocess.Popen(['unshare','-Urnmfp','--mount-proc','--kill-child','sh','-c',shell,'fixture',str(vault),str(code),str(b.fileno()),'fail' if fail else 'ok',str(port)],pass_fds=(b.fileno(),),stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+    shell='mount -t tmpfs -o size=4096,mode=000 tmpfs "$1" && exec setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs python3 -I -B -c "$2" "$3" "$1" "$4" "$5"'
+    self.proc=subprocess.Popen(['unshare','-Urnmfp','--mount-proc','--kill-child','sh','-c',shell,'fixture',str(vault),program,str(b.fileno()),'fail' if fail else 'ok',str(port)],pass_fds=(b.fileno(),),stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
     b.close()
     try:
       self.hello=json.loads(self.f.readline());require(self.hello['volumeDenied'] is True and self.hello['networkDenied'] is True and self.hello['netns']!=os.readlink('/proc/self/ns/net'),'fixture-kernel-isolation')
