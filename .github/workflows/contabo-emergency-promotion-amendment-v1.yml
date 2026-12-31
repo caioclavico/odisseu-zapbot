@@ -1,0 +1,64 @@
+name: Contabo emergency promotion amendment V1 (artifact only)
+on:
+  push:
+    branches: [fix/contabo-emergency-promotion-amendment-v1]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  emergency-promotion-amendment:
+    if: github.repository == 'caioclavico/odisseu-zapbot' && github.repository_id == '1317446134' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact supplemental amendment scope
+        run: |
+          set -euo pipefail
+          source=$(git rev-parse HEAD^1)
+          test "$(git diff --name-only "$source" HEAD)" = '.github/workflows/contabo-emergency-promotion-amendment-v1.yml'
+          test "$(git rev-parse "$source"^1)" = 95b16e4e297f27d508899c48f488a9f353a9fce7
+          python3 -B - <<'PY'
+          import subprocess
+          files=set(subprocess.check_output(['git','diff','--name-only','95b16e4e','HEAD^1']).decode().splitlines());prefix='deploy/contabo-datomic-pro/runtime/web-deploy/'
+          allowed={'emergency_promotion_amendment_contract_v1.py','emergency_promotion_amendment_tail_v1.py','emergency_promotion_amendment_entry_v1.py','emergency_promotion_amendment_phase_v1.py','emergency_promotion_amendment_provenance_v1.py','test_emergency_promotion_amendment_v1.py'}
+          assert files=={prefix+x for x in allowed}
+          PY
+      - name: Full signed amendment and physical promotion regression
+        run: |
+          /usr/bin/python3 -c 'import cryptography' || (sudo apt-get update && sudo apt-get install -y python3-cryptography)
+          cd deploy/contabo-datomic-pro/runtime/web-deploy
+          /usr/bin/python3 -B -m unittest discover -p 'test_*.py' -q
+      - name: Actual Linux partial promotion and split import fixture
+        run: |
+          set -euo pipefail
+          cd deploy/contabo-datomic-pro/runtime/web-deploy
+          ODISSEU_ACTUAL_AMENDMENT_SPLIT_FIXTURE=1 /usr/bin/python3 -B -m unittest -v test_emergency_promotion_amendment_v1 | tee "$RUNNER_TEMP/amendment-fixture.log"
+          grep -Fq ACTUAL_PARTIAL_PROMOTION_ONLY_REMAINING_CLAIM_AND_PINS_PASS "$RUNNER_TEMP/amendment-fixture.log"
+          grep -Fq ACTUAL_AMENDMENT_THREE_PACKAGE_SPLIT_IMPORT_ORIGINS_PASS "$RUNNER_TEMP/amendment-fixture.log"
+      - name: Pack exact immutable public amendment source (no deploy)
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 - <<'PY'
+          from pathlib import Path
+          import json,hashlib,os,subprocess
+          def git(*a):return subprocess.check_output(['git',*a])
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          source=git('rev-parse','HEAD^1').decode().strip();tree=git('rev-parse',source+'^{tree}').decode().strip();prefix='deploy/contabo-datomic-pro/runtime/web-deploy/'
+          names=('emergency_promotion_amendment_contract_v1.py','emergency_promotion_amendment_tail_v1.py','emergency_promotion_amendment_entry_v1.py','emergency_promotion_amendment_phase_v1.py','emergency_promotion_amendment_provenance_v1.py')
+          dst=Path(os.environ['RUNNER_TEMP'])/'emergency-promotion-amendment';dst.mkdir();(dst/'source').mkdir();files={n:git('show',source+':'+prefix+n) for n in names}
+          for n,b in files.items():(dst/'source'/n).write_bytes(b)
+          m={'protocol':'odisseu-contabo-emergency-promotion-amendment-public-source-v1','repository':'caioclavico/odisseu-zapbot','repositoryId':1317446134,'sourceSha':source,'sourceTreeSha':tree,'workflowSourceSha':os.environ['GITHUB_SHA'],'workflowSha256':sha(Path('.github/workflows/contabo-emergency-promotion-amendment-v1.yml').read_bytes()),'runId':int(os.environ['GITHUB_RUN_ID']),'runAttempt':1,'files':{n:sha(b) for n,b in files.items()},'releaseAuthority':False}
+          (dst/'manifest.json').write_bytes(json.dumps(m,sort_keys=True,separators=(',',':'),ensure_ascii=True).encode('ascii'));print('source='+source,file=open(os.environ['GITHUB_ENV'],'a'))
+          PY
+      - name: Upload immutable amendment artifact (no deployment)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: contabo-emergency-promotion-amendment-v1-${{ env.source }}
+          path: ${{ runner.temp }}/emergency-promotion-amendment/
+          if-no-files-found: error
+          retention-days: 90
