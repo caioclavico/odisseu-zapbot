@@ -110,7 +110,11 @@ def promote(p,frozen,paths,archive,stage_dir,proof_dir,old_stage,source_expected
         oc['writer_container_id']==old['writer'] and oc['peer_container_id']==old['peer'],'promotion-current-claim')
       release={'claimSha256':oldclaim['sha256'],'topologySha256':enr['topologySha256'],'releaseAuthority':True}
       attempt={'claimSha256':oldclaim['sha256'],'topologySha256':enr['topologySha256'],'sourceFrozen':True}
-      require(decode(oldraw['release'])==release and decode(oldraw['attempt'])==attempt and decode(oldraw['before'])['phase']=='quiescent','promotion-prior-release')
+      # Only the historical Node marker is JSON.stringify insertion order.
+      # Authenticate original exact bytes/keys/timestamps via the existing
+      # reviewed codec; all other receipts remain canonical and unchanged.
+      from cold_bootstrap_host_v4 import archived_node_marker
+      require(decode(oldraw['release'])==release and decode(oldraw['attempt'])==attempt and archived_node_marker(oldraw['before'])['phase']=='quiescent','promotion-prior-release')
       old_node=old['node'];new_node=source['newNode']
       require(source['oldNode']==old_node and new_node not in old.values() and matches(HEX64,new_node),'promotion-node-id')
       expected=copy.deepcopy(oldtop);expected['roles']['node']={**expected['roles']['node'],'id':new_node,'image_id':p['candidate']['images']['node']}
