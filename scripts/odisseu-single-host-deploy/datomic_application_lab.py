@@ -40,7 +40,16 @@ class Lab:
             # the same already-reviewed public CI version. No Pro distribution.
             orig=(context/'Dockerfile.jvm').read_text();a='releases/latest/download/linux-install.sh';b='releases/download/1.12.6.1673/linux-install.sh'
             require(orig.count(a)==1,'datomic-lab-cli-pin-source')
-            dockerfile='Dockerfile.lab-jvm';(context/dockerfile).write_text(orig.replace(a,b))
+            dockerfile='Dockerfile.lab-jvm'
+            # Clojure CLI needs a writable .cpcache even with dependencies
+            # prefetched. The bridge-only diagnostic identified this exact
+            # startup category. Resolve the public classpath during build,
+            # not at runtime; retain the original storage entrypoint and
+            # bridge namespace, no capability/network/read-only relaxation.
+            launcher='#!/bin/sh\nset -eu\ncp="$(cat /app/lab-classpath)"\ntest -n "$cp"\nexec java -Xms64m -Xmx1024m -XX:+UseG1GC -cp "$cp" clojure.main "$@"\n'
+            (context/'lab-java.sh').write_text(launcher)
+            extra='\nRUN clojure -Spath > /app/lab-classpath && test -s /app/lab-classpath && test "$(wc -l < /app/lab-classpath)" -eq 1 && chmod 0444 /app/lab-classpath\nCOPY lab-java.sh /app/lab-java.sh\nRUN chmod 0555 /app/lab-java.sh\n'
+            (context/dockerfile).write_text(orig.replace(a,b)+extra)
         log=self.root/(role+'-build.log')
         with log.open('xb') as f:
             r=subprocess.run(D+['build','--pull','--label',self.label,'--label','odisseu.public-source='+source,'-f',str(context/dockerfile),'-t',self.tags[role],str(context)],stdout=f,stderr=subprocess.STDOUT,timeout=1500)
@@ -91,7 +100,7 @@ class Lab:
         self.owned('volume',self.volume)
         env={'APP_ENV':'staging','ODISSEU_BRIDGE_HOST':'127.0.0.1','ODISSEU_BRIDGE_PORT':'18090','ODISSEU_BRIDGE_ALLOW_PRIVATE_BIND':'false','ODISSEU_BRIDGE_SYSTEM':self.system,'ODISSEU_BRIDGE_STORAGE':'/data/datomic-local','ODISSEU_BRIDGE_DB':'lab-pokemon','ODISSEU_PLATFORM_DB':'lab-platform','ODISSEU_PLATFORM_ENABLED':'true','ODISSEU_BRIDGE_SEED':'false','ODISSEU_BRIDGE_RESET':'false','ODISSEU_BRIDGE_ALLOW_TEST_RNG':'false','ODISSEU_BRIDGE_RAID_AUTO_TICK':'false','ODISSEU_DASHBOARD_ENABLED':'false','ODISSEU_BRIDGE_TOKEN':self.token,'ODISSEU_BRIDGE_MAINTENANCE_TOKEN':self.maint}
         args=[v for k,x in env.items() for v in ('-e',k+'='+x)]
-        call('run','-d','--pull','never','--name',self.bridge,'--label',self.label,'--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--tmpfs','/tmp:rw,nosuid,size=128m','--tmpfs','/app/.cpcache:rw,nosuid,size=16m','--mount','type=volume,source='+self.volume+',target=/data/datomic-local',*args,self.images['jvm'],'/usr/local/bin/jvm-storage-entrypoint.sh','clojure','-J-Xmx1024m','-M:bridge-http')
+        call('run','-d','--pull','never','--name',self.bridge,'--label',self.label,'--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--tmpfs','/tmp:rw,nosuid,size=128m','--tmpfs','/app/.cpcache:rw,nosuid,size=16m','--mount','type=volume,source='+self.volume+',target=/data/datomic-local',*args,self.images['jvm'],'/usr/local/bin/jvm-storage-entrypoint.sh','/app/lab-java.sh','-m','odisseu.bridge.http-server')
         x=self.bridge_state();require(len(self.volume_users(self.volume))==1,'datomic-lab-single-storage-holder');h=self.wait_bridge();print('DATOMIC_ACTUAL_BRIDGE_LOCAL_READY',x['Id'],h['maintenance']['phase'],flush=True)
     def maintenance(self,action):
         require(action in ('status','enter?timeoutMs=10000','freeze','resume'),'datomic-lab-maintenance-action')
@@ -152,7 +161,7 @@ class Lab:
         require(not self.volume_users(self.volume) and not self.volume_users(clone),'datomic-lab-clone-copy-complete')
         name='odisseu-datomic-observe-'+mode+'-'+self.id
         raw=(HERE/'datomic_native_lab.clj').read_text();require(0<len(raw)<16384,'datomic-lab-native-code-size')
-        r=call('run','--rm','--pull','never','--name',name,'--label',self.label,'--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--tmpfs','/tmp:rw,nosuid,size=64m','--tmpfs','/app/.cpcache:rw,nosuid,size=16m','--mount','type=volume,source='+clone+',target=/data/datomic-local','-e','ODISSEU_DATOMIC_LAB_ONLY=1','-e','ODISSEU_BRIDGE_SYSTEM='+self.system,'-e','ODISSEU_NATIVE_LAB_MODE='+mode,'--entrypoint','clojure',self.images['jvm'],'-J-Xmx1024m','-M','-e',raw,check=False,timeout=180)
+        r=call('run','--rm','--pull','never','--name',name,'--label',self.label,'--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--tmpfs','/tmp:rw,nosuid,size=64m','--tmpfs','/app/.cpcache:rw,nosuid,size=16m','--mount','type=volume,source='+clone+',target=/data/datomic-local','-e','ODISSEU_DATOMIC_LAB_ONLY=1','-e','ODISSEU_BRIDGE_SYSTEM='+self.system,'-e','ODISSEU_NATIVE_LAB_MODE='+mode,'--entrypoint','/app/lab-java.sh',self.images['jvm'],'-e',raw,check=False,timeout=180)
         matches=re.findall(rb'^DATOMIC_NATIVE_RESTORED_SNAPSHOT_PASS (cutover|final) ([0-9]+) ([0-9]+) ([a-f0-9]{64}) ([a-f0-9]{64}|unavailable)$',r.stdout,re.M)
         require(r.returncode==0 and len(matches)==1 and matches[0][0].decode()==mode,'datomic-lab-native-copy-proof')
         _,p,q,h,i=matches[0];print('DATOMIC_NATIVE_RESTORED_SNAPSHOT_PASS',mode,p.decode(),q.decode(),h.decode(),i.decode(),flush=True)
