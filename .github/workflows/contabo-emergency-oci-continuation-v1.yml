@@ -1,0 +1,72 @@
+name: Contabo emergency OCI continuation V1 (artifact only)
+on:
+  push:
+    branches: [fix/contabo-emergency-oci-continuation-v1]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  emergency-oci-continuation:
+    if: github.repository == 'caioclavico/odisseu-zapbot' && github.repository_id == '1317446134' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact supplemental source and unchanged installed executor
+        run: |
+          set -euo pipefail
+          source=$(git rev-parse HEAD^1)
+          test "$(git diff --name-only "$source" HEAD)" = '.github/workflows/contabo-emergency-oci-continuation-v1.yml'
+          test "$(git rev-parse "$source"^1)" = c52709532cd2d5ac5ac852bd68019ffe7720a63f
+          python3 -B - <<'PY'
+          import subprocess
+          files=set(subprocess.check_output(['git','diff','--name-only','c5270953','HEAD^1']).decode().splitlines());prefix='deploy/contabo-datomic-pro/runtime/web-deploy/'
+          allowed={'emergency_oci_archive_v1.py','emergency_oci_continuation_contract_v1.py','emergency_oci_continuation_provenance_v1.py','emergency_oci_continuation_entry_v1.py','emergency_oci_continuation_phase_v1.py','claim_promotion_v2.py','node_readmit_staged_v2.py','test_emergency_oci_archive_v1.py','test_emergency_oci_continuation_v1.py'}
+          assert files=={prefix+x for x in allowed}
+          PY
+      - name: Full signed continuation and OCI archive regression
+        run: |
+          /usr/bin/python3 -c 'import cryptography' || (sudo apt-get update && sudo apt-get install -y python3-cryptography)
+          cd deploy/contabo-datomic-pro/runtime/web-deploy
+          /usr/bin/python3 -B -m unittest discover -p 'test_*.py' -q
+      - name: Actual Linux containerd repeated-layer and immutable OCI descriptor fixture
+        run: |
+          set -euo pipefail
+          if ! docker info --format '{{json .DriverStatus}}' | grep -Fq io.containerd.snapshotter.v1; then
+            sudo systemctl stop docker.service docker.socket
+            sudo mkdir -p "$RUNNER_TEMP/oci-daemon"
+            printf '{"features":{"containerd-snapshotter":true},"bridge":"none","iptables":false,"ip6tables":false}\n' > "$RUNNER_TEMP/oci-daemon.json"
+            sudo systemd-run --unit=odisseu-oci-fixture-docker --property=Type=simple /usr/bin/dockerd --config-file "$RUNNER_TEMP/oci-daemon.json" --data-root "$RUNNER_TEMP/oci-daemon/data" --exec-root "$RUNNER_TEMP/oci-daemon/exec" --pidfile "$RUNNER_TEMP/oci-daemon/pid" --host "unix://$RUNNER_TEMP/oci-daemon/docker.sock"
+            export DOCKER_HOST="unix://$RUNNER_TEMP/oci-daemon/docker.sock"
+            for i in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
+          fi
+          docker info --format '{{json .DriverStatus}}' | grep -Fq io.containerd.snapshotter.v1
+          cd deploy/contabo-datomic-pro/runtime/web-deploy
+          ODISSEU_ACTUAL_OCI_REPEAT_FIXTURE=1 /usr/bin/python3 -B -m unittest -v test_emergency_oci_archive_v1 | tee "$RUNNER_TEMP/oci-fixture.log"
+          grep -Fq ACTUAL_LINUX_CONTAINERD_OCI_REPEATED_LAYER_DESCRIPTOR_AND_COPY_PASS "$RUNNER_TEMP/oci-fixture.log"
+      - name: Pack exact immutable public continuation source (no deploy)
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 - <<'PY'
+          from pathlib import Path
+          import json,hashlib,os,subprocess
+          def git(*a):return subprocess.check_output(['git',*a])
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          source=git('rev-parse','HEAD^1').decode().strip();tree=git('rev-parse',source+'^{tree}').decode().strip();prefix='deploy/contabo-datomic-pro/runtime/web-deploy/'
+          names=('emergency_oci_archive_v1.py','emergency_oci_continuation_contract_v1.py','emergency_oci_continuation_provenance_v1.py','emergency_oci_continuation_entry_v1.py','emergency_oci_continuation_phase_v1.py','claim_promotion_v2.py','node_readmit_staged_v2.py')
+          dst=Path(os.environ['RUNNER_TEMP'])/'emergency-oci-continuation';dst.mkdir();(dst/'source').mkdir();files={n:git('show',source+':'+prefix+n) for n in names}
+          for n,b in files.items():(dst/'source'/n).write_bytes(b)
+          m={'protocol':'odisseu-contabo-emergency-oci-continuation-public-source-v1','repository':'caioclavico/odisseu-zapbot','repositoryId':1317446134,'sourceSha':source,'sourceTreeSha':tree,'workflowSourceSha':os.environ['GITHUB_SHA'],'workflowSha256':sha(Path('.github/workflows/contabo-emergency-oci-continuation-v1.yml').read_bytes()),'runId':int(os.environ['GITHUB_RUN_ID']),'runAttempt':1,'files':{n:sha(b) for n,b in files.items()},'releaseAuthority':False}
+          (dst/'manifest.json').write_bytes(json.dumps(m,sort_keys=True,separators=(',',':'),ensure_ascii=True).encode('ascii'));print('source='+source,file=open(os.environ['GITHUB_ENV'],'a'))
+          PY
+      - name: Upload immutable continuation artifact (no deployment)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: contabo-emergency-oci-continuation-v1-${{ env.source }}
+          path: ${{ runner.temp }}/emergency-oci-continuation/
+          if-no-files-found: error
+          retention-days: 90
