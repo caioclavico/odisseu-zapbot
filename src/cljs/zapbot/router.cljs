@@ -15,6 +15,7 @@
             [zapbot.dicionario :as dicionario]
             [zapbot.traduza :as traduza]
             [zapbot.resumo :as resumo]
+            [zapbot.privacidade :as privacidade]
             [zapbot.retrospectiva :as retrospectiva]
             [zapbot.lembretes :as lembretes]
             [zapbot.enquetes :as enquetes]
@@ -50,7 +51,7 @@
             "enquete" "filme" "filmes" "genero" "horoscopo" "lembrete" "lembretes"
             "loja" "meuid" "missoes" "mochila" "musica" "naval" "noticias"
             "oscar" "pdx" "pergunta" "piada" "pk" "pokedex" "pokemometro"
-            "pokemon" "presente" "presentes" "previsao" "quiz" "rank" "resuma"
+            "pokemon" "presente" "presentes" "previsao" "privacidade" "quiz" "rank" "resuma"
             "resume" "resumir" "resumo" "retrospectiva" "sorteio" "status" "stop"
             "tempo" "traduza" "velha" "votar"]))
 
@@ -95,6 +96,7 @@
     ("defina" "definir") (dicionario/buscar-definicao (str/join " " args))
     "traduza"   (traduza/traduzir-frase (str/join " " args))
     ("resuma" "resumo" "resumir" "resume") (resumo/resumir-chat message (str/join " " args))
+    "privacidade" (p/resolved (privacidade/aviso))
     "retrospectiva" (retrospectiva/executar message args)
     "lembrete" (lembretes/criar! message (str/join " " args))
     "lembretes" (lembretes/listar message)
@@ -160,7 +162,9 @@
     (when (comando? texto)
       (let [[cmd & args] (tokenizar texto)
             cmd          (-> cmd remover-acentos str/lower-case)
-            cmd-bloqueio (if (= cmd "pk") "pokemon" cmd)
+            cmd-bloqueio (cond (= cmd "pk") "pokemon"
+                              (bloqueio/resumo-comando? cmd) "resuma"
+                              :else cmd)
             cid          (bloqueio/chat-id message)]
         (cond
           (contains? #{"bloquear" "desbloquear"} cmd)
@@ -170,7 +174,9 @@
           (bloqueio/bot-bloqueado? cid)
           nil
 
-          (bloqueio/comando-bloqueado? cid cmd-bloqueio)
+          (if (= cmd-bloqueio "resuma")
+            (bloqueio/resumo-bloqueado? cid)
+            (bloqueio/comando-bloqueado? cid cmd-bloqueio))
           (p/resolved (str "🔇 " config/prefix cmd-bloqueio " está bloqueado nesse chat. Peça a um "
                            "admin para liberar com " config/prefix "desbloquear " cmd-bloqueio "."))
 

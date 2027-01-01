@@ -6,17 +6,27 @@
   aviso (erro genérico \"r: r\").
   Os participantes conhecidos (nomes/ids) são persistidos via
   zapbot.armazenamento (produção) ou Datomic (staging PLATFORM_ADAPTER=datomic);
-  o histórico de mensagens em si (usado só pelo !resuma) continua só em memória
-  de propósito, pra não guardar conteúdo de conversa em disco."
+  o histórico de mensagens (resumo e contexto de bug) fica em RAM por até 48h.
+  Bloquear resumo ou bot descarta a janela; participantes são separados."
   (:require [promesa.core :as p]
             [clojure.string :as str]
             [zapbot.armazenamento :as armazenamento]
             [zapbot.platform-jvm :as platform]
-            [zapbot.telemetria :as telemetria]))
+            [zapbot.telemetria :as telemetria]
+            [zapbot.bloqueio :as bloqueio]))
 
-(def ^:private limite-por-chat 1000)
+(def ^:private janela-impl (js/require "../src/js/events/dispatch/history-window.cjs"))
+(defonce ^:private janela (.createHistoryWindow janela-impl))
 
-(defonce ^:private historicos (atom {}))
+(defn limpar-chat! [cid] (.clear janela cid))
+(bloqueio/registrar-resumo-block-hook! limpar-chat!)
+
+;; Remove referências aos dados expirados mesmo sem atividade no chat. Leituras
+;; e gravações também verificam a idade, sem aguardar este timer.
+(defonce ^:private limpeza-timer
+  (let [timer (js/setInterval #(.sweep janela) 60000)]
+    (.unref timer)
+    timer))
 (defonce ^:private participantes
   (atom (or (when-not (platform/enabled?)
               (armazenamento/obter "participantes"))
@@ -69,19 +79,22 @@
   [message]
   (when-not (str/blank? (.-body message))
     (let [id (chat-id message)
+          entrada-em (.now js/Date)
+          token (when-not (bloqueio/resumo-bloqueado? id) (.begin janela id))
           registrar-no-chat
           (fn []
             (-> (telemetria/medir! "historyContact" #(rotulo-autor message))
                 (p/then
                   (fn [autor]
-                    (let [item {:id (some-> message .-id .-_serialized)
-                                :autor autor :corpo (.-body message) :em (.now js/Date)}]
-                      (swap! historicos update id
-                             (fn [msgs] (vec (take-last limite-por-chat (conj (or msgs []) item)))))
-                      (if (.-fromMe message)
-                        true
-                        (telemetria/medir! "historyPersist"
-                          #(persistir-participante! id (participante-id message) autor message))))))))]
+                    (when (and token (not (bloqueio/resumo-bloqueado? id)))
+                      (.append janela id token
+                               #js {:id (some-> message .-id .-_serialized)
+                                    :autor autor :speaker (participante-id message)
+                                    :corpo (.-body message) :em entrada-em}))
+                    (if (.-fromMe message)
+                      true
+                      (telemetria/medir! "historyPersist"
+                        #(persistir-participante! id (participante-id message) autor message)))))))]
       (-> (.enqueue fila-registros id registrar-no-chat
                     (telemetria/observar-duracao "historyQueue"))
           (p/catch (fn [_] nil))))))
@@ -90,7 +103,18 @@
 (defn obter
   "Retorna o histórico (vetor de {:autor :corpo}) do chat da mensagem dada."
   [message]
-  (get @historicos (chat-id message) []))
+  (let [cid (chat-id message)]
+    (if (bloqueio/resumo-bloqueado? cid)
+      (do (limpar-chat! cid) [])
+      (js->clj (.read janela cid) :keywordize-keys true))))
+
+(defn token-janela [message]
+  (when-not (bloqueio/resumo-bloqueado? (chat-id message))
+    (.current janela (chat-id message))))
+
+(defn janela-ativa? [message token]
+  (let [cid (chat-id message)]
+    (and (not (bloqueio/resumo-bloqueado? cid)) (.valid janela cid token))))
 
 (defn mensagem-anterior
   "Retorna a mensagem que precedeu `message` no histórico do chat. Exclui a

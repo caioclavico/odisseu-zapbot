@@ -22,7 +22,7 @@
       (str "  Vote com " (c "votar <número>") " ou encerre com " (c "enquete fechar") ".")
       (item "lembrete <tempo> <texto>" (str "Crie um lembrete. Veja os seus com " (c "lembretes") "."))
       (item "sorteio" "Sorteie uma pessoa do grupo.")
-      (item "resuma [30m|8h|hoje|ontem]" "Resume as mensagens do período (sem período, resume todo o histórico disponível).")
+      (item "resuma [30m|8h|hoje|ontem]" "IA externa; até 1.000 msgs/48h.")
       ""
       "🧰 *Utilidades*"
       (item "previsao [cidade]" "Previsão do tempo.")
@@ -50,6 +50,7 @@
       (item "bloquear listar" "Admins: vejam o que está bloqueado no grupo.")
       (str "• " (c "bloquear <comando|jogos|tudo>") " e " (c "desbloquear <comando|jogos|tudo>") " · Só para admins.")
       (str "• " (c "bloquear anúncio") " ou " (c "desbloquear anúncio") " · Escolha se o grupo recebe avisos do Odisseu.")
+      (item "privacidade" "Aviso de privacidade.")
       (item "ban" "Admins: responda à mensagem da pessoa ou marque quem quer remover.")
       (str "• " (c "status") " mostra a versão e o estado do bot; " (c "meuid") " mostra seu ID do WhatsApp.")
       ""
