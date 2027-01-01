@@ -88,6 +88,19 @@
                    (need (= [t] (mapv :t (:backups (peer/list-backups u)))))
                    (require 'datomic)
                    ((ns-resolve 'datomic '-main) "verify-backup" u "true" (str t)))
+    "restore-one" (let [role (second *command-line-args*)
+                         idx (case role "core" 0 "platform" 1 (need false))
+                         t (nth (first (edn/read-string (slurp "/backup/source.edn"))) idx)]
+                    (require 'datomic)
+                    ((ns-resolve 'datomic '-main) "restore-db" (str "file:/backup/" role) (uri (nth names idx)) (str t)))
+    "verify-restored" (let [mode (second *command-line-args*)
+                             expected (edn/read-string (slurp "/backup/source.edn"))
+                             dbs (mapv #(peer/db (peer/connect (uri %))) names)
+                             actual (native-proof dbs mode)]
+                         (need (= (subvec expected 0 2) (subvec actual 0 2)))
+                         (println "PRO_LAB_INDEPENDENT_RESTORED_SQL_PASS" mode (first (first actual)) (second (first actual)) (second actual) (nth actual 2)))
+    "native-identity" (let [dbs (mapv #(peer/db (peer/connect (uri %))) names)]
+                        (println "PRO_LAB_NATIVE_IDENTITY_PASS" (sha (mapv #(.id ^datomic.Database %) dbs))))
     "read-backup" (let [mode (second *command-line-args*)
                         expected (clojure.edn/read-string (slurp "/backup/source.edn"))
                         ts (first expected)

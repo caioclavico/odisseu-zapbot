@@ -19,8 +19,9 @@ EVIDENCE_KEYS={
 'verify-ready':{'activeSourceSha','activeImageDigest','writerExclusive','whatsappReady','databaseReady','nodeReady','storageIdentitySha256'},
 'rollback':{'activeSourceSha','activeImageDigest','writerExclusive','whatsappReady','databaseReady','nodeReady','storageIdentitySha256','candidateStopped','candidateNetworkDetached','candidateCredentialRevoked','candidateVolumeUnavailable','schemaRollbackSafe'}
 }
-def validate_evidence(phase,e,p,history):
-    require(type(e)is dict and set(e)==EVIDENCE_KEYS[phase],'postcondition-fields')
+def validate_evidence(phase,e,p,history,lab_only=False):
+    keys=EVIDENCE_KEYS[phase]|({'readinessMode','httpOnlyReady'} if lab_only and phase in ('verify-ready','rollback') else set())
+    require(type(e)is dict and set(e)==keys,'postcondition-fields')
     hashes={'storageIdentitySha256','checkpointSha256','backupSha256','runtimeIdentitySha256','provenanceSha256','buildReceiptSha256','offlineProofSha256'}
     exact={k:p[k] for k in ('candidateSourceSha','candidateImageDigest','artifactSha256','schemaPolicySha256','hostEnrollmentSha256')}
     if phase in ('verify-ready','rollback'):
@@ -28,6 +29,8 @@ def validate_evidence(phase,e,p,history):
     for k,v in e.items():
         if k in hashes:require(match(v,HEX),'postcondition-proof')
         elif k in exact:require(v==exact[k],'postcondition-identity')
+        elif lab_only and k=='readinessMode':require(v=='http-only','lab-readiness-mode')
+        elif lab_only and k=='whatsappReady':require(v is False,'lab-no-real-whatsapp')
         elif k in ('failedWrites','activeWrites'):require(type(v)is int and v==0,'postcondition-drain')
         else:require(v is True,'postcondition-actual-proof')
     old=history.get('preflight',{}).get('storageIdentitySha256')
@@ -47,17 +50,17 @@ def poll_health(probe,deadline,clock=time.monotonic,sleep=time.sleep):
     raise ValueError('health-startup-timeout')
 
 class Coordinator:
-    def __init__(self,parent,backend,owner_key,root_key,clock=lambda:int(time.time())):
-        self.parent=parent;self.backend=backend;self.owner_key=owner_key;self.root_key=root_key;self.clock=clock
+    def __init__(self,parent,backend,owner_key,root_key,clock=lambda:int(time.time()),lab_only=False):
+        self.lab_only=lab_only;self.parent=parent;self.backend=backend;self.owner_key=owner_key;self.root_key=root_key;self.clock=clock
     def run(self,p,owner):
-        with Journal(self.parent,p,owner,self.owner_key,self.root_key,self.clock) as j:
-            index,pending,failed,rollback,terminal=validate_history(j.rows,p)
+        with Journal(self.parent,p,owner,self.owner_key,self.root_key,self.clock,self.lab_only) as j:
+            index,pending,failed,rollback,terminal=validate_history(j.rows,p,self.lab_only)
             if terminal:return j.rows[-1]['evidence']
             history={}
             for r in j.rows:
                 event=r['envelope']['payload']
                 if event['event']=='complete':
-                    phase=event['phase'];history[phase]=validate_evidence(phase,r['evidence'],p,history)
+                    phase=event['phase'];history[phase]=validate_evidence(phase,r['evidence'],p,history,self.lab_only)
             # All previous completed steps must still be independently consistent
             # with the *current* phase, e.g. prior fencing remains true during activation.
             self.backend.revalidate(p,history)
@@ -68,14 +71,14 @@ class Coordinator:
                     try:
                         state,e=self.backend.observe(phase,p,history)
                         require(state in ('absent','complete','unknown'),'observation-state')
-                        if state=='complete':e=validate_evidence(phase,e,p,history)
+                        if state=='complete':e=validate_evidence(phase,e,p,history,self.lab_only)
                         else:
                             require(state=='absent','ambiguous-phase-no-replay')
                             require(not resumed or phase in SAFE_RETRY,'consumed-phase-no-replay')
                             self.backend.apply(phase,p,history)
                             state,e=self.backend.observe(phase,p,history)
                             require(state=='complete','effect-postcondition')
-                            e=validate_evidence(phase,e,p,history)
+                            e=validate_evidence(phase,e,p,history,self.lab_only)
                         j.append(phase,'complete',e);history[phase]=e;pending=None
                     except Exception as exc:
                         j.append(phase,'refused',{'phase':phase,'reason':safe_reason(exc)})
@@ -96,7 +99,7 @@ class Coordinator:
                             self.backend.apply('rollback',p,history)
                             state,e=self.backend.observe('rollback',p,history)
                         require(state=='complete','rollback-postcondition')
-                        history['rollback']=validate_evidence('rollback',e,p,history);j.append('rollback','complete',history['rollback']);rollback='complete'
+                        history['rollback']=validate_evidence('rollback',e,p,history,self.lab_only);j.append('rollback','complete',history['rollback']);rollback='complete'
                     except Exception as exc:
                         j.append('rollback','refused',{'phase':'rollback','reason':safe_reason(exc)});rollback='refused'
                 return self.terminal(j,'rolled-back' if rollback=='complete' else 'refused',history)
@@ -110,9 +113,10 @@ class Coordinator:
             phase='verify-ready' if outcome=='ready' else 'rollback'
             state,e=self.backend.observe(phase,p,history)
             require(state=='complete','terminal-readback-not-ready')
-            e=validate_evidence(phase,e,p,history);cp=history['checkpoint-backup']
+            e=validate_evidence(phase,e,p,history,self.lab_only);cp=history['checkpoint-backup']
             a={k:e[k] for k in ('activeSourceSha','activeImageDigest','storageIdentitySha256','writerExclusive','whatsappReady')};a.update(checkpointSha256=cp['checkpointSha256'],backupSha256=cp['backupSha256'])
-        r={'protocol':PROTOCOL+'-receipt','operationId':p['operationId'],'planSha256':digest(p),'outcome':outcome,**a}
+        if self.lab_only:a.update(readinessMode='http-only',httpOnlyReady=outcome!='refused')
+        r={'protocol':domain(self.lab_only)+'-receipt','operationId':p['operationId'],'planSha256':digest(p),'outcome':outcome,**a}
         return j.append('operation',outcome,r)['evidence']
 def safe_reason(exc):
     s=str(exc)

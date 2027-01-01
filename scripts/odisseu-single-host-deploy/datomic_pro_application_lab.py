@@ -82,7 +82,8 @@ class ProLab(Lab):
             print('PRO_LAB_JOB_REFUSED',name.split('-'+self.id)[0],r.returncode,[v.decode() for v in markers],flush=True)
         require(r.returncode==0,'pro-lab-job-refused');return r
     def setup(self):
-        self.build('prior',*SOURCES[0]);self.build('candidate',*SOURCES[1]);self.build_pro()
+        self.build('prior',*SOURCES[0]);self.build('candidate',*SOURCES[1]);self.build_pro();self.setup_runtime()
+    def setup_runtime(self):
         self.secrets()
         for n in (self.storage,self.clients):call('network','create','--internal','--label',self.label,n)
         for n in (self.pgvol,self.node_data,self.state):call('volume','create','--label',self.label,n)
@@ -140,8 +141,10 @@ class ProLab(Lab):
         call('stop','-t','30',self.bridge,timeout=45);x=self.owned('container',self.bridge)
         require(not x['State']['Running'] and not x['State']['OOMKilled'] and x['State']['ExitCode'] in (0,143),'pro-lab-bridge-stop')
         call('rm',self.bridge);require(not self.volume_users(self.state),'pro-lab-state-released')
-    def snapshot(self,mode):
-        require(self.owned('container',self.bridge,False) is None and self.owned('container',self.node,False) is None,'pro-lab-backup-frozen-absent')
+    def snapshot(self,mode,allow_frozen=False):
+        if allow_frozen:
+            require(self.current is not None,'pro-lab-frozen-backup-node');self.node_phase('quiescent');self.phase('frozen')
+        else:require(self.owned('container',self.bridge,False) is None and self.owned('container',self.node,False) is None,'pro-lab-backup-frozen-absent')
         # Native Pro backup, verification and read of immutable backup DB values.
         v='pro-lab-backup-'+mode+'-'+self.id;self.clones[mode]=v;call('volume','create','--label',self.label,v)
         call('run','--rm','--pull','never','--label',self.label,'--network','none','--read-only','--cap-drop','ALL','--cap-add','CHOWN','--cap-add','FOWNER','--security-opt','no-new-privileges','--user','0:0','--mount','type=volume,source='+v+',target=/fixture-data,volume-nocopy','--entrypoint','sh',self.images['jvm'],'-c','chown 10001:10001 /fixture-data && chmod 700 /fixture-data')
@@ -164,14 +167,14 @@ class ProLab(Lab):
         try:os.fsync(fd)
         finally:os.close(fd)
     def fault_candidate(self,kind):
-        require(kind in ('startup-exit','never-ready','executor-kill'),'pro-lab-fault-kind')
+        require(kind in ('normal','startup-exit','never-ready','executor-kill'),'pro-lab-fault-kind')
         self.phase('frozen')
         require(self.owned('container',self.node,False) is None and not self.volume_users(self.node_data),'pro-lab-fault-exclusive')
         b=self.bridge_state();guard=HERE/'no_whatsapp_guard.cjs'
         # Exact normal application image; early exit is explicit entrypoint
         # injection, never-ready is regular app with an unreachable loopback
         # bridge port. No real session/WA and bridge remains frozen.
-        args=['run','-d','--pull','never','--name',self.node,'--label',self.label,'--network','container:'+b['Id'],'--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--tmpfs','/tmp:rw,noexec,nosuid,size=64m,uid=1000,gid=1000','--mount','type=volume,source='+self.node_data+',target=/app/data,volume-nocopy','--mount','type=bind,source='+str(guard)+',target=/fixture/no-whatsapp.cjs,readonly','-e','WHATSAPP_TRANSPORT=disabled','-e','APP_ENV=staging','-e','POKEMON_RAID_AUTO_TICK=false','-e','POKEMON_ADAPTER=jvm','-e','POKEMON_JVM_URL=http://127.0.0.1:18091','-e','POKEMON_JVM_TOKEN='+self.token,'-e','ODISSEU_DATOMIC_LAB_ONLY=1','-e','ODISSEU_NODE_MAINTENANCE_FILE=/app/data/lab-maintenance.json','-e','ODISSEU_NODE_MAINTENANCE_TOKEN='+self.node_maint,'-e','NODE_OPTIONS=--require=/fixture/no-whatsapp.cjs']
+        args=['run','-d','--pull','never','--name',self.node,'--label',self.label,'--network','container:'+b['Id'],'--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--tmpfs','/tmp:rw,noexec,nosuid,size=64m,uid=1000,gid=1000','--mount','type=volume,source='+self.node_data+',target=/app/data,volume-nocopy','--mount','type=bind,source='+str(guard)+',target=/fixture/no-whatsapp.cjs,readonly','-e','WHATSAPP_TRANSPORT=disabled','-e','APP_ENV=staging','-e','POKEMON_RAID_AUTO_TICK=false','-e','POKEMON_ADAPTER=jvm','-e','POKEMON_JVM_URL=http://127.0.0.1:'+('18090' if kind=='normal' else '18091'),'-e','POKEMON_JVM_TOKEN='+self.token,'-e','ODISSEU_DATOMIC_LAB_ONLY=1','-e','ODISSEU_NODE_MAINTENANCE_FILE=/app/data/lab-maintenance.json','-e','ODISSEU_NODE_MAINTENANCE_TOKEN='+self.node_maint,'-e','NODE_OPTIONS=--require=/fixture/no-whatsapp.cjs']
         if kind=='startup-exit':args+=['--entrypoint','sh']
         args+=[self.images['candidate']]
         if kind=='startup-exit':args+=['-c','exit 42']

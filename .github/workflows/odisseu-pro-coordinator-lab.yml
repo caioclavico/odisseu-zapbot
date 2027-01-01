@@ -1,0 +1,31 @@
+name: Odisseu actual Pro Coordinator systemd recovery lab
+on:
+  push:
+    branches: [test/odisseu-pro-coordinator-lab-v1]
+permissions:
+  contents: read
+jobs:
+  pro-coordinator-lab:
+    if: github.ref == 'refs/heads/test/odisseu-pro-coordinator-lab-v1' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch exact public source revisions only
+        run: git fetch --no-tags --depth=1 origin 56405f9ac4cc6f978f114e74b7c83ef4785b8859 e444b9dcf67d02deab16387afcf1995391c7cb90
+      - name: Install lab verification dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-cryptography openssl unzip util-linux
+      - name: Static lab domain and coordinator regression
+        run: |
+          python3 -m py_compile scripts/odisseu-single-host-deploy/{contract,journal,orchestrator,pro_coordinator_lab}.py
+          sudo env PYTHONPATH="$PWD/deploy/contabo-datomic-pro/runtime/web-deploy" /usr/bin/python3 -B -W error::ResourceWarning -m unittest discover -s scripts/odisseu-single-host-deploy -v
+          node --check scripts/odisseu-single-host-deploy/datomic_client_lab.cjs
+      - name: Actual signed Coordinator, separate restored Pro SQL and real systemd crash recovery
+        env:
+          ODISSEU_PRO_COORDINATOR_LAB_ONLY: "1"
+        run: |
+          sudo env CI="$CI" GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_REF="$GITHUB_REF" ODISSEU_PRO_COORDINATOR_LAB_ONLY="$ODISSEU_PRO_COORDINATOR_LAB_ONLY" /usr/bin/python3 -B scripts/odisseu-single-host-deploy/pro_coordinator_lab.py

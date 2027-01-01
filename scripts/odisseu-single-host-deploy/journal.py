@@ -22,8 +22,8 @@ def put(p,v):
     # Single authoritative lock and private directory guarantee target hasn't been created.
     require(not os.path.lexists(p),'journal-no-overwrite');os.rename(tmp,p);sync(p.parent)
 class Journal:
-    def __init__(self,parent,p,owner,owner_key,root_key,clock):
-        self.parent=pathlib.Path(parent);self.p=plan(p);self.owner=owner;self.owner_key=owner_key;self.root_key=root_key;self.clock=clock;self.lock=None
+    def __init__(self,parent,p,owner,owner_key,root_key,clock,lab_only=False):
+        self.lab_only=lab_only;self.parent=pathlib.Path(parent);self.p=plan(p,lab_only);self.owner=owner;self.owner_key=owner_key;self.root_key=root_key;self.clock=clock;self.lock=None
     def __enter__(self):
         private_dir(self.parent);self.lock=os.open(self.parent/'deploy.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
         try:
@@ -36,42 +36,42 @@ class Journal:
                     private_dir(d);last=self.load(d)
                     require(last and last[-1]['envelope']['payload']['phase']=='operation' and last[-1]['envelope']['payload']['event'] in ('ready','rolled-back'),'host-unresolved-operation')
             if not self.dir.exists():
-                at=self.clock();approval(self.owner,self.p,self.owner_key,at)
+                at=self.clock();approval(self.owner,self.p,self.owner_key,at,self.lab_only)
                 stage=self.parent/('.pending-'+secrets.token_hex(16));stage.mkdir(mode=0o700)
                 put(stage/'claim.json',{'plan':self.p,'approval':self.owner,'claimedAt':at})
                 require(not os.path.lexists(self.dir),'claim-no-overwrite');os.rename(stage,self.dir);sync(self.parent)
             private_dir(self.dir);c=read(self.dir/'claim.json')
             require(c['plan']==self.p and c['approval']==self.owner,'claim-exact-plan')
-            approval(self.owner,self.p,self.owner_key,c['claimedAt'])
+            approval(self.owner,self.p,self.owner_key,c['claimedAt'],self.lab_only)
             self.claimed_at=c['claimedAt'];self.rows=self.load(self.dir)
             return self
         except BaseException:
             os.close(self.lock);self.lock=None;raise
     def __exit__(self,*_):os.close(self.lock);self.lock=None
     def load(self,d):
-        c=read(d/'claim.json');p=plan(c['plan']);approval(c['approval'],p,self.owner_key,c['claimedAt'])
+        c=read(d/'claim.json');p=plan(c['plan'],self.lab_only);approval(c['approval'],p,self.owner_key,c['claimedAt'],self.lab_only)
         require(d.name=='op-'+p['operationId'],'journal-operation-directory')
         paths=sorted(x for x in d.iterdir() if x.name.startswith('event-'))
         rows=[];previous=digest(p);lastat=c['claimedAt']
         for i,x in enumerate(paths,1):
             require(x.name==f'event-{i:08d}.json','journal-sequence')
             r=read(x);require(set(r)=={'envelope','evidence'},'event-row')
-            e=event(r['envelope'],p,self.root_key.public_key(),i,previous,r['evidence'])
+            e=event(r['envelope'],p,self.root_key.public_key(),i,previous,r['evidence'],self.lab_only)
             require(e['observedAt']>=lastat,'journal-time-regression');lastat=e['observedAt'];previous=digest(r['envelope'])
             rows.append(r)
-        validate_history(rows,p)
+        validate_history(rows,p,self.lab_only)
         return rows
     def append(self,phase,state,evidence):
         at=self.clock();previous=digest(self.rows[-1]['envelope']) if self.rows else digest(self.p)
         if not self.rows:at=self.claimed_at
         else:require(at>=self.rows[-1]['envelope']['payload']['observedAt'],'journal-time-regression')
         if phase=='operation':
-            evidence={**evidence,'observedAt':at};receipt(evidence,self.p,state,at)
-        e={'protocol':PROTOCOL+'-event','operationId':self.p['operationId'],'planSha256':digest(self.p),'sequence':len(self.rows)+1,'phase':phase,'event':state,'previousEventSha256':previous,'evidenceSha256':digest(evidence),'observedAt':at}
+            evidence={**evidence,'observedAt':at};receipt(evidence,self.p,state,at,self.lab_only)
+        e={'protocol':domain(self.lab_only)+'-event','operationId':self.p['operationId'],'planSha256':digest(self.p),'sequence':len(self.rows)+1,'phase':phase,'event':state,'previousEventSha256':previous,'evidenceSha256':digest(evidence),'observedAt':at}
         r={'envelope':seal(e,self.root_key),'evidence':evidence}
-        validate_history(self.rows+[r],self.p);put(self.dir/f"event-{e['sequence']:08d}.json",r);self.rows.append(r);return r
+        validate_history(self.rows+[r],self.p,self.lab_only);put(self.dir/f"event-{e['sequence']:08d}.json",r);self.rows.append(r);return r
 
-def validate_history(rows,p):
+def validate_history(rows,p,lab_only=False):
     index=0;pending=None;failed=False;rollback=None;terminal=False
     for r in rows:
         e=r['envelope']['payload'];phase=e['phase'];state=e['event']
@@ -79,7 +79,7 @@ def validate_history(rows,p):
         if phase=='operation':
             require(pending is None,'terminal-pending')
             require((state=='ready' and index==len(PHASES) and not failed) or (state=='rolled-back' and rollback=='complete') or (state=='refused' and failed and rollback in (None,'refused')),'terminal-transition')
-            receipt(r['evidence'],p,state,e['observedAt']);terminal=True;continue
+            receipt(r['evidence'],p,state,e['observedAt'],lab_only);terminal=True;continue
         if phase=='rollback':
             require(failed and pending is None,'rollback-after-failure')
             if state=='intent':require(rollback is None,'rollback-once');rollback='intent'

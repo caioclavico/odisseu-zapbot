@@ -10,7 +10,7 @@ assert.equal(process.env.ODISSEU_DATOMIC_LAB_ONLY,'1');
 assert.match(token,/^[0-9a-f]{64}$/);
 const mode=process.argv[2];
 let stage='config';
-assert.ok(['initial','frozen','candidate','rollback'].includes(mode));
+assert.ok(['initial','frozen','candidate','rollback','prior-only','candidate-readback'].includes(mode));
 const c=createClient({baseUrl,token,timeoutMs:15000});
 const bad=createClient({baseUrl,token:'fixture-wrong-token',timeoutMs:5000});
 const identity=r=>({chatId:'single-host-lab-'+r+'-chat',playerId:'single-host-lab-'+r+'-player'});
@@ -52,6 +52,7 @@ async function create(r){
    stage='frozen-read';await assert.rejects(c.getTrainer(identity('prior')),e=>e.status===503);
   } else if(mode==='initial')await create('prior');
   else if(mode==='candidate'){await verify('prior');await create('candidate');}
+  else if(mode==='prior-only')await verify('prior');
   else {await verify('prior');await verify('candidate');}
   console.log('DATOMIC_REAL_APPLICATION_CLIENT_PASS '+mode);
  }finally{c.close();bad.close();}

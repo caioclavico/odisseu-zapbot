@@ -164,7 +164,10 @@ class Lab:
         require(self.owned('container',self.node,False) is None and not self.volume_users(self.node_data) and self.bridge_state()['State']['Running'],'datomic-lab-prior-node-absent');self.owned('volume',self.node_data)
         b=self.bridge_state();guard=HERE/'no_whatsapp_guard.cjs'
         call('run','-d','--pull','never','--name',self.node,'--label',self.label,'--network','container:'+b['Id'],'--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--tmpfs','/tmp:rw,noexec,nosuid,size=64m,uid=1000,gid=1000','--mount','type=volume,source='+self.node_data+',target=/app/data,volume-nocopy','--mount','type=bind,source='+str(guard)+',target=/fixture/no-whatsapp.cjs,readonly','-e','WHATSAPP_TRANSPORT=disabled','-e','APP_ENV=staging','-e','POKEMON_RAID_AUTO_TICK=false','-e','POKEMON_ADAPTER=jvm','-e','POKEMON_JVM_URL=http://127.0.0.1:18090','-e','POKEMON_JVM_TOKEN='+self.token,'-e','ODISSEU_DATOMIC_LAB_ONLY=1','-e','ODISSEU_NODE_MAINTENANCE_FILE=/app/data/lab-maintenance.json','-e','ODISSEU_NODE_MAINTENANCE_TOKEN='+self.node_maint,'-e','NODE_OPTIONS=--require=/fixture/no-whatsapp.cjs',self.images[r])
-        self.current=r;x=self.node_state(r)
+        self.current=r;return self.wait_node(r,deadline_seconds)
+    def wait_node(self,r,deadline_seconds=180):
+        require(type(deadline_seconds) is int and 1<=deadline_seconds<=180,'datomic-lab-node-deadline')
+        x=self.node_state(r)
         probe="const h=require('node:http');const q=h.get('http://127.0.0.1:3001/jvm-health',r=>{let s='';r.on('data',x=>s+=x);r.on('end',()=>console.log(JSON.stringify([r.statusCode,JSON.parse(s)])));});q.on('error',()=>process.exit(4));"
         deadline=time.monotonic()+deadline_seconds
         while time.monotonic()<deadline:
@@ -184,7 +187,7 @@ class Lab:
         self.node_state(self.current)
         r=call('exec','-i',self.node,'node','-',mode,input=(HERE/'datomic_client_lab.cjs').read_bytes(),check=False,timeout=90)
         if r.returncode:
-            m=re.findall(rb'^DATOMIC_REAL_APPLICATION_CLIENT_REFUSED (initial|frozen|candidate|rollback) ([a-z-]{2,40}) ([A-Z_]{2,40}) ([0-9]{1,3})$',r.stdout,re.M)
+            m=re.findall(rb'^DATOMIC_REAL_APPLICATION_CLIENT_REFUSED (initial|frozen|candidate|rollback|prior-only|candidate-readback) ([a-z-]{2,40}) ([A-Z_]{2,40}) ([0-9]{1,3})$',r.stdout,re.M)
             if len(m)==1:print('DATOMIC_REAL_APPLICATION_CLIENT_REFUSED',*(x.decode() for x in m[0]),flush=True)
         require(r.returncode==0 and ('DATOMIC_REAL_APPLICATION_CLIENT_PASS '+mode).encode() in r.stdout,'datomic-lab-client-'+mode);print('DATOMIC_REAL_APPLICATION_CLIENT_PASS',mode,flush=True)
     def stop_node(self):

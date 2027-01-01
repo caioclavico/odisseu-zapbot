@@ -223,3 +223,38 @@ container and frozen bridge, then starts the prior image without Mac, with a
 120-second lab deadline (unknown runtime/failed prior readiness halts).
 The deadline and measured durations are for this synthetic sample only,
 not promises of production WhatsApp downtime.
+
+### Actual signed Coordinator + Pro recovery fixture
+
+`test/odisseu-pro-coordinator-lab-v1` is a dedicated GitHub-hosted Linux
+branch-only workflow. It exercises the same Coordinator and durable Journal
+used by the proposed simplified transaction, with a concrete **lab-only**
+physical adapter. The lab signature domain
+`odisseu-single-host-deploy-lab-v1` is distinct from the production contract.
+The default production validators reject it; lab terminal receipts explicitly
+say `readinessMode=http-only`, `httpOnlyReady=true`, `whatsappReady=false`.
+Nothing installs an actual production adapter or changes any current host.
+
+Each case has a fresh native Pro 1.0.7745/PostgreSQL storage, private internal
+networks, random lab credentials, a single Node fixture data holder, and exact
+public image IDs. The coordinator drains via both actual maintenance APIs,
+verifies native backups and restores into a *separate* SQL volume/network and
+transactor before fencing the prior. The original native DB identity is
+independently read before/after. Backups are not restored over current data;
+rollback uses the same original storage, verifies schema compatibility, and
+revokes the retired bridge HTTP credential (actual 401). Candidate startup
+is never considered real WA readiness; the transport is disabled and its
+client constructors are blocked.
+
+The root-owned journal is replayed by the same transient systemd service
+after a real SIGKILL **after Docker candidate creation and before the phase
+receipt**, with no new owner action or activation invocation. The test proves
+exact reconciled container ID and one activation intent. It separately
+injects startup exit and never-ready HTTP 503. The synthetic outage budget
+is 360 seconds with 90 seconds reserved for rollback; inability to prove
+current state or prior readiness refuses without overwriting storage.
+Measured lab times are not production availability guarantees.
+
+Public test logs contain only synthetic signed operation/event/receipt
+envelopes and public keys for independent panel wire testing. No production
+enrollment, private keys, runtime token, session or actual WA is exported.
