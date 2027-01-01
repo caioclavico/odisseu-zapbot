@@ -366,10 +366,13 @@ def main():
     if len(sys.argv)==3 and sys.argv[1]=='worker':
         worker(sys.argv[2]);return
     require(len(sys.argv)==1,'coord-entry-args')
+    subprocess.run(['node','--test',str(HERE/'supervisor_diagnostic_lab.test.cjs')],check=True,timeout=30)
     with tempfile.TemporaryDirectory(prefix='odisseu-pro-coordinator-lab-') as td:
         base=pathlib.Path(td);broot=base/'builder';broot.mkdir(mode=0o700);builder=ProLab(broot)
         try:
             builder.build('prior',*SOURCES[0]);builder.build('candidate',*SOURCES[1]);builder.build_pro()
+            from pro_steady_recovery_lab import steady_case
+            steady_case(base,builder,scope,native_identity,boot_id,cleanup_case)
             for case in CASES:case_run(base,builder,case)
             print('PRO_COORDINATOR_ACTUAL_DOCKER_SYSTEMD_NATIVE_RESTORE_PASS',flush=True)
         finally:

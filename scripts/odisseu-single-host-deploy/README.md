@@ -258,3 +258,24 @@ Measured lab times are not production availability guarantees.
 Public test logs contain only synthetic signed operation/event/receipt
 envelopes and public keys for independent panel wire testing. No production
 enrollment, private keys, runtime token, session or actual WA is exported.
+
+### Steady-state recovery after a Node loss (lab only)
+
+This additional case injects actual SIGKILL into the already-ready public prior
+image, rather than treating an unsuccessful publish as an ordinary restart.
+The enrolled container, image, storage ID, boot, and single synthetic data
+holder are pinned before the fault. It confirms the process stopped, drains and
+freezes the bridge, starts the **same** container once, verifies HTTP/JVM health
+and the frozen write denial (503), then resumes and reads the original trainer,
+idempotent kit receipt and platform block from the unchanged native Pro DB.
+The constructor guard still prevents WhatsApp/Chromium. A simulated interruption
+after Docker start reopens the private journal and reconciles the actual new
+incarnation without another start; a second loss, ambiguity, wrong identity,
+OOM or expired budget refuses. No candidate or database restore is performed.
+The 120-second limit applies only to the synthetic local test.
+
+The small terminal-diagnostic prototype persists allowlisted stage/reason/exit
+code (distinguishes child exit from witness verification) without raw
+exception text or credentials. It is tested with a real process exit 2 and
+synthetic witness refusal. It is **not** installed in production, and cannot
+retroactively determine the cause of the 31 December live Node exit.
