@@ -16,6 +16,7 @@
             [zapbot.whatsapp-saude :as saude]
             [zapbot.armazenamento :as armazenamento]
             [zapbot.historico :as historico]
+            [zapbot.privacidade :as privacidade]
             [zapbot.adedonha :as adedonha]
             [zapbot.lembretes :as lembretes]
             [zapbot.admins :as admins]
@@ -36,6 +37,7 @@
 (def ^:private release-bootstrap (js/require "../scripts/lib/release-bootstrap.cjs"))
 (def ^:private ^js node-maintenance (js/require "../scripts/lib/a6-maintenance.cjs"))
 (def ^:private shutdown-control (js/require "../scripts/lib/a6-shutdown.cjs"))
+(def ^:private group-privacy (js/require "../src/js/events/dispatch/group-privacy.cjs"))
 
 (defn configurar-envio-seguro!
   "Desativa o sendSeen quebrado do WhatsApp Web antes de qualquer envio.
@@ -825,7 +827,18 @@
                  (try (retrospectiva/observar-voto! vote)
                       (catch :default _ nil)
                       (finally (.end node-maintenance))))))
-        (.on client "group_admin_changed" on-group-admin-changed))
+        (.on client "group_admin_changed" on-group-admin-changed)
+        (let [privacy (.createGroupPrivacyHandler group-privacy
+                         #js {:client client
+                              :ready #(.acceptingReady recovery)
+                              :authorized #(config/chat-autorizado? % true)
+                              :enter #(.begin node-maintenance)
+                              :leave #(.end node-maintenance)
+                              :send (fn [cid texto] (.sendMessage client cid texto))
+                              :clear historico/limpar-chat!
+                              :notice privacidade/aviso})]
+          (.on client "group_join" (fn [event] (.joined privacy event)))
+          (.on client "group_leave" (fn [event] (.departed privacy event)))))
       (-> (if config/staging-bootstrap-group?
             (p/resolved true)
             (armazenamento/iniciar!))

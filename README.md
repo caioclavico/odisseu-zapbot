@@ -75,6 +75,10 @@ Exemplos de sintaxe:
 
 Use `!ajuda` para o menu completo. O prefixo padrão é `!`. Comandos administrativos respeitam permissões do grupo e as políticas da instância.
 
+### Privacidade (próxima versão)
+
+A [política de implementação e seus limites](docs/privacidade-odisseu.md) descreve o aviso de entrada em grupos, janela temporária do `!resuma`, IA externa, `!privacidade` e o controle `!bloquear resuma`. Não é uma declaração de que a versão em produção já aplica estas mudanças.
+
 ### Moderação
 
 O `!ban` funciona em grupos e exige autorização do solicitante. O Odisseu consulta os cargos atuais do WhatsApp (`isAdmin`/`isSuperAdmin`); a configuração de administradores do bot, quando utilizada, é uma autorização explícita, não um cadastro inferido dos grupos. A associação entre telefone e LID depende do par confirmado pelo WhatsApp. Na versão 0.24.4, a permissão efetiva de remover o participante é decidida pela API nativa do WhatsApp; uma resposta de sucesso só é enviada após confirmação da remoção no mesmo grupo.

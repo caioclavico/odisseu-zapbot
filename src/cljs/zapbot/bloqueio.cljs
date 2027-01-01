@@ -12,7 +12,7 @@
             [zapbot.platform-jvm :as platform]))
 
 ;; nunca podem ser bloqueados, pra nunca travar o chat sem saída
-(def ^:private protegidos #{"bloquear" "desbloquear"})
+(def ^:private protegidos #{"bloquear" "desbloquear" "privacidade"})
 
 ;; !bloquear jogos / !desbloquear jogos afeta todos de uma vez (inclui apelidos, ex.: stop)
 (def ^:private jogos-comandos #{"bola8" "sorteio" "velha" "naval" "adedonha" "stop" "quiz" "pokemon"})
@@ -77,6 +77,28 @@
 (defn comando-bloqueado? [cid comando]
   (contains? (get-in @estado [cid :comandos] #{}) comando))
 
+(def ^:private resumo-comandos #{"resuma" "resumo" "resumir" "resume"})
+
+(defn resumo-comando? [comando] (contains? resumo-comandos comando))
+
+(defn- resumo-bloqueado-em? [dados cid]
+  (let [{:keys [bot? comandos]} (get dados cid)]
+    (or (true? bot?) (boolean (some resumo-comandos comandos)))))
+
+(defn resumo-bloqueado? [cid]
+  (resumo-bloqueado-em? @estado cid))
+
+(defn registrar-resumo-block-hook!
+  "Callback síncrono ao bloquear resumo/bot, inclusive na hidratação.
+  Não recebe texto, usuários ou histórico."
+  [limpar!]
+  (add-watch estado ::resumo
+    (fn [_ _ antes depois]
+      (doseq [cid (keys depois)
+              :when (and (resumo-bloqueado-em? depois cid)
+                         (not (resumo-bloqueado-em? antes cid)))]
+        (limpar! cid)))))
+
 (defn anuncios-bloqueados?
   "Preferência de avisos institucionais, independente do bloqueio de jogos."
   [cid]
@@ -89,6 +111,7 @@
     (cond
       (str/blank? alvo) "tudo"
       (contains? #{"anuncio" "anuncios" "anúncio" "anúncios"} alvo) "anuncio"
+      (resumo-comando? alvo) "resuma"
       :else alvo)))
 
 (defn pokemon-gameplay-bloqueado?
@@ -166,7 +189,10 @@
         "🔊 Todos os jogos foram liberados nesse chat.")
 
     :else
-    (do (swap! estado update-in [cid :comandos] (fnil disj #{}) alvo (if (= alvo "anuncio") "anúncio" alvo))
+    (do (swap! estado update-in [cid :comandos] (fnil set/difference #{})
+                 (cond (= alvo "resuma") resumo-comandos
+                       (= alvo "anuncio") #{"anuncio" "anúncio"}
+                       :else #{alvo}))
         (persistir!)
         (str "🔊 " config/prefix alvo " liberado nesse chat."))))
 
@@ -200,28 +226,42 @@
                    (platform/unblock-commands! cid (vec jogos-comandos) op)
 
                    :else
-                   (platform/unblock-commands! cid (if (= alvo "anuncio") ["anuncio" "anúncio"] [alvo]) op))]
+                   (platform/unblock-commands! cid (cond
+                                                     (= alvo "anuncio") ["anuncio" "anúncio"]
+                                                     (= alvo "resuma") (vec (sort resumo-comandos))
+                                                     :else [alvo]) op))]
       (apply-blocks-wire! (.-blocks data))
       (cond
         (= alvo "tudo") "🔊 Bot reativado nesse chat."
         (= alvo "jogos") "🔊 Todos os jogos foram liberados nesse chat."
         :else (str "🔊 " config/prefix alvo " liberado nesse chat.")))))
 
+;; A bridge devolve um snapshot de todos os bloqueios. Serializar alterações
+;; evita que uma resposta antiga de outro chat restaure uma janela bloqueada.
+(defonce ^:private fila-bloqueios (atom (p/resolved nil)))
+
+(defn- enfileirar-bloqueio! [f]
+  (let [resultado (p/then @fila-bloqueios (fn [_] (f)))]
+    (reset! fila-bloqueios (p/catch resultado (fn [_] nil)))
+    resultado))
+
 (defn- bloquear! [cid alvo]
-  (-> (if (platform/enabled?)
-        (bloquear-datomic! cid alvo)
-        (p/resolved (bloquear-cassandra! cid alvo)))
-      (p/then (fn [msg]
-                (maybe-suspend-gameplay! cid alvo)
-                msg))))
+  (enfileirar-bloqueio!
+    #(-> (if (platform/enabled?)
+           (bloquear-datomic! cid alvo)
+           (p/resolved (bloquear-cassandra! cid alvo)))
+         (p/then (fn [msg]
+                   (maybe-suspend-gameplay! cid alvo)
+                   msg)))))
 
 (defn- desbloquear! [cid alvo]
-  (-> (if (platform/enabled?)
-        (desbloquear-datomic! cid alvo)
-        (p/resolved (desbloquear-cassandra! cid alvo)))
-      (p/then (fn [msg]
-                (maybe-resume-gameplay! cid alvo)
-                msg))))
+  (enfileirar-bloqueio!
+    #(-> (if (platform/enabled?)
+           (desbloquear-datomic! cid alvo)
+           (p/resolved (desbloquear-cassandra! cid alvo)))
+         (p/then (fn [msg]
+                   (maybe-resume-gameplay! cid alvo)
+                   msg)))))
 
 (defn processar-comando
   "cmd é \"bloquear\" ou \"desbloquear\"; args é o resto do texto (vazio ou
@@ -250,6 +290,14 @@
                       "🔊 Preferência de anúncios reativada. O grupo voltará a receber avisos quando o bot for reativado."
                       :else
                       "🔊 Este grupo voltou a receber anúncios do Odisseu."))
+
+                  (= arg "resuma")
+                  (p/let [_ (if (= cmd "bloquear") (bloquear! cid arg) (desbloquear! cid arg))]
+                    (cond
+                      (and (= cmd "bloquear") (not (resumo-bloqueado? cid))) "⚠️ Não foi possível confirmar o bloqueio do resumo. Nenhuma confirmação de descarte. Tente novamente."
+                      (= cmd "bloquear") "🔇 Resumos desativados. A janela de mensagens do grupo foi descartada e não será acumulada enquanto estiver bloqueada. Para relatar um bug, responda à mensagem específica."
+                      (bot-bloqueado? cid) "🔊 Preferência de resumo liberada. A coleta temporária só voltará quando o bot for reativado."
+                      :else "🔊 Resumos reativados. A nova janela começa vazia e retém até 1.000 mensagens por até 48h; ao pedir um resumo, o texto é processado por IA externa."))
 
                   (= arg "listar")
                   (formatar-lista cid)
